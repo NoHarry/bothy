@@ -1,0 +1,177 @@
+{
+    "delegations": [
+        {
+            "profileId": "grok-bot",
+            "agentLabel": "Grok Bot",
+            "taskId": "task-trip",
+            "instruction": "帮我查下周五深圳到成都的机票，要靠窗",
+            "startedAtEpochMillis": 1794747157369
+        },
+        {
+            "profileId": "hermes-mail",
+            "agentLabel": "Hermes",
+            "taskId": "task-mail",
+            "instruction": "给我自己发封测试邮件",
+            "startedAtEpochMillis": 1794747161215
+        },
+        {
+            "profileId": "hermes-mail",
+            "agentLabel": "Hermes",
+            "taskId": "task-new",
+            "instruction": "明早八点提醒我带电脑",
+            "startedAtEpochMillis": 1794747161220
+        }
+    ],
+    "viewsBeforeStop": [
+        {
+            "profileId": "grok-bot",
+            "agentLabel": "Grok Bot",
+            "taskId": "task-trip",
+            "request": "帮我查下周五深圳到成都的机票，要靠窗",
+            "startedAtEpochMillis": 1794747157369,
+            "stage": "WORKING",
+            "statusText": "正在查航班",
+            "steps": [
+                {
+                    "title": "查资料",
+                    "status": "done"
+                },
+                {
+                    "title": "整理结果",
+                    "status": "doing"
+                }
+            ],
+            "updatedAtEpochMillis": 1794747160444,
+            "said": ""
+        },
+        {
+            "profileId": "grok-bot",
+            "agentLabel": "Grok Bot",
+            "taskId": "task-done",
+            "request": "订周六晚上的餐厅",
+            "startedAtEpochMillis": 1794747157371,
+            "stage": "REPORTING",
+            "statusText": "已经订好周六晚上七点两位",
+            "steps": [],
+            "updatedAtEpochMillis": 1794747160530,
+            "outcome": "【委托回报】Grok Bot：已经订好周六晚上七点两位",
+            "said": "已经订好周六晚上七点两位"
+        },
+        {
+            "profileId": "grok-bot",
+            "agentLabel": "Grok Bot",
+            "taskId": "task-stop",
+            "request": "找一家能修自行车的店",
+            "startedAtEpochMillis": 1794747157372,
+            "stage": "CANCELLED",
+            "statusText": "",
+            "steps": [],
+            "updatedAtEpochMillis": 1794747157410,
+            "outcome": "已停止跟踪",
+            "said": "",
+            "ended": {
+                "code": "A2A_STOPPED",
+                "args": [],
+                "more": []
+            }
+        },
+        {
+            "profileId": "hermes-mail",
+            "agentLabel": "Hermes",
+            "taskId": "task-mail",
+            "request": "给我自己发封测试邮件",
+            "startedAtEpochMillis": 1794747161215,
+            "stage": "DELIVERED",
+            "statusText": "",
+            "steps": [],
+            "updatedAtEpochMillis": 1794747161215,
+            "said": ""
+        },
+        {
+            "profileId": "hermes-mail",
+            "agentLabel": "Hermes",
+            "taskId": "task-new",
+            "request": "明早八点提醒我带电脑",
+            "startedAtEpochMillis": 1794747161220,
+            "stage": "DELIVERED",
+            "statusText": "",
+            "steps": [],
+            "updatedAtEpochMillis": 1794747161220,
+            "said": ""
+        }
+    ],
+    "viewsAfterRestartWithoutProfiles": [
+        {
+            "profileId": "grok-bot",
+            "agentLabel": "Grok Bot",
+            "taskId": "task-trip",
+            "request": "帮我查下周五深圳到成都的机票，要靠窗",
+            "startedAtEpochMillis": 1794747157369,
+            "stage": "LOST",
+            "statusText": "",
+            "steps": [],
+            "updatedAtEpochMillis": 1794747157369,
+            "outcome": "App 重启后没能接着跟踪（Grok Bot 的配置不在了）",
+            "said": "",
+            "ended": {
+                "code": "A2A_LOST_SETTINGS",
+                "args": [
+                    "Grok Bot"
+                ],
+                "more": []
+            }
+        },
+        {
+            "profileId": "hermes-mail",
+            "agentLabel": "Hermes",
+            "taskId": "task-mail",
+            "request": "给我自己发封测试邮件",
+            "startedAtEpochMillis": 1794747161215,
+            "stage": "LOST",
+            "statusText": "",
+            "steps": [],
+            "updatedAtEpochMillis": 1794747161215,
+            "outcome": "App 重启后没能接着跟踪（Hermes 的配置不在了）",
+            "said": "",
+            "ended": {
+                "code": "A2A_LOST_SETTINGS",
+                "args": [
+                    "Hermes"
+                ],
+                "more": []
+            }
+        },
+        {
+            "profileId": "hermes-mail",
+            "agentLabel": "Hermes",
+            "taskId": "task-new",
+            "request": "明早八点提醒我带电脑",
+            "startedAtEpochMillis": 1794747161220,
+            "stage": "LOST",
+            "statusText": "",
+            "steps": [],
+            "updatedAtEpochMillis": 1794747161220,
+            "outcome": "App 重启后没能接着跟踪（Hermes 的配置不在了）",
+            "said": "",
+            "ended": {
+                "code": "A2A_LOST_SETTINGS",
+                "args": [
+                    "Hermes"
+                ],
+                "more": []
+            }
+        }
+    ],
+    "reportsDelivered": [
+        {
+            "taskId": "task-done",
+            "display": "【委托回报】Grok Bot：已经订好周六晚上七点两位",
+            "model": "【委托回报】Grok Bot 完成了「订周六晚上的餐厅」：已经订好周六晚上七点两位"
+        },
+        {
+            "taskId": "task-mail",
+            "display": "【委托追问】Hermes：发到哪个邮箱？",
+            "model": "【委托追问】Hermes 关于「给我自己发封测试邮件」问：发到哪个邮箱？（用户回答后，用 Hermes 的 a2a_message_send 带 taskId=task-mail 把回答发回去）"
+        }
+    ]
+}
