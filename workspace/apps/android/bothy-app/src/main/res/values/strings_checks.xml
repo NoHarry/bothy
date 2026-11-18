@@ -89,7 +89,6 @@
     <string name="checks_accessibility">Accessibility service (screen control)</string>
     <string name="checks_asr">Speech recognition</string>
     <string name="checks_chat">Chat model</string>
-    <string name="checks_companion">Companion</string>
     <string name="checks_deepseek">DeepSeek official features</string>
     <string name="checks_group_models">Models</string>
     <string name="checks_group_permissions">Permissions and services</string>

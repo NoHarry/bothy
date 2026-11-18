@@ -242,7 +242,7 @@ export type CheckFixKind = "MODELS" | "IMAGE_MODEL" | "VOICE" | "RECORD_PERMISSI
 
 export type CheckGroup = "MODELS" | "VOICE" | "PERMISSIONS";
 
-export type CheckId = "CHAT" | "DEEPSEEK" | "IMAGE" | "TOOLS" | "ASR" | "JEV" | "TTS" | "WAKE" | "MIC" | "COMPANION" | "REALTIME" | "RECORD_PERMISSION" | "OVERLAY" | "ACCESSIBILITY" | "NOTIFICATIONS";
+export type CheckId = "CHAT" | "DEEPSEEK" | "IMAGE" | "TOOLS" | "ASR" | "JEV" | "TTS" | "WAKE" | "MIC" | "REALTIME" | "RECORD_PERMISSION" | "OVERLAY" | "ACCESSIBILITY" | "NOTIFICATIONS";
 
 export interface CheckLine {
   finding: Finding;
@@ -286,59 +286,6 @@ export interface ClientInfo {
   name: string;
   version?: string;
   title?: string;
-}
-
-export interface CompanionConfig {
-  enabled?: boolean;
-  mode?: CompanionMode;
-  threshold?: number;
-  service?: CompanionService;
-  persona?: string;
-  endpoints?: Partial<Record<CompanionService, CompanionEndpoint>>;
-}
-
-export interface CompanionDecisionView {
-  atEpochMillis: number;
-  words: string;
-  toCompanion: boolean;
-  reason: Finding;
-}
-
-export interface CompanionDecisionsResult {
-  decisions: Array<CompanionDecisionView>;
-}
-
-export interface CompanionEndpoint {
-  baseUrl: string;
-  model: string;
-  extraBody: string;
-}
-
-export type CompanionMode = "OBSERVE" | "ROUTE";
-
-export interface CompanionSaveParams {
-  config: CompanionConfig;
-  key?: string;
-}
-
-export interface CompanionSaveResult {
-  view: CompanionView;
-  error?: Finding | null;
-}
-
-export type CompanionService = "QWEN" | "DOUBAO" | "HUNYUAN" | "CUSTOM";
-
-export interface CompanionTryResult {
-  reply?: string | null;
-  elapsedMillis?: number;
-  failure?: Finding | null;
-}
-
-export interface CompanionView {
-  config?: CompanionConfig;
-  ownKeys?: Array<CompanionService>;
-  usableKeys?: Array<CompanionService>;
-  notReady?: Finding | null;
 }
 
 export type ConfirmationMode = "ASK_EVERY_TIME" | "ALLOW_CONFIRMED_DOMAINS" | "ALLOW_ALL_SESSION" | "DENY_ALL";
@@ -2279,10 +2226,6 @@ export interface ClientRequests {
   "plugins/remove": { params: PluginRemoveParams; result: PluginListResult };
   "jev/setToolSearch": { params: JevSettings; result: SaveResult };
   "checks/run": { params: IdsParams; result: Empty };
-  "companion/read": { params: Empty; result: CompanionView };
-  "companion/save": { params: CompanionSaveParams; result: CompanionSaveResult };
-  "companion/try": { params: TextParams; result: CompanionTryResult };
-  "companion/decisions": { params: Empty; result: CompanionDecisionsResult };
   "connectors/list": { params: Empty; result: ConnectorCatalog };
   "connectors/refreshAll": { params: Empty; result: ConnectorStatuses };
   "connectors/refresh": { params: IdParams; result: ConnectorStatus };

@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.a2a.A2aProfilesPane
-import cc.noharry.bothy.app.companion.CompanionPane
 import cc.noharry.bothy.app.console.ui.SelectableOptionRow
 import cc.noharry.bothy.app.evidence.HealthPane
 import cc.noharry.bothy.app.image.ImageModelPane
@@ -59,7 +58,6 @@ internal enum class SettingsSection(@StringRes val label: Int) {
     MODELS(R.string.settings_section_models),
     IMAGE_MODEL(R.string.settings_section_image_model),
     VOICE(R.string.settings_section_voice),
-    COMPANION(R.string.settings_section_companion),
     REALTIME(R.string.settings_section_realtime),
     USAGE(R.string.settings_section_usage),
     MEMORY(R.string.settings_section_memory),
@@ -75,7 +73,7 @@ internal fun SettingsShell(state: ServerState, actions: ConsoleActions, onBack: 
     var sectionName by rememberSaveable { mutableStateOf(SettingsSection.GENERAL.name) }
     // A phone lists the sections and opens one at a time (owner 2026-11-02: 做一套手机适配的界面).
     var opened by rememberSaveable { mutableStateOf(false) }
-    val section = SettingsSection.valueOf(sectionName)
+    val section = SettingsSection.entries.firstOrNull { it.name == sectionName } ?: SettingsSection.GENERAL
     val open = { next: SettingsSection -> sectionName = next.name; opened = true }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val rail = maxWidth >= SETTINGS_RAIL_BREAKPOINT
@@ -138,7 +136,6 @@ internal fun SettingsSectionContent(
         SettingsSection.MODELS -> SettingsModelsContent(state, actions)
         SettingsSection.IMAGE_MODEL -> ImageModelPane()
         SettingsSection.VOICE -> VoiceSettingsPane()
-        SettingsSection.COMPANION -> CompanionPane()
         SettingsSection.REALTIME -> RealtimePane()
         SettingsSection.USAGE -> UsagePane()
         SettingsSection.MEMORY -> MemoryPane(actions.clearMemoriesAndRuntimeData)

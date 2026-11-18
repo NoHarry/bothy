@@ -183,7 +183,7 @@
     <string name="realtime_saved_after_restart">Saved · takes effect when you end this conversation and wake again</string>
     <string name="realtime_saved_next_wake">Saved; takes effect from the next wake</string>
     <string name="realtime_persona_text">Persona (edit and save to make it custom; the rules for handing tasks to Bothy and ending the conversation are added after it)</string>
-    <string name="realtime_intro">For demos: after a wake, Doubao\'s end-to-end real-time voice (Seeduplex) listens and talks directly and answers small talk itself; for tasks it hands them to Bothy (who stays silent) and tells you the result. When on, the wake and the microphone button both go this way, skipping speech recognition, Jev and Companion. It uses the Doubao Speech key in Settings → Voice → Keys, and end-to-end real-time voice must be enabled in the Doubao console.</string>
+    <string name="realtime_intro">For demos: after a wake, Doubao\'s end-to-end real-time voice (Seeduplex) listens and talks directly and answers small talk itself; for tasks it hands them to Bothy (who stays silent) and tells you the result. When on, the wake and the microphone button both go this way, skipping speech recognition and Jev. It uses the Doubao Speech key in Settings → Voice → Keys, and end-to-end real-time voice must be enabled in the Doubao console.</string>
     <string name="realtime_no_key">No Doubao Speech key yet: add one in Settings → Voice → Keys first.</string>
     <string name="realtime_enable">Turn on end-to-end demo mode</string>
     <string name="realtime_barge_in">Allow interruptions (full duplex)</string>

@@ -12,10 +12,6 @@ import cc.noharry.agent.appserver.server.AppServerConfig
 import cc.noharry.agent.appserver.server.AppServerTesting
 import cc.noharry.agent.appserver.server.PluginHost
 import cc.noharry.agent.appserver.server.PluginSwitches
-import cc.noharry.bothy.protocol.CompanionConfig
-import cc.noharry.bothy.protocol.CompanionMode
-import cc.noharry.bothy.server.companion.companionMessages
-import cc.noharry.bothy.server.companion.decideCompanionRoute
 import cc.noharry.bothy.server.server.BothyImages
 import cc.noharry.bothy.server.server.BothyPersona
 import cc.noharry.bothy.server.server.bothyConfig
@@ -32,7 +28,7 @@ import org.robolectric.annotation.Config
 
 /**
  * Bothy's side of what 小博 remembers: its plugins name Bothy's places in their tools' words, and the profile reaches its
- * end-to-end voice and its companion. The memory book, its tool and its words are the memory plugin's (`UserMemoryTest`
+ * end-to-end voice. The memory book, its tool and its words are the memory plugin's (`UserMemoryTest`
  * and `MemoryWordsTest` in agent-app-memory); the picture tool's words are the pictures plugin's.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -62,7 +58,7 @@ class UserMemoryTest {
     }
 
     @Test
-    fun theProfileReachesTheEndToEndModelAndTheCompanion() {
+    fun theProfileReachesTheEndToEndModel() {
         AppServerTesting.install(bothyConfig())
         val memories = listOf(
             UserMemory("m1", MemoryCategory.IDENTITY, "叫我老王", MemorySource.SAID, null, 1_000L, 1_000L),
@@ -75,11 +71,6 @@ class UserMemoryTest {
         assertTrue(on.contains("由小博记下") && on.endsWith("开空调一般 22 度"))
         val off = realtimeInstructions("你是小博。", profile, remembers = false)
         assertFalse(off.contains("由小博记下") || off.contains("老王"))
-        val system = companionMessages("你是小博。", emptyList(), "今天好累", profile).first().second
-        assertTrue(system.endsWith(profile))
-        val companion = CompanionConfig(enabled = true, mode = CompanionMode.ROUTE)
-        assertFalse(decideCompanionRoute(companion, "记住我喜欢周杰伦", 0.95, null, false).toCompanion)
-        assertFalse(decideCompanionRoute(companion, "以后叫我老王吧", 0.95, null, false).toCompanion)
         assertEquals("", memoryProfileText(emptyList()))
     }
 

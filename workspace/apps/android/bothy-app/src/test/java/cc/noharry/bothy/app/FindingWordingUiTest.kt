@@ -89,7 +89,6 @@ class FindingWordingUiTest {
 
     @Test
     fun scoresAndCountsAreWordedAsNumbers() {
-        assertEquals("small_talk 0.62 < 0.75", en.words(finding(BothyFindingCode.COMPANION_REASON_BELOW, 0.62, 0.75)))
         assertTrue(zh.words(Finding(BothyFindingCode.TOOLS_COUNT, listOf("5"), count = 5)).contains("5"))
     }
 

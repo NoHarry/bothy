@@ -25,7 +25,6 @@ import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.VoiceEngine
 import cc.noharry.bothy.protocol.view.OverlayHud
 import cc.noharry.bothy.protocol.view.overlayHud
-import cc.noharry.bothy.server.companion.SmallTalkCompanion
 import cc.noharry.bothy.server.voice.realtime.RealtimeConfig
 import cc.noharry.bothy.server.voice.realtime.RealtimeVoice
 import cc.noharry.bothy.server.voice.realtime.dismisses
@@ -132,8 +131,6 @@ internal object VoiceController {
     private var clientRunning = false
     /** The request the agent is working on, for Jev's append-or-replace question. */
     private var runtimeTask = ""
-    /** The last reply shown in the local console: an agent's question there means the next words answer it (陪聊). */
-    private var lastShownReply: String? = null
     private var clientTask = ""
     /** What the agent has done for its task so far, for Jev; rebuilt at most every [PROGRESS_REFRESH_MILLIS]. */
     private var runtimeProgress = ""
@@ -281,8 +278,6 @@ internal object VoiceController {
             // A wake or a tap is the speaker calling the assistant; a follow-up is the assistant's own doing.
             calledAtStart = origin != VoiceOrigin.FOLLOW_UP,
             nearGate = nearGate(appContext, config),
-            // 陪聊: Jev also scores small talk while the companion is on (read for each turn, so the switch applies at once).
-            askSmallTalk = { !A2aClientConsole.isEnabled(appContext) && SmallTalkCompanion.scoring(appContext) },
         )
         session = created
         tee = recording
@@ -406,7 +401,6 @@ internal object VoiceController {
     fun stop(resumeWake: Boolean = true) {
         sendingHold = false
         // A small-talk reply still on its way is not said once the session is over.
-        SmallTalkCompanion.cancel()
         realtime?.let { return stopRealtime(it, resumeWake) }
         val active = session ?: return
         session = null
@@ -479,7 +473,6 @@ internal object VoiceController {
         val hearing = listening && state.value.liveText.isNotBlank()
         if (client) A2aClientConsole.cancel(app)
         if (run) ServerLink.turns.stop()
-        SmallTalkCompanion.cancel()
         TtsActivity.interrupt()
         val stopped = listOfNotNull("client task".takeIf { client }, "run".takeIf { run }, "speech".takeIf { speaking }, "turn".takeIf { hearing })
         if (stopped.isNotEmpty()) VoiceLog.i(TAG, "wake interrupts: ${stopped.joinToString()}")
@@ -511,7 +504,6 @@ internal object VoiceController {
             if (!seeded && !forClient) ui.lastLocalExchange().forEach { (user, text) -> if (user) active.recordUser(text) else active.recordAssistant(text) }
             seeded = true
             if (runtimeRunning && !ui.isRunning) ui.lastAssistantText()?.let(active::recordAssistant)
-            lastShownReply = ui.lastAssistantText()
             runtimeRunning = ui.isRunning
             runtimeTask = ui.currentRequest?.text.orEmpty()
             if (ui.isRunning && progressDue()) runtimeProgress = ui.overlayHud().voiceProgress()
@@ -599,9 +591,6 @@ internal object VoiceController {
      * so the agent does not repeat it.
      */
     private fun handOver(context: Context, handOver: VoiceHandOver) {
-        // 陪聊: a new turn of small talk goes to the companion service; anything else, and its failures, to the agent.
-        if (!A2aClientConsole.isEnabled(context) && SmallTalkCompanion.take(context, handOver, lastShownReply) { reply -> session?.recordAssistant(reply) }) return
-        SmallTalkCompanion.cancel()
         if (handOver.mode != VoiceHandOverMode.APPEND) return submitVoiceText(context, handOver)
         val task = if (clientRunning) clientTask else runtimeTask
         VoiceFeedback.handedOver(handOver.mode, handOver.text, loadVoiceConfig(context).handOverChime)
@@ -619,9 +608,9 @@ internal object VoiceController {
         }
     }
 
-    /** adb (DEBUG_SEND_TEXT voice_turn): a new voice turn as Jev hands it over, with its small-talk score, for 陪聊. */
-    fun simulateTurn(context: Context, text: String, smallTalk: Double?) =
-        handOver(context.applicationContext, VoiceHandOver(text, VoiceHandOverMode.NEW_TURN, smallTalk))
+    /** adb (DEBUG_SEND_TEXT voice_turn): a new voice turn as Jev hands it over. */
+    fun simulateTurn(context: Context, text: String) =
+        handOver(context.applicationContext, VoiceHandOver(text, VoiceHandOverMode.NEW_TURN))
 
     /**
      * "退下吧" in a woken session: the task it asked for stops and so does the speech, a parting chime plays, the
@@ -635,7 +624,6 @@ internal object VoiceController {
         val clientWorking = if (realtime != null) context != null && A2aClientConsole.isEnabled(context) && A2aClientConsole.state.running else clientRunning
         val runWorking = if (realtime != null) ServerLink.turns.running else runtimeRunning
         VoiceLog.i(TAG, "woken session dismissed by voice; stopping ${if (clientWorking) "client task" else if (runWorking) "run" else "nothing"}")
-        SmallTalkCompanion.cancel()
         when {
             context != null && clientWorking -> A2aClientConsole.cancel(context)
             runWorking -> ServerLink.turns.stop()

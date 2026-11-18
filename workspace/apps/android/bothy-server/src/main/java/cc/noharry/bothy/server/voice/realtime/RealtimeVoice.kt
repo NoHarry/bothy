@@ -423,7 +423,7 @@ internal class RealtimeVoice(
         VoiceLog.i(TAG, "heard while 小博 says a late result, not the speaker's: $text (the model's answer is dropped)")
     }
 
-    /** A reply that handed nothing to 小博 goes into the console's session, like 陪聊's; a task's reply is 小博's own. */
+    /** A reply that handed nothing to 小博 is recorded in the console's session; a task's reply is 小博's own. */
     private fun replied(text: String) {
         if (heardOverXiaobo) return VoiceLog.i(TAG, "replied to words heard over 小博, dropped: $text")
         VoiceLog.i(TAG, "replied${if (toolTurn) " after ask_xiaobo" else ""}: $text")

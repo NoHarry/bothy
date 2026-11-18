@@ -179,7 +179,7 @@
     <string name="realtime_saved_after_restart">已保存 · 结束当前对话后重新唤醒生效</string>
     <string name="realtime_saved_next_wake">已保存，下次唤醒生效</string>
     <string name="realtime_persona_text">人设内容（改了按保存就是自定义；办事交给小博、结束对话的规则会自动加在后面）</string>
-    <string name="realtime_intro">演示用：唤醒后由豆包端到端实时语音（Seeduplex）直接听和说，闲聊它自己回答；要办事时它把事情交给小博执行（小博不出声），再把结果说给你。打开后，唤醒和麦克风按钮都走这条路，不经过语音识别、Jev 和陪聊。用的是 设置 → 语音 → 密钥 里的豆包语音 key，控制台要开通端到端实时语音。</string>
+    <string name="realtime_intro">演示用：唤醒后由豆包端到端实时语音（Seeduplex）直接听和说，闲聊它自己回答；要办事时它把事情交给小博执行（小博不出声），再把结果说给你。打开后，唤醒和麦克风按钮都走这条路，不经过语音识别和 Jev。用的是 设置 → 语音 → 密钥 里的豆包语音 key，控制台要开通端到端实时语音。</string>
     <string name="realtime_no_key">还没有豆包语音 key：先到 设置 → 语音 → 密钥 填写。</string>
     <string name="realtime_enable">启用端到端演示模式</string>
     <string name="realtime_barge_in">允许打断（全双工）</string>

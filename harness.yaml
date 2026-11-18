@@ -110,7 +110,7 @@ architecture:
       path: "workspace/apps/android/bothy-server/src/main/**"
       level: 1
       import_prefix: "cc.noharry.bothy.server"
-    # Bothy's part of the protocol (voice, checks, on-device model, companion, connectors), on the app server's protocol:
+    # Bothy's part of the protocol (voice, checks, on-device model, connectors), on the app server's protocol:
     # imports neither side.
     - name: "bothy_protocol"
       path: "workspace/apps/android/bothy-protocol/src/main/**"

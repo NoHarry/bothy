@@ -5,7 +5,7 @@ plugins {
 
 // Bothy's part of the wire between its server and its front ends (the console, the phone screens, the overlay, a PC
 // over adb): the app server's protocol (the runtime's cc.noharry:agent-app-protocol) plus Bothy's own methods,
-// sections and finding codes (voice, checks, the on-device model, companion chat, connectors, onboarding). Plain
+// sections and finding codes (voice, checks, the on-device model, connectors, onboarding). Plain
 // Kotlin, no Android.
 kotlin {
     jvmToolchain(17)

@@ -20,7 +20,7 @@ enum class CheckFixKind { MODELS, IMAGE_MODEL, VOICE, RECORD_PERMISSION, OVERLAY
 /** The checks Settings → 检查 runs, in order; [CheckRequests.RUN] takes their names. */
 @Serializable
 enum class CheckId {
-    CHAT, DEEPSEEK, IMAGE, TOOLS, ASR, JEV, TTS, WAKE, MIC, COMPANION, REALTIME, RECORD_PERMISSION, OVERLAY, ACCESSIBILITY, NOTIFICATIONS,
+    CHAT, DEEPSEEK, IMAGE, TOOLS, ASR, JEV, TTS, WAKE, MIC, REALTIME, RECORD_PERMISSION, OVERLAY, ACCESSIBILITY, NOTIFICATIONS,
 }
 
 /** The heading a check comes under. */

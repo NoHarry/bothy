@@ -38,7 +38,6 @@ import cc.noharry.bothy.protocol.CheckId
 import cc.noharry.bothy.protocol.VoiceEngine
 import cc.noharry.bothy.server.server.BothyImages
 import cc.noharry.bothy.server.server.ServerLink
-import cc.noharry.bothy.server.companion.checkCompanion
 import cc.noharry.bothy.server.tools.checkToolCatalog
 import cc.noharry.bothy.server.voice.WakeWord
 import cc.noharry.bothy.server.voice.XIAOBO_VOICE_IDENTITY
@@ -101,7 +100,6 @@ internal val DEBUG_CHECKS: List<HealthCheck> = listOf(
     HealthCheck(CheckId.TTS, CheckGroup.VOICE, ::checkTts),
     HealthCheck(CheckId.WAKE, CheckGroup.VOICE, ::checkWake),
     HealthCheck(CheckId.MIC, CheckGroup.VOICE, ::checkRecording),
-    HealthCheck(CheckId.COMPANION, CheckGroup.VOICE, ::checkCompanion),
     HealthCheck(CheckId.REALTIME, CheckGroup.VOICE, ::checkRealtime),
     HealthCheck(CheckId.RECORD_PERMISSION, CheckGroup.PERMISSIONS, ::checkRecordPermission),
     HealthCheck(CheckId.OVERLAY, CheckGroup.PERMISSIONS, ::checkOverlay),

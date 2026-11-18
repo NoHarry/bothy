@@ -18,6 +18,9 @@ Keep private legacy data outside the repositories. Publishing and release tags r
   concurrent ordering differences.
 - Completed L11's public v3 record mirror, trajectory and host integration. The diagnostic tools read SQLite records,
   blob parts and message references directly; tests include a live WAL copy and torn-copy retry.
+- Removed the retired small-talk companion: implementation, settings, health check, protocol routes, embedded-key
+  packaging, tablet/phone UI, resources and voice dispatch. Independent realtime voice and its memory-profile tests
+  remain. A saved retired settings section now falls back to General after an upgrade. Tests exclusively for the removed feature were removed with it; protocol schemas were regenerated.
 - Began L13's child conversations and durable report acknowledgement. A report stays pending until the report turn's
   start is durable; the host's board and accounting read rebuildable projections.
 
@@ -38,6 +41,8 @@ Keep private legacy data outside the repositories. Publishing and release tags r
   cursor-overflow, reference-boundary and wall-clock-reversal checks passed.
 - Bothy's complete validation against L11 passed build, architecture lint, tests, API checks and verification in
   97.69 seconds. Bothy's public device-test Kotlin compilation also passed; no physical device test was claimed.
+- Companion removal: protocol schema generation, protocol tests and the complete server/app unit-test tasks passed.
+  Full host validation passed build, architecture, test and verification in 77.24 seconds.
 - Cumulative integration of L10-L13 and its SDK gate remain in progress. A separate independent real-turn
   probe exposed automatic large-string blobs becoming visible too late for the fold; repair and regression checks
   are required before final acceptance.

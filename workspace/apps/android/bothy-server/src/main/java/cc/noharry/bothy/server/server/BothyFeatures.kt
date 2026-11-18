@@ -190,7 +190,7 @@ internal class PlaygroundRoutes(private val app: Context) : RouteModule {
 }
 
 private fun voiceRoutes(app: Context): List<RouteModule> =
-    listOf(VoiceSettingsRoutes(app), VoiceControlRoutes(app), RealtimeRoutes(app), CompanionRoutes(app), ToolSearchRoutes(app))
+    listOf(VoiceSettingsRoutes(app), VoiceControlRoutes(app), RealtimeRoutes(app), ToolSearchRoutes(app))
 
 private fun onDeviceRoutes(): List<RouteModule> = listOf(OnDeviceRoutes())
 
