@@ -13,6 +13,11 @@ class ConversationFileRulesTest(unittest.TestCase):
         self.assertTrue(problems(path, 'target.writeText(json)'))
         self.assertTrue(problems(path, 'import android.database.sqlite.SQLiteDatabase'))
 
+    def test_atomic_writers_cannot_create_another_conversation_store(self):
+        path = self.source("cards", "ReturnedStore")
+        self.assertTrue(problems(path, 'saveFileAtomically(target, json)'))
+        self.assertTrue(problems(path, 'AtomicFile(target).startWrite()'))
+
     def test_legacy_delegation_name_does_not_allow_its_old_writer(self):
         path = self.source("a2a", "A2aDelegations")
         self.assertFalse(problems(path, 'val legacy = "a2a-delegations.json"'))

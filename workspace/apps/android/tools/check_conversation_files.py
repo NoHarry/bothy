@@ -7,10 +7,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 OLD_NAMES = ("turns.jsonl", '"meta.json"', ".history.json", ".thread.json", "loop-history.json",
              "usage-ledger.json", "subagents.jsonl", "a2a-delegations.json")
-FILE_IO = re.compile(r"\b(?:FileInputStream|FileOutputStream|FileReader|FileWriter|PrintWriter|RandomAccessFile|FileChannel|Files)\b|"
+FILE_IO = re.compile(r"\b(?:FileInputStream|FileOutputStream|FileReader|FileWriter|PrintWriter|RandomAccessFile|FileChannel|Files|AtomicFile)\b|"
                      r"java\.nio\.file\.\*|java\.sql|android\.database|"
                      r"\b(?:readText|readBytes|readLines|writeText|appendText|writeBytes|appendBytes|inputStream|outputStream|"
-                     r"bufferedReader|bufferedWriter|writeReliabilityText|readTextOrNull|readLinesOrEmpty)\b|\.\s*(?:reader|writer)\s*\(|::\s*(?:reader|writer)\b|kotlin\.io\.(?:reader|writer)\b")
+                     r"bufferedReader|bufferedWriter|writeReliabilityText|saveFileAtomically|readTextOrNull|readLinesOrEmpty)\b|\.\s*(?:reader|writer)\s*\(|::\s*(?:reader|writer)\b|kotlin\.io\.(?:reader|writer)\b")
 # Each exception is a reviewed file and its purpose, never an entire plugin/package.
 IO_EXCEPTIONS = {
     "agent-app-plans/src/main/java/cc/noharry/agent/appserver/plans/PlanLedger.kt": "seq-tagged plan cache and legacy importer",

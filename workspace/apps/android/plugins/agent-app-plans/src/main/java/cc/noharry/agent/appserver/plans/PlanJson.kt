@@ -24,7 +24,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-/** `files/plans/plans.json`: `{version, plans:[…], history:[…]}`. */
+/** Legacy/cache body: `{version, plans:[…], history:[…]}`; the derived cache adds its durable host-log `seq`. */
 internal fun encodePlanFile(plans: List<Plan>, history: List<PlanFiring>): String = buildJsonObject {
     put("version", 1)
     put("plans", buildJsonArray { plans.forEach { add(encodePlan(it)) } })

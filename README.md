@@ -275,6 +275,13 @@ The apps use the runtime published on Maven Central (`agentRuntimeVersion` in `g
 its source instead, clone it beside this repository: Gradle then builds it in place of the published artifacts
 (`settings.gradle.kts`; `-PagentRuntimeDir=` goes back to the published version).
 
+The log-source development line requires the matching **0.6.0-SNAPSHOT SDK source checkout**, through that composite
+build or `-PagentRuntimeDir=<sdk-checkout>`; its new APIs are not in Maven 0.5.0. It uses one `no_backup/app-server/log.db`
+for conversations, imports old data into it with sources archived under `legacy-0.5/`, and keeps voice history on by
+default. The small-talk companion is removed; existing companion turns import. See the
+[development migration guide](docs/design/log-as-source-migration.md). The committed release dependency changes after
+an authorized SDK publication.
+
 ```bash
 git clone https://github.com/NoHarry/bothy.git
 cd bothy/workspace/apps/android

@@ -102,7 +102,7 @@ internal fun bothyConfig() = AppServerConfig(
     allowUnsignedPackages = BuildConfig.DEBUG,
     // A debug build also listens on localabstract:bothy (tools/bothy-protocol) and localabstract:bothy-acp (editors).
     debugSockets = BuildConfig.DEBUG,
-    // Each run's model calls, events and replay check kept as files, as Bothy always has (debug and release alike).
+    // Each run's model calls, events and replay check kept in the conversation log (debug and release alike).
     diagnostics = true,
 )
 
