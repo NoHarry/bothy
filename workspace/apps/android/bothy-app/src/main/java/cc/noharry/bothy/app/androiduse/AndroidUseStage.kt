@@ -1,5 +1,6 @@
 package cc.noharry.bothy.app.androiduse
 import android.content.Context
+import android.annotation.SuppressLint
 import android.graphics.Matrix
 import android.graphics.PixelFormat
 import android.graphics.SweepGradient
@@ -297,7 +298,7 @@ internal class AndroidUseStage(
         // got through by ACTION_CLICK). Trusted, it lets them pass; otherwise the ordinary overlay and its alpha do.
         if (context.grantsSystemWindows() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || trusted)) {
             val fallback = params.type
-            params.type = TYPE_DRAG
+            params.useTrustedDragType()
             if (runCatching { windowManager.addView(view, params) }.isSuccess) return
             params.type = fallback
         }
@@ -319,6 +320,10 @@ private class StageRipple(val centre: Offset, val id: Long)
 
 /** WindowManager.LayoutParams.TYPE_DRAG (FIRST_SYSTEM_WINDOW + 16), hidden in the public SDK; needs INTERNAL_SYSTEM_WINDOW. */
 private const val TYPE_DRAG = 2016
+
+/** The public WindowType IntDef omits this valid hidden platform constant; the caller checks permission and trust. */
+@SuppressLint("WrongConstant")
+private fun WindowManager.LayoutParams.useTrustedDragType() { type = TYPE_DRAG }
 
 private const val STAGE_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or

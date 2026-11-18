@@ -71,6 +71,7 @@ internal class PhoneLiveUpdate(private val service: Service, private val inForeg
 }
 
 /** Keeps the service in the foreground with [notification]; false when the system refuses it now. */
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
 private fun Service.holdForeground(notification: Notification): Boolean = try {
     startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
     true
@@ -91,7 +92,9 @@ private fun Context.liveNotification(signal: OverlayTaskSignal): Notification =
         .setCategory(Notification.CATEGORY_PROGRESS)
         .setContentIntent(starting(PhoneAssistant.intent(this, open = true), REQUEST_OPEN))
         .addAction(Notification.Action.Builder(null, getString(R.string.phone_assist_stop), starting(stopIntent(this), REQUEST_STOP)).build())
-        .setRequestPromotedOngoing(true)
+        .apply {
+            if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) setRequestPromotedOngoing(true)
+        }
         .setShortCriticalText(getString(R.string.phone_assist_live_chip))
         .build()
 

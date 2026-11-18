@@ -31,12 +31,13 @@ import cc.noharry.bothy.app.frontend.LocalServer
 internal fun A2aServerAccess(modifier: Modifier = Modifier) {
     val server = LocalServer.current
     val context = LocalContext.current
+    val title = stringResource(R.string.a2a_server_title)
     var token by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Dimens.spaceXs)) {
-        Text(stringResource(R.string.a2a_server_title), style = ConsoleType.body, color = ConsoleColors.text)
+        Text(title, style = ConsoleType.body, color = ConsoleColors.text)
         Text(stringResource(R.string.a2a_server_hint), style = ConsoleType.meta, color = ConsoleColors.muted)
         token?.let { Text(it, style = ConsoleType.meta, fontFamily = FontFamily.Monospace, color = ConsoleColors.text) }
         if (failed) Text(stringResource(R.string.a2a_server_read_failed), style = ConsoleType.meta, color = ConsoleColors.danger)
@@ -55,7 +56,7 @@ internal fun A2aServerAccess(modifier: Modifier = Modifier) {
                 Text(stringResource(if (busy) R.string.common_loading else if (token == null) R.string.a2a_server_show else R.string.a2a_server_hide))
             }
             TextButton(enabled = token != null, onClick = {
-                token?.let { copied = copyA2aServerToken(context, context.getString(R.string.a2a_server_title), it) }
+                token?.let { copied = copyA2aServerToken(context, title, it) }
             }) {
                 Text(stringResource(if (copied) R.string.a2a_server_copied else R.string.a2a_server_copy))
             }

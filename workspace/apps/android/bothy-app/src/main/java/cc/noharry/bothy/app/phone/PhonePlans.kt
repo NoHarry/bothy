@@ -50,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -78,7 +80,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.TextStyle
-import java.util.Locale
 
 /**
  * Plans on a phone, as the design draws them: a card for each (its name, when it comes due, its switch), a new plan
@@ -218,7 +219,8 @@ private class PlanForm {
 @Composable
 private fun NewPlanSheet(onDismiss: () -> Unit) {
     val colors = ConsoleColors
-    val context = LocalContext.current
+    val resources = LocalResources.current
+    val notSaved = stringResource(R.string.plans_problem_not_saved)
     val server = LocalServer.current
     val form = rememberSaveable(saver = PlanForm.Saver) { PlanForm() }
     var refused by remember { mutableStateOf<String?>(null) }
@@ -246,11 +248,11 @@ private fun NewPlanSheet(onDismiss: () -> Unit) {
                 form.draft(zone),
                 onRefused = {
                     saving = false
-                    refused = context.getString(R.string.plans_problem_not_saved)
+                    refused = notSaved
                 },
             ) { result ->
                 saving = false
-                result.error?.let { refused = context.resources.words(it) } ?: onDismiss()
+                result.error?.let { refused = resources.words(it) } ?: onDismiss()
             }
         }
     }
@@ -262,6 +264,7 @@ private fun NewPlanSheet(onDismiss: () -> Unit) {
 private fun WhenFields(form: PlanForm, past: Boolean) {
     val colors = ConsoleColors
     val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0]
     Segments(listOf(stringResource(R.string.phone_plan_once), stringResource(R.string.phone_plan_weekly)), if (form.weekly) 1 else 0) { form.weekly = it == 1 }
     Spacer(Modifier.size(12.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -270,7 +273,7 @@ private fun WhenFields(form: PlanForm, past: Boolean) {
             Choice(stringResource(R.string.phone_plan_tomorrow), form.tomorrow) { form.tomorrow = true }
         } else {
             DayOfWeek.entries.forEach { day ->
-                Choice(day.getDisplayName(TextStyle.SHORT, Locale.getDefault()), day.value in form.days) {
+                Choice(day.getDisplayName(TextStyle.SHORT, locale), day.value in form.days) {
                     form.days = if (day.value in form.days) form.days - day.value else form.days + day.value
                 }
             }
