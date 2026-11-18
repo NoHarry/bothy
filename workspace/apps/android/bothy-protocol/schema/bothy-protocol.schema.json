@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Bothy protocol",
   "description": "Messages between Bothy's server and its clients: JSON-RPC 2.0 without the \"jsonrpc\" member, one message per line. Generated from bothy-protocol by ./gradlew :bothy-protocol:generateSchema; do not edit. Unknown members are ignored and null ones left out. An extension section's data is typed under extensionSections by the section's name.",
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "methods": {
     "clientRequests": {
       "initialize": {
@@ -53,6 +53,14 @@
           "$ref": "#/$defs/ThreadSnapshot"
         }
       },
+      "thread/readOlder": {
+        "params": {
+          "$ref": "#/$defs/ThreadReadOlderParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ThreadSnapshot"
+        }
+      },
       "thread/subscribe": {
         "params": {
           "$ref": "#/$defs/ThreadIdParams"
@@ -79,7 +87,7 @@
       },
       "turn/steer": {
         "params": {
-          "$ref": "#/$defs/TextParams"
+          "$ref": "#/$defs/TurnSteerParams"
         },
         "result": {
           "$ref": "#/$defs/Empty"
@@ -3160,6 +3168,26 @@
         },
         "alwaysAsk": {
           "type": "boolean"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3183,6 +3211,26 @@
         },
         "final": {
           "type": "boolean"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3205,6 +3253,26 @@
         },
         "markdown": {
           "type": "boolean"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3260,6 +3328,26 @@
               "type": "null"
             }
           ]
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3283,6 +3371,26 @@
         },
         "fullText": {
           "type": "string"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -8229,6 +8337,24 @@
         "activeThreadId"
       ]
     },
+    "ThreadReadOlderParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "beforeItemId": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "threadId",
+        "beforeItemId"
+      ]
+    },
     "ThreadSnapshot": {
       "type": "object",
       "properties": {
@@ -8240,6 +8366,9 @@
           "items": {
             "$ref": "#/$defs/ConversationItem"
           }
+        },
+        "hasOlder": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -9110,6 +9239,27 @@
         "requestId"
       ]
     },
+    "TurnSteerParams": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "UriParams": {
       "type": "object",
       "properties": {
@@ -9407,6 +9557,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "keepVoiceHistory": {
+          "type": "boolean"
         }
       }
     },

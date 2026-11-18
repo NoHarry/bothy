@@ -221,6 +221,7 @@ internal object VoiceController {
      */
     fun closedByHand() {
         closedAt = SystemClock.elapsedRealtime()
+        VoiceHistory.cutAll("CARD_X")
         if (wakeSession) endWoken()
         TtsActivity.interrupt()
         ServerLink.speech.silence()
@@ -252,6 +253,7 @@ internal object VoiceController {
         val config = loadVoiceConfig(appContext)
         config.validationError(appContext)?.let { return it }
         val jevKey = loadJevKey(appContext).takeIf { config.jevTurns }.orEmpty()
+        val judgeModel = if (jevKey.isNotEmpty()) loadJevConfig(appContext).model else "direct"
         val engine = createEngine(appContext, config).getOrElse { return it.finding() }
         sessionEngine = config.engine
         sessionAsrModel = DashScopeAsrModel.of(config.dashscopeModel).id
@@ -267,8 +269,9 @@ internal object VoiceController {
             autoSubmit = config.autoSubmit,
             historyLimit = config.historyMessages,
             fullDuplex = fullDuplexActive(config),
-            onInterrupt = { main.post(TtsActivity::interrupt) },
-            onAgentTurn = agentTurns(origin),
+            onInterrupt = { VoiceHistory.cutAll("BARGE_IN"); main.post(TtsActivity::interrupt) },
+            onActedJudgment = { decision, judgment -> VoiceHistory.judged(decision, judgment, judgeModel) },
+            onAgentTurn = agentTurns(origin, judgeModel),
             hold = origin == VoiceOrigin.PRESS,
             // Only a hands-free session may be dismissed by voice; the console's mic is tapped off.
             onDismiss = if (origin.handsFree) ({ main.post(::dismissed) }) else null,
@@ -293,13 +296,13 @@ internal object VoiceController {
     }
 
     /** Where the session's turns go. A press-to-talk hold hands over what it heard, if anything, and closes the mic. */
-    private fun agentTurns(origin: VoiceOrigin): (VoiceHandOver) -> Unit = { turn ->
+    private fun agentTurns(origin: VoiceOrigin, judgeModel: String): (VoiceHandOver) -> Unit = { turn ->
         main.post {
             val ctx = appContext ?: return@post
             if (origin != VoiceOrigin.PRESS) {
-                handOver(ctx, turn)
+                handOver(ctx, turn, judgeModel)
             } else {
-                if (turn.text.isNotBlank()) handOver(ctx, turn)
+                if (turn.text.isNotBlank()) handOver(ctx, turn, judgeModel)
                 stop()
             }
         }
@@ -473,6 +476,7 @@ internal object VoiceController {
         val hearing = listening && state.value.liveText.isNotBlank()
         if (client) A2aClientConsole.cancel(app)
         if (run) ServerLink.turns.stop()
+        VoiceHistory.cutAll("WAKE")
         TtsActivity.interrupt()
         val stopped = listOfNotNull("client task".takeIf { client }, "run".takeIf { run }, "speech".takeIf { speaking }, "turn".takeIf { hearing })
         if (stopped.isNotEmpty()) VoiceLog.i(TAG, "wake interrupts: ${stopped.joinToString()}")
@@ -590,7 +594,8 @@ internal object VoiceController {
      * sentence (about a second), spoken ahead of the agent's queued speech, and the append then carries that sentence
      * so the agent does not repeat it.
      */
-    private fun handOver(context: Context, handOver: VoiceHandOver) {
+    private fun handOver(context: Context, handOver: VoiceHandOver, judgeModel: String = "direct") {
+        VoiceHistory.heard(handOver, judgeModel)
         if (handOver.mode != VoiceHandOverMode.APPEND) return submitVoiceText(context, handOver)
         val task = if (clientRunning) clientTask else runtimeTask
         VoiceFeedback.handedOver(handOver.mode, handOver.text, loadVoiceConfig(context).handOverChime)
@@ -628,6 +633,7 @@ internal object VoiceController {
             context != null && clientWorking -> A2aClientConsole.cancel(context)
             runWorking -> ServerLink.turns.stop()
         }
+        VoiceHistory.cutAll("DISMISS")
         TtsActivity.interrupt()
         endWoken()
         mutableDismissals.tryEmit(Unit)

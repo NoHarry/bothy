@@ -650,6 +650,7 @@ private data class VoiceDraft(
     val agentBound: String,
     val sideBound: String,
     val silenceCapSeconds: String,
+    val keepVoiceHistory: Boolean = true,
 ) {
     fun applyTo(saved: VoiceSettings): VoiceSettings = saved.copy(
         engine = engine,
@@ -663,6 +664,7 @@ private data class VoiceDraft(
         hotwords = parseHotwords(hotwords),
         bargeIn = bargeIn,
         handOverChime = handOverChime,
+        keepVoiceHistory = keepVoiceHistory,
         jevTurns = jevTurns,
         thresholds = saved.thresholds.copy(
             bargeIn = bargeInScore.toDoubleOrNull() ?: Double.NaN,
@@ -682,6 +684,7 @@ private data class VoiceDraft(
         echoCancel = config.echoCancel,
         bargeIn = config.bargeIn,
         handOverChime = config.handOverChime,
+        keepVoiceHistory = config.keepVoiceHistory,
         jevTurns = config.jevTurns,
     )
 
@@ -703,6 +706,7 @@ private data class VoiceDraft(
             bargeIn = config.bargeIn,
             bargeInScore = config.thresholds.bargeIn.toString(),
             handOverChime = config.handOverChime,
+            keepVoiceHistory = config.keepVoiceHistory,
             jevTurns = config.jevTurns,
             eos = config.thresholds.eos.toString(),
             eosFloor = config.thresholds.eosFloor.toString(),
@@ -735,6 +739,8 @@ private fun VoiceBargeInSection(draft: VoiceDraft, onDraft: (VoiceDraft) -> Unit
     VoiceField(score, draft.bargeInScore, { onDraft(draft.copy(bargeInScore = it)) }, number = true)
     val chime = stringResource(R.string.voice_hand_over_chime)
     VoiceSwitchRow(chime, draft.handOverChime) { on -> choose { it.copy(handOverChime = on) } }
+    VoiceSwitchRow(stringResource(R.string.voice_keep_history), draft.keepVoiceHistory) { on -> choose { it.copy(keepVoiceHistory = on) } }
+    Text(stringResource(R.string.voice_keep_history_note), style = ConsoleType.bodySmall, color = ConsoleColors.muted)
 }
 
 @Composable

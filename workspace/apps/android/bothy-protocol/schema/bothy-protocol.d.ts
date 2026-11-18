@@ -4,7 +4,7 @@
 // left out. A sealed type's member with a `type` of its own is named after both ("StateSectionRun" is the
 // `run` section).
 
-export declare const PROTOCOL_VERSION: 1;
+export declare const PROTOCOL_VERSION: 2;
 
 export interface A2aClientAnswerParams {
   questionId: string;
@@ -418,6 +418,8 @@ export interface ConversationItemApproval {
   createdAt: number;
   resolvedAt?: number | null;
   alwaysAsk?: boolean;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface ConversationItemMessage {
@@ -425,6 +427,8 @@ export interface ConversationItemMessage {
   role: TranscriptRole;
   content: string;
   final?: boolean;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface ConversationItemRuntimePhase {
@@ -432,6 +436,8 @@ export interface ConversationItemRuntimePhase {
   title: string;
   body: string;
   markdown?: boolean;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface ConversationItemToolCall {
@@ -443,6 +449,8 @@ export interface ConversationItemToolCall {
   status: ToolCallStatus;
   startedAt: number;
   finishedAt?: number | null;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface ConversationItemUserMessage {
@@ -450,6 +458,8 @@ export interface ConversationItemUserMessage {
   label: string;
   preview: string;
   fullText: string;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface CurrentRequest {
@@ -1723,9 +1733,16 @@ export interface ThreadListResult {
   activeThreadId: string;
 }
 
+export interface ThreadReadOlderParams {
+  threadId: string;
+  beforeItemId: number;
+  limit?: number;
+}
+
 export interface ThreadSnapshot {
   threadId: string;
   items: Array<ConversationItem>;
+  hasOlder?: boolean;
 }
 
 export interface ThreadStartResult {
@@ -1922,6 +1939,11 @@ export interface TurnStarted {
   startedAtEpochMillis?: number | null;
 }
 
+export interface TurnSteerParams {
+  text: string;
+  threadId?: string | null;
+}
+
 export interface UriParams {
   uri: string;
 }
@@ -2004,6 +2026,7 @@ export interface VoiceSettings {
   wakeSensitivity?: string;
   nearGateBelowDb?: number;
   hotwords?: Array<string>;
+  keepVoiceHistory?: boolean;
 }
 
 export interface VoiceSettingsResult {
@@ -2135,10 +2158,11 @@ export interface ClientRequests {
   "thread/select": { params: ThreadIdParams; result: ThreadSnapshot };
   "thread/delete": { params: ThreadIdParams; result: Empty };
   "thread/read": { params: ThreadIdParams; result: ThreadSnapshot };
+  "thread/readOlder": { params: ThreadReadOlderParams; result: ThreadSnapshot };
   "thread/subscribe": { params: ThreadIdParams; result: ThreadSnapshot };
   "thread/unsubscribe": { params: ThreadIdParams; result: Empty };
   "turn/start": { params: TurnStartParams; result: Empty };
-  "turn/steer": { params: TextParams; result: Empty };
+  "turn/steer": { params: TurnSteerParams; result: Empty };
   "turn/interrupt": { params: TurnInterruptParams; result: Empty };
   "approval/respond": { params: ApprovalRespondParams; result: Empty };
   "tools/setBasic": { params: NameEnabledParams; result: Empty };

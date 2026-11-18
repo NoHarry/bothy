@@ -346,6 +346,8 @@ internal data class ConsoleActions(
     val setWakeWord: (Boolean) -> Unit = {},
     /** 设置 → 通用 → 会话. */
     val setSessionPolicy: (SessionPolicy) -> Unit = {},
+    /** Prepend an older page to the named thread; completion is false when the person may retry. */
+    val loadOlder: (String, Long, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) },
 )
 
 internal data class TrajectoryActions(

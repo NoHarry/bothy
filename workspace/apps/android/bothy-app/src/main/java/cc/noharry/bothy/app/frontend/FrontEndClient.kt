@@ -10,6 +10,7 @@ import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
 import cc.noharry.agent.appserver.protocol.jsonrpc.RequestMethod
 import cc.noharry.bothy.server.server.BothyServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,6 +73,22 @@ internal class FrontEndClient(
                 return@launch
             }
             onAnswer(answer)
+        }
+    }
+
+    /** Loads an earlier page through the protocol client's live-update merge. */
+    fun readOlder(threadId: String, beforeItemId: Long, onDone: (Boolean) -> Unit) {
+        main.launch {
+            ready.await()
+            try {
+                client.readOlder(threadId, beforeItemId)
+                onDone(true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "Could not load earlier conversation rows", failure)
+                onDone(false)
+            }
         }
     }
 

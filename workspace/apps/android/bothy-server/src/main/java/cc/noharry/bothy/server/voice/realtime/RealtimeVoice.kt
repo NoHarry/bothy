@@ -1,3 +1,5 @@
+@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
+
 package cc.noharry.bothy.server.voice.realtime
 import cc.noharry.agent.appserver.protocol.isTurnStart
 import android.content.Context
@@ -273,7 +275,7 @@ internal class RealtimeVoice(
         while (true) {
             val (text, speak) = lateSpeeches.poll() ?: break
             xiaobo.says(text)
-            main.post(speak)
+            main.post { cc.noharry.bothy.server.voice.VoiceHistory.withKind("LATE", speak) }
         }
     }
 
@@ -288,6 +290,7 @@ internal class RealtimeVoice(
 
     /** The speaker cut in on 小博's late result: it stops, and the words are the model's to answer as any. */
     private fun bargeInOnXiaobo(words: String) {
+        cc.noharry.bothy.server.voice.VoiceHistory.cutAll("BARGE_IN")
         xiaobo.stopped()
         lateSpeeches.clear()
         heardOverXiaobo = false
@@ -395,6 +398,12 @@ internal class RealtimeVoice(
         replyOwedSince = now
         lastActivity = now
         heard = text
+        val endedAt = System.currentTimeMillis()
+        cc.noharry.bothy.server.voice.VoiceHistory.heard(
+            cc.noharry.bothy.voice.VoiceHandOver(text, VoiceHandOverMode.NEW_TURN,
+                startMs = endedAt - (now - hearingSince).coerceAtLeast(0), endMs = endedAt, engine = "seeduplex"),
+            REALTIME_USAGE_MODEL,
+        )
         heardAt = now
         heardWordsAt = now
         toolTurn = false
@@ -433,7 +442,7 @@ internal class RealtimeVoice(
         if (words.isBlank()) return
         heard = ""
         val label = context.getString(R.string.realtime_label)
-        main.post { ServerLink.turns.record(words, text, label, speak = false) }
+        main.post { ServerLink.turns.record(words, text, label, speak = false, forModel = words) }
     }
 
     private fun speak(pcm16: ByteArray) {

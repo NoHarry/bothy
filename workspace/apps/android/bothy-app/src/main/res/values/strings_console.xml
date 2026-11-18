@@ -420,4 +420,7 @@
     <string name="androiduse_status_failed">Couldn\'t turn on · needs WRITE_SECURE_SETTINGS granted by the platform signature</string>
     <string name="androiduse_status_off">Off</string>
     <string name="androiduse_status_waiting">On · waiting for the system to connect the accessibility service</string>
+    <string name="conversation_load_older">Load earlier messages</string>
+    <string name="conversation_loading_older">Loading earlier messages…</string>
+    <string name="conversation_retry_older">Try loading earlier messages again</string>
 </resources>

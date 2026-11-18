@@ -30,6 +30,7 @@ import cc.noharry.bothy.server.voice.SpeechFocus
 import cc.noharry.bothy.server.voice.VoiceController
 import cc.noharry.bothy.server.voice.VoiceFeedback
 import cc.noharry.bothy.server.voice.VoiceForegroundService
+import cc.noharry.bothy.server.voice.VoiceHistory
 import cc.noharry.bothy.server.voice.WakeAck
 import cc.noharry.bothy.server.voice.WakeWord
 import cc.noharry.bothy.server.voice.loadJevConfig
@@ -61,6 +62,7 @@ internal object VoiceFeature : AppServerPlugin {
         val app = ctx.app
         // Bothy's code reaches the conversation, speech and the assistant on screen through this plugin's context.
         ServerLink.attach(ctx)
+        VoiceHistory.attach(ctx)
         SpeechFocus.attach(app)
         SystemTts.attach(app)
         BothyVoice.start(app)

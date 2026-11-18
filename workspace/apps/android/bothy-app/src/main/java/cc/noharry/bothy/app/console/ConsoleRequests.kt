@@ -22,10 +22,10 @@ import cc.noharry.agent.appserver.protocol.ProviderSaveParams
 import cc.noharry.agent.appserver.protocol.QuestionAnswerParams
 import cc.noharry.agent.appserver.protocol.RunSettingsParams
 import cc.noharry.agent.appserver.protocol.SettingsRequests
-import cc.noharry.agent.appserver.protocol.TextParams
 import cc.noharry.agent.appserver.protocol.ThreadIdParams
 import cc.noharry.agent.appserver.protocol.TurnInterruptParams
 import cc.noharry.agent.appserver.protocol.TurnStartParams
+import cc.noharry.agent.appserver.protocol.TurnSteerParams
 import cc.noharry.agent.appserver.protocol.text
 import cc.noharry.bothy.app.a2a.A2aClientActions
 import cc.noharry.bothy.app.finding
@@ -45,7 +45,7 @@ internal fun consoleActions(
     openOverlay: () -> Unit,
 ): ConsoleActions = ConsoleActions(
     submit = { text -> server.send(ClientRequests.TURN_START, TurnStartParams(text)) },
-    steer = { text -> server.send(ClientRequests.TURN_STEER, TextParams(text)) },
+    steer = { text -> server.send(ClientRequests.TURN_STEER, TurnSteerParams(text, server.state.activeSessionId)) },
     answerQuestion = { question, text -> server.send(SettingsRequests.QUESTION_ANSWER, QuestionAnswerParams(question, text)) },
     approveConfirmation = { id -> server.send(ClientRequests.APPROVAL_RESPOND, ApprovalRespondParams(id, ApprovalDecision.APPROVE)) },
     denyConfirmation = { id -> server.send(ClientRequests.APPROVAL_RESPOND, ApprovalRespondParams(id, ApprovalDecision.DENY)) },
@@ -100,6 +100,7 @@ internal fun consoleActions(
     deletePlan = { id -> server.send(FeatureRequests.PLAN_DELETE, IdParams(id)) },
     setWakeWord = { on -> server.send(VoiceRequests.SET_WAKE_WORD, FlagParams(on)) },
     setSessionPolicy = { policy -> server.send(PreferenceRequests.SET_SESSION_POLICY, policy) },
+    loadOlder = server::readOlder,
     trajectory = TrajectoryActions(
         refresh = { server.send(SettingsRequests.TRAJECTORY_REFRESH, Empty) },
         loadOlderRuns = { server.send(SettingsRequests.TRAJECTORY_LOAD_OLDER, Empty) },

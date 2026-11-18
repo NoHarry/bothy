@@ -16,6 +16,7 @@ import cc.noharry.agent.spi.reliability.RuntimeCompletionOutcome
 import cc.noharry.agent.spi.reliability.RuntimeCompletionSummary
 import cc.noharry.agent.spi.reliability.RuntimeRunStatus
 import cc.noharry.bothy.server.voice.SpeechAudio
+import cc.noharry.bothy.server.voice.VoiceHistory
 import java.io.File
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
@@ -26,6 +27,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -65,6 +67,7 @@ internal class TtsAnnouncer(
         config: TtsConfig,
         ownsUi: (RuntimeRunScope) -> Boolean,
     ) {
+        VoiceHistory.bind(runScope.requestId, runScope.sessionId)
         if ((textOutput == null && !config.ready) || !ownsUi(runScope)) return
         // A partial or blocked answer: only what it asks is said (a run started by voice says its short reply).
         if (event is ThreadEvent.TurnCompleted && event.result.error?.code in SHORT_ANSWER_CODES) {
@@ -80,7 +83,7 @@ internal class TtsAnnouncer(
         }
         val asyncQuestion = (event as? ThreadEvent.ItemStarted)?.item as? cc.noharry.agent.Question
         if (asyncQuestion?.async == true && announcedQuestionIds.add(asyncQuestion.id)) {
-            enqueueAnnouncement(config, asyncQuestion.text, clearPending = false, kind = TtsAnnouncementKind.PROGRESS, runId = asyncQuestion.turnId)
+            enqueueAnnouncement(config, asyncQuestion.text, clearPending = false, kind = TtsAnnouncementKind.PROGRESS, runId = asyncQuestion.turnId, historyKind = "QUESTION")
             return
         }
         event.followUpQuestion()?.let { (runId, question) ->
@@ -96,7 +99,7 @@ internal class TtsAnnouncer(
             is ThreadEvent.TurnFailed -> {
                 if (SpokenRuns.contains(event.turnId)) {
                     val message = cc.noharry.bothy.server.voice.runtimeFailureFeedback()
-                    enqueueAnnouncement(config, message, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = event.turnId)
+                    enqueueAnnouncement(config, message, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = event.turnId, historyKind = "FAILURE")
                 }
                 dropQueuedForRun(event.turnId, keepFinal = true)
                 resetProgressOf(event.turnId)
@@ -125,7 +128,7 @@ internal class TtsAnnouncer(
         val alreadySpoken = synchronized(queueLock) {
             progressRunId == runId && startedProgressTexts.any { it.normalizedProgressKey() == text.normalizedProgressKey() }
         }
-        if (!alreadySpoken) enqueueAnnouncement(config, text, clearPending = true, runId = runId)
+        if (!alreadySpoken) enqueueAnnouncement(config, text, clearPending = true, runId = runId, historyKind = "QUESTION")
         dropQueuedForRun(runId, keepFinal = true)
         resetProgress()
     }
@@ -160,7 +163,7 @@ internal class TtsAnnouncer(
         synchronized(queueLock) {
             pendingAnnouncements.removeAll { it.kind == TtsAnnouncementKind.PROGRESS && (final || it.runId != taskId) }
             pendingAnnouncements += QueuedTtsAnnouncement(
-                config, speakable, if (final) TtsAnnouncementKind.FINAL else TtsAnnouncementKind.PROGRESS, taskId,
+                config, speakable, if (final) TtsAnnouncementKind.FINAL else TtsAnnouncementKind.PROGRESS, taskId, "A2A",
             )
         }
         startWorkerIfNeeded()
@@ -172,6 +175,7 @@ internal class TtsAnnouncer(
         clearPending: Boolean,
         kind: TtsAnnouncementKind = TtsAnnouncementKind.FINAL,
         runId: String? = null,
+        historyKind: String = kind.name,
     ) {
         val speakable = text.withSpokenRecommendationNotes().replace(Regex("\\s+"), " ").trim().take(MAX_TTS_TEXT_CHARS)
         if (speakable.isBlank()) return
@@ -191,7 +195,7 @@ internal class TtsAnnouncer(
             } else if (runId != null) {
                 pendingAnnouncements.removeAll { it.runId != null && it.runId != runId && it.kind == TtsAnnouncementKind.PROGRESS }
             }
-            pendingAnnouncements += QueuedTtsAnnouncement(config, speakable, kind, runId)
+            pendingAnnouncements += QueuedTtsAnnouncement(config, speakable, kind, runId, VoiceHistory.takeKind(runId, historyKind))
         }
         startWorkerIfNeeded()
     }
@@ -295,7 +299,7 @@ internal class TtsAnnouncer(
                 recordStartedProgress(next)
                 currentKind = next.kind
                 // Its own job, so announceFirst can cancel this line and the queue still goes on.
-                coroutineScope { currentLine = launch { synthesizeAndPlay(next.config, next.text) } }
+                coroutineScope { currentLine = launch { synthesizeAndPlay(next) } }
                 currentLine = null
                 currentKind = null
             }
@@ -316,24 +320,31 @@ internal class TtsAnnouncer(
         }
     }
 
-    private suspend fun synthesizeAndPlay(config: TtsConfig, text: String) {
+    private suspend fun synthesizeAndPlay(next: QueuedTtsAnnouncement) {
+        val config = next.config
+        val text = next.text
         val client = requireNotNull(client)
         val player = requireNotNull(player)
         TtsActivity.speaking(text)
+        var spoken: String? = null
+        val started = { spoken = VoiceHistory.spoken(text, next.historyKind, next.runId); Unit }
         try {
             if (config.stream) {
                 onStatus("TTS streaming")
-                player.playStream(client.stream(config, text))
+                player.playStream(client.stream(config, text), started)
             } else {
                 onStatus("TTS synthesizing")
                 val audio = client.synthesize(config, text)
                 onStatus("TTS playing")
-                player.play(audio)
+                player.play(audio, started)
             }
         } catch (error: CancellationException) {
+            VoiceHistory.cut(spoken, "REPLACED")
             throw error
         } catch (error: Exception) {
             onStatus("TTS failed: ${error.message.orEmpty().ifBlank { "unknown error" }}")
+        } finally {
+            VoiceHistory.finished(spoken)
         }
     }
 }
@@ -343,6 +354,7 @@ private data class QueuedTtsAnnouncement(
     val text: String,
     val kind: TtsAnnouncementKind,
     val runId: String?,
+    val historyKind: String = kind.name,
 )
 
 private enum class TtsAnnouncementKind {
@@ -358,6 +370,14 @@ internal interface TtsPlayer {
 
     suspend fun playStream(chunks: Flow<TtsAudioChunk>)
 
+    /** Production players call this after playback starts; simple test players accept immediately. */
+    suspend fun play(audio: TtsAudio, started: () -> Unit) { started(); play(audio) }
+
+    suspend fun playStream(chunks: Flow<TtsAudioChunk>, started: () -> Unit) {
+        var began = false
+        playStream(chunks.onEach { if (!began && it.bytes.isNotEmpty()) { began = true; started() } })
+    }
+
     fun stop()
 }
 
@@ -365,22 +385,32 @@ internal class AndroidTtsPlayer(
     context: Context,
 ) : TtsPlayer {
     private val appContext = context.applicationContext
-    private var player: MediaPlayer? = null
+    @Volatile private var player: MediaPlayer? = null
     private var audioTrack: AudioTrack? = null
-    private var currentFile: File? = null
+    @Volatile private var currentFile: File? = null
 
     override suspend fun play(audio: TtsAudio) {
+        play(audio) {}
+    }
+
+    override suspend fun play(audio: TtsAudio, started: () -> Unit) {
         if (audio.format == PCM16_FORMAT) {
-            playStream(flowOf(TtsAudioChunk(audio.bytes, audio.format)))
+            playStream(flowOf(TtsAudioChunk(audio.bytes, audio.format)), started)
             return
         }
         require(audio.format == WAV_FORMAT) { "Unsupported TTS audio format: ${audio.format}" }
         TtsLog.info("player preparing bytes=${audio.bytes.size} format=${audio.format}")
         val file = withContext(Dispatchers.IO) { writeAudioFile(audio.bytes) }
-        withContext(Dispatchers.Main.immediate) { startPlayer(file) }
+        withContext(Dispatchers.Main.immediate) { startPlayer(file, started) }
+        // A WAV player's start is asynchronous; keep the line (and its interruption identity) until it finishes.
+        while (currentFile == file && player != null) delay(PLAYBACK_POLL_MILLIS)
     }
 
     override suspend fun playStream(chunks: Flow<TtsAudioChunk>) {
+        playStream(chunks) {}
+    }
+
+    override suspend fun playStream(chunks: Flow<TtsAudioChunk>, started: () -> Unit) {
         var track: AudioTrack? = null
         var chunkCount = 0
         var byteCount = 0
@@ -389,7 +419,7 @@ internal class AndroidTtsPlayer(
                 require(chunk.format == PCM16_FORMAT) { "Unsupported TTS stream format: ${chunk.format}" }
                 if (chunk.bytes.isEmpty()) return@collect
                 val activeTrack = track ?: withContext(Dispatchers.Main.immediate) {
-                    startPcm16Track()
+                    startPcm16Track().also { started() }
                 }.also { track = it }
                 chunkCount += 1
                 byteCount += chunk.bytes.size
@@ -428,7 +458,7 @@ internal class AndroidTtsPlayer(
         File.createTempFile(TTS_FILE_PREFIX, TTS_FILE_SUFFIX, appContext.cacheDir)
             .also { it.writeBytes(bytes) }
 
-    private fun startPlayer(file: File) {
+    private fun startPlayer(file: File, started: () -> Unit) {
         stop()
         val next = MediaPlayer()
         next.setAudioAttributes(SpeechAudio.attributes())
@@ -447,6 +477,7 @@ internal class AndroidTtsPlayer(
         currentFile = file
         TtsActivity.begin(next)
         next.start()
+        started()
         TtsLog.info("player started fileBytes=${file.length()}")
     }
 
@@ -746,6 +777,7 @@ private val BLOCKED_PROGRESS_TOKENS = listOf(
 /** The codes of a turn that answered without doing everything ([PARTIAL_ANSWER_CODE], [BLOCKED_ANSWER_CODE]). */
 private val SHORT_ANSWER_CODES = setOf(PARTIAL_ANSWER_CODE, BLOCKED_ANSWER_CODE)
 private const val MAX_TTS_TEXT_CHARS = 600
+private const val PLAYBACK_POLL_MILLIS = 20L
 private const val MAX_FINAL_TTS_TEXT_CHARS = 180
 /** A voice request's spoken answer: about 45 s of speech. */
 private const val MAX_SPOKEN_RUN_CHARS = 220

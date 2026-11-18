@@ -1,3 +1,5 @@
+@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
+
 package cc.noharry.bothy.server.server
 
 import cc.noharry.agent.appserver.protocol.Empty
@@ -74,7 +76,8 @@ private object NotStarted : Turns, Speech {
 
     override suspend fun recentExchanges(limit: Int): List<Pair<String, String>> = emptyList()
 
-    override fun record(words: String, reply: String, label: String, speak: Boolean) = notStarted()
+    override fun record(words: String, reply: String, label: String, speak: Boolean,
+        forModel: String?, usage: List<cc.noharry.agent.SideUsage>) = notStarted()
 
     override fun checkHostedSearch(text: String, stream: Boolean) = notStarted()
 

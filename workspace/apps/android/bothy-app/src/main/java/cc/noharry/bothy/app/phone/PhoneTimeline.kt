@@ -21,6 +21,7 @@ import cc.noharry.agent.appserver.protocol.view.shownPage
 import cc.noharry.agent.appserver.protocol.view.toHtmlArtifactPreview
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConversationRenderItem
+import cc.noharry.bothy.app.console.TranscriptHistory
 import cc.noharry.bothy.app.console.uniqueKeys
 import cc.noharry.bothy.protocol.view.generatedPicture
 import cc.noharry.bothy.protocol.view.pickableReply
@@ -159,12 +160,16 @@ internal fun PhoneTimeline(state: ServerState, actions: ConsoleActions, links: P
     val bottomFirst = remember(rows) { rows.asReversed() }
     val pickable = remember(state) { state.pickableReply() }
     val list = rememberLazyListState()
-    LaunchedEffect(rows.size, state.isRunning) { if (rows.isNotEmpty()) list.animateScrollToItem(0) }
+    // Loading earlier rows leaves the newest row unchanged, so it keeps the person's reading position.
+    LaunchedEffect(state.activeSessionId, state.items.lastOrNull(), state.isRunning) {
+        if (rows.isNotEmpty()) list.animateScrollToItem(0)
+    }
     LazyColumn(modifier, state = list, reverseLayout = true, contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         itemsIndexed(bottomFirst, key = { index, _ -> keys[keys.lastIndex - index] }) { _, row ->
             // One node per item: a reversed list would turn a row's own lines (a step and what it opens to) upside down.
             Column(Modifier.fillMaxWidth()) { PhoneRowView(row, actions, pickable, state.plans, links) }
         }
+        item(key = "older-history") { ConsoleTypeOnPhone { TranscriptHistory(state, actions) } }
     }
 }
 

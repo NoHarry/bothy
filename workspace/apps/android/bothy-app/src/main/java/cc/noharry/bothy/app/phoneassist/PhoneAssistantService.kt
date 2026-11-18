@@ -21,7 +21,7 @@ import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.OverlayCommand
 import cc.noharry.agent.appserver.protocol.RunSettingsParams
 import cc.noharry.agent.appserver.protocol.SettingsRequests
-import cc.noharry.agent.appserver.protocol.TextParams
+import cc.noharry.agent.appserver.protocol.TurnSteerParams
 import cc.noharry.agent.appserver.protocol.TurnInterruptParams
 import cc.noharry.agent.appserver.protocol.TurnStartParams
 import cc.noharry.agent.appserver.protocol.client.ServerState
@@ -231,7 +231,7 @@ class PhoneAssistantService : Service() {
         fold = ::fold,
         close = ::close,
         send = { text -> start(text) },
-        steer = { text -> OverlayConnection.send(ClientRequests.TURN_STEER, TextParams(text)); model.typing = false },
+        steer = { text -> OverlayConnection.send(ClientRequests.TURN_STEER, TurnSteerParams(text)); model.typing = false },
         interruptWith = { text ->
             model.typing = false
             OverlayConnection.send(ClientRequests.TURN_INTERRUPT, TurnInterruptParams()) { start(text) }

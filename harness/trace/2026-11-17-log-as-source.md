@@ -21,8 +21,10 @@ Keep private legacy data outside the repositories. Publishing and release tags r
 - Removed the retired small-talk companion: implementation, settings, health check, protocol routes, embedded-key
   packaging, tablet/phone UI, resources and voice dispatch. Independent realtime voice and its memory-profile tests
   remain. A saved retired settings section now falls back to General after an upgrade. Tests exclusively for the removed feature were removed with it; protocol schemas were regenerated.
-- Began L13's child conversations and durable report acknowledgement. A report stays pending until the report turn's
-  start is durable; the host's board and accounting read rebuildable projections.
+- Completed L13 child conversations and report acknowledgement. Independent probes cover wait-result crashes,
+  close/spawn admission, deletion, global capacity, store leases and cold board/accounting restoration.
+- Added protocol-2 transcript paging to both console and phone timelines, preserving live updates and stable folds.
+  Earlier rows keep the reading position; paging skips ephemeral ids, disables duplicate clicks and offers retry.
 
 ## Decisions made
 
@@ -43,9 +45,15 @@ Keep private legacy data outside the repositories. Publishing and release tags r
   97.69 seconds. Bothy's public device-test Kotlin compilation also passed; no physical device test was claimed.
 - Companion removal: protocol schema generation, protocol tests and the complete server/app unit-test tasks passed.
   Full host validation passed build, architecture, test and verification in 77.24 seconds.
-- Cumulative integration of L10-L13 and its SDK gate remain in progress. A separate independent real-turn
-  probe exposed automatic large-string blobs becoming visible too late for the fold; repair and regression checks
-  are required before final acceptance.
+- L10 final SDK gate passed: runtime 1915 tests, zero failures, five optional skips. L13 runtime passed 1945 tests,
+  zero failures, seven optional skips, shared Android-test compilation and API/catalog checks. Cumulative host
+  storage integration continues in L14. The large-string blob fold regression is fixed and independently verified.
+- Protocol-2 client: 32 tests passed, including an independent version-1 decoder and paging/live-update races.
+  Host protocol tests (8), app tests (247), server compilation and two paging UI interaction tests passed.
+  Full validation against the protocol-only SDK snapshot stops at route parity: `thread/readOlder` awaits L15
+  server wiring. The route guard remains unchanged; full validation repeats against the cumulative SDK.
+- L14 importer: four independent probes failed before and passed after fixes for malformed legacy rows, native
+  tombstones and usage duplication. A private import smoke reported counts only; lifecycle review remains in progress.
 
 ## Files changed
 

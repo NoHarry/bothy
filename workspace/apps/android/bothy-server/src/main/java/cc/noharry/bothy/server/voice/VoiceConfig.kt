@@ -74,6 +74,7 @@ internal data class VoiceConfig(
     val nearGateBelowDb: Int = NearSpeechGate.DEFAULT_BELOW_REFERENCE_DB.toInt(),
     /** 百炼 hotwords (预编译热词), kept as one list per recognition model in the user's account. */
     val hotwords: List<String> = DEFAULT_HOTWORDS,
+    val keepVoiceHistory: Boolean = true,
 ) {
 
     /** Null when usable, else what is wrong. */
@@ -127,6 +128,7 @@ internal fun loadVoiceConfig(
         wakeSensitivity = WakeSensitivity.of(prefs.getString(WAKE_SENSITIVITY_KEY, null)) ?: defaults.wakeSensitivity,
         nearGateBelowDb = prefs.getInt("near_gate_below_db", defaults.nearGateBelowDb),
         hotwords = prefs.getString("hotwords", null)?.let(::parseHotwords) ?: defaults.hotwords,
+        keepVoiceHistory = prefs.getBoolean("keep_voice_history", defaults.keepVoiceHistory),
         thresholds = VoiceTurnThresholds(
             eos = prefs.double("eos", t.eos),
             eosFloor = prefs.double("eos_floor", t.eosFloor),
@@ -175,6 +177,7 @@ internal fun saveVoiceConfig(
             .putBoolean("echo_cancel", saved.echoCancel)
             .putBoolean("barge_in", saved.bargeIn)
             .putBoolean("hand_over_chime", saved.handOverChime)
+            .putBoolean("keep_voice_history", saved.keepVoiceHistory)
             .putBoolean("jev_turns", saved.jevTurns)
             .putBoolean("near_gate", saved.nearGate)
             .putInt("near_gate_below_db", saved.nearGateBelowDb)

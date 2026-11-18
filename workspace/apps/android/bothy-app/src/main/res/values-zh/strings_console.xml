@@ -401,4 +401,7 @@
     <string name="androiduse_status_failed">未能启用 · 需要平台签名授予 WRITE_SECURE_SETTINGS</string>
     <string name="androiduse_status_off">已关闭</string>
     <string name="androiduse_status_waiting">已启用 · 等待系统连接无障碍服务</string>
+    <string name="conversation_load_older">加载更早的消息</string>
+    <string name="conversation_loading_older">正在加载更早的消息…</string>
+    <string name="conversation_retry_older">重试加载更早的消息</string>
 </resources>

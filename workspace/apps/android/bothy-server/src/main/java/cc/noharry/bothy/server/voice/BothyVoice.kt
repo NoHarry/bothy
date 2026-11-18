@@ -39,7 +39,10 @@ internal object BothyVoice : VoicePort {
     override fun textAnnouncer(scope: CoroutineScope, output: (text: String, final: Boolean) -> Unit): RunAnnouncer =
         TtsRunAnnouncer(TtsAnnouncer(scope, textOutput = output), followsSwitch = false, textOnly = true) { TtsConfig() }
 
-    override fun speak(event: ThreadEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) = RunSpeech.speak(event, requestId, owns, say)
+    override fun speak(event: ThreadEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) {
+        VoiceHistory.observe(event)
+        RunSpeech.speak(event, requestId, owns, say)
+    }
 
     override fun silence(requestId: String) = RunSpeech.silence(requestId)
 

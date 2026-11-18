@@ -52,7 +52,15 @@ enum class VoiceHandOverMode {
 }
 
 /** An agent turn for the host; [smallTalk] is Jev's small-talk score when the host asked for one. */
-data class VoiceHandOver(val text: String, val mode: VoiceHandOverMode, val smallTalk: Double? = null)
+data class VoiceHandOver(
+    val text: String,
+    val mode: VoiceHandOverMode,
+    val smallTalk: Double? = null,
+    val judgment: VoiceJudgment? = null,
+    val startMs: Long? = null,
+    val endMs: Long? = null,
+    val engine: String? = null,
+)
 
 data class VoiceSessionState(
     val status: VoiceSessionStatus = VoiceSessionStatus.IDLE,
@@ -151,6 +159,8 @@ class VoiceSession(
     private val hold: Boolean = false,
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val dispatchers: VoiceDispatchers = VoiceDispatchers.create(),
+    /** A judgment that interrupted speech or dismissed the assistant, rather than handing over a task. */
+    private val onActedJudgment: (String, VoiceJudgment) -> Unit = { _, _ -> },
 ) {
     private val mutableState = MutableStateFlow(VoiceSessionState())
     val state: StateFlow<VoiceSessionState> = mutableState
@@ -180,6 +190,7 @@ class VoiceSession(
     private val heardLevels = ArrayDeque<Pair<Long, Double>>()
     /** Utterances finished while [hold] is on, sent together by [commit]. */
     private val held = ArrayDeque<String>()
+    private var heldStartedAt: Long? = null
     /** Set on the logic thread; the recognizer thread sees it and asks the engine to finish. */
     @Volatile private var finishRequested = false
     private var drainingHold = false
@@ -335,7 +346,7 @@ class VoiceSession(
         val openedAt = tracker.openedAtMillis
         when (val action = tracker.poll(now)) {
             is VoiceTurnAction.Judge -> askJev(action.snapshot)
-            is VoiceTurnAction.End -> finish(action, turnPeakDb(openedAt))
+            is VoiceTurnAction.End -> finish(action, turnPeakDb(openedAt), openedAt)
             null -> Unit
         }
         publishLive()
@@ -451,6 +462,7 @@ class VoiceSession(
         if (isFar(turnPeakDb(tracker.openedAtMillis))) return
         interruptSent = true
         mutableState.update { it.copy(interruptions = it.interruptions + 1) }
+        onActedJudgment("BARGE_IN", judgment)
         onInterrupt()
     }
 
@@ -460,14 +472,16 @@ class VoiceSession(
         drainingHold = false
         finishRequested = false
         val openedAt = tracker.openedAtMillis
-        tracker.closeOpen()?.let { finish(it, turnPeakDb(openedAt)) }
+        tracker.closeOpen()?.let { finish(it, turnPeakDb(openedAt), openedAt) }
         val text = held.joinToString(" ").trim()
         held.clear()
-        onAgentTurn(VoiceHandOver(text, VoiceHandOverMode.NEW_TURN, null))
+        val end = System.currentTimeMillis()
+        onAgentTurn(VoiceHandOver(text, VoiceHandOverMode.NEW_TURN, startMs = heldStartedAt ?: end, endMs = end, engine = engine.label))
+        heldStartedAt = null
         stop()
     }
 
-    private fun finish(ended: VoiceTurnAction.End, peakDb: Double?) {
+    private fun finish(ended: VoiceTurnAction.End, peakDb: Double?, openedAt: Long?) {
         interruptSent = false
         // Judged while the reply played and not taking the floor: a backchannel or residue, so it is not handed over.
         val taking = ended.judgment?.takingFloor
@@ -488,6 +502,7 @@ class VoiceSession(
                 (end.judgment?.endsSession ?: 0.0) >= thresholds.endSession
             )
         if (hold) {
+            if (heldStartedAt == null) heldStartedAt = epochStart(openedAt)
             if (end.text.isNotBlank()) held.addLast(end.text.trim())
             addSegment(end, peakDb, handOver = null, dismissed = false)
             return
@@ -495,13 +510,20 @@ class VoiceSession(
         val submit = autoSubmit && end.label == VoiceSegmentLabel.AGENT && !dismissed
         val mode = if (submit) handOverMode(end.judgment) else null
         addSegment(end, peakDb, handOver = mode, dismissed = dismissed)
-        if (dismissed) onDismiss?.invoke()
+        if (dismissed) {
+            end.judgment?.let { onActedJudgment("DISMISS", it) }
+            onDismiss?.invoke()
+        }
         if (mode == null) return
         remember(VoiceHistoryMessage("user", end.text))
         if (!fullDuplex) handedOverAt = clock()
         updateBusy(clock())
-        onAgentTurn(VoiceHandOver(end.text, mode, end.judgment?.smallTalk))
+        onAgentTurn(VoiceHandOver(end.text, mode, end.judgment?.smallTalk, end.judgment,
+            epochStart(openedAt), System.currentTimeMillis(), engine.label))
     }
+
+    private fun epochStart(openedAt: Long?): Long =
+        System.currentTimeMillis() - (openedAt?.let { (clock() - it).coerceAtLeast(0) } ?: 0L)
 
     /** Shows the ended turn; it was submitted when it has a [handOver] mode. */
     private fun addSegment(end: VoiceTurnAction.End, peakDb: Double?, handOver: VoiceHandOverMode?, dismissed: Boolean) {

@@ -184,6 +184,7 @@ private fun RegularConversationPane(
                         pickable = pickable,
                     )
                 }
+                item(key = "older-history") { TranscriptHistory(state, actions) }
             }
         }
         AnimatedVisibility(
