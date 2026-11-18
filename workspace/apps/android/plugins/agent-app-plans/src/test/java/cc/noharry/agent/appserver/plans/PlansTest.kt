@@ -68,11 +68,11 @@ class PlansTest {
     /** Thursday 2026-10-15 10:00. */
     private var clock = at("2026-10-15T10:00")
     private val dir: File = Files.createTempDirectory("plans").toFile()
-    private val book = PlanBook(File(dir, "plans.json")) { clock }
+    private val book = PlanBook { clock }
     private var resources = listOf(resource(WEATHER_URI, "深圳实时天气"), resource(AIR_URI, "深圳空气质量"))
     private val host = object : PlanHost(null) {
-        override fun <T> write(change: (PlanBook) -> T): T = change(book)
-        override fun plans(): List<Plan> = book.plans()
+        override suspend fun <T> write(change: (PlanBook) -> T): T = change(book)
+        override suspend fun plans(): List<Plan> = book.plans()
         override suspend fun resources(): List<McpResource> = resources
         override fun policy(): AutomationPolicy = AutomationPolicy(emptyList())
         override suspend fun tools(server: String): List<ToolDescriptor> = if (server == KIWI) KIWI_CATALOG else emptyList()
@@ -177,7 +177,7 @@ class PlansTest {
     }
 
     @Test
-    fun theBookKeepsPlansAndTheirFiringsInOneFile() {
+    fun theCacheCodecKeepsPlansAndTheirFirings() {
         val once = book.add("拿快递", "该去拿快递了", null, PlanTrigger.Once(at("2026-10-15T16:30")), "两小时后提醒我拿快递").getOrThrow()
         val repeat = book.add("工牌", "带工牌", null, PlanTrigger.Repeat(480, setOf(1, 2, 3, 4, 5)), null).getOrThrow()
         val notify = PlanAction("tools_json", "send_notification", Json.parseToJsonElement("""{"text":"空气不错，适合开窗"}""").jsonObject, "发通知")
@@ -185,7 +185,8 @@ class PlansTest {
         val fare = book.add("机票", "去成都的机票降价了", null, fareWatch(800.0), null).getOrThrow()
         book.update(repeat.id) { it.copy(enabled = false) }
         book.record(PlanFiring(once.id, once.title, clock, finding(FindingCode.PLANS_NOTE_REMINDED)))
-        val reread = PlanBook(File(dir, "plans.json"))
+        val decoded = decodePlanFile(encodePlanFile(book.plans(), book.history()))
+        val reread = PlanBook(decoded.first, decoded.second)
         assertEquals(book.plans(), reread.plans())
         assertEquals(listOf(finding(FindingCode.PLANS_NOTE_REMINDED)), reread.history().map { it.note })
         // A note written before notes were findings reads back as its text.

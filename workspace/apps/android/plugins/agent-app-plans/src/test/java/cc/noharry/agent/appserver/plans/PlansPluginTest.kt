@@ -65,8 +65,9 @@ class PlansPluginTest {
     }
 
     @Test
-    fun withoutThePluginNothingDueFiresOrSetsAnAlarm() {
-        PlanRunner.write(app) { it.add("拿快递", "去拿快递", null, PlanTrigger.Once(System.currentTimeMillis() + HOUR), said = null) }
+    fun withoutThePluginNothingDueFiresOrSetsAnAlarm() = runBlocking {
+        val old = PlanBook().add("拿快递", "去拿快递", null, PlanTrigger.Once(System.currentTimeMillis() + HOUR), said = null).getOrThrow()
+        java.io.File(app.filesDir, "plans/plans.json").also { it.parentFile.mkdirs(); it.writeText(encodePlanFile(listOf(old), emptyList())) }
         PlanRunner.check(app)
         assertTrue(alarms.isEmpty())
         assertFalse(PlanRunner.running)
@@ -85,7 +86,7 @@ class PlansPluginTest {
     }
 
     @Test
-    fun runningItBringsTheToolTheFactsTheRequestsTheSectionsAndTheStartAfterBoot() {
+    fun runningItBringsTheToolTheFactsTheRequestsTheSectionsAndTheStartAfterBoot() = runBlocking {
         host.startAll()
         idle()
         val additions = host.additions
@@ -149,7 +150,7 @@ class PlansPluginTest {
     }
 
     @Test
-    fun aPlanComingDueIsHandedToTheConversation() {
+    fun aPlanComingDueIsHandedToTheConversation() = runBlocking {
         host.startAll()
         idle()
         val now = System.currentTimeMillis()
@@ -179,7 +180,7 @@ class PlansPluginTest {
     }
 
     @Test
-    fun theClockChangingChecksThePlansAgain() {
+    fun theClockChangingChecksThePlansAgain() = runBlocking {
         host.startAll()
         idle()
         assertEquals(1, host.additions.clockChanged.size)

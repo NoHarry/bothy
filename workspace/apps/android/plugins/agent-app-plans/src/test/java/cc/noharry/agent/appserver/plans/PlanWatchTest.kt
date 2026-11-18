@@ -213,8 +213,8 @@ class PlanWatchTest {
 
     /** Weather resources, Kiwi.com's search tool and the example tools, as loaded servers would offer them. */
     private fun watchHost(book: PlanBook) = object : PlanHost(null) {
-        override fun <T> write(change: (PlanBook) -> T): T = change(book)
-        override fun plans(): List<Plan> = book.plans()
+        override suspend fun <T> write(change: (PlanBook) -> T): T = change(book)
+        override suspend fun plans(): List<Plan> = book.plans()
         override suspend fun resources(): List<McpResource> =
             listOf(resource(WEATHER_URI, "深圳实时天气"), resource(AIR_URI, "深圳空气质量"), resource("hf://trending", "热门模型", server = "huggingface"))
         override suspend fun readings(server: String, uri: String): List<JsonObject>? = when (uri) {
@@ -247,7 +247,7 @@ class PlanWatchTest {
     @Test
     fun theToolFindsWatchesAndMakesAutomations() = runBlocking {
         val dir: File = Files.createTempDirectory("plans").toFile()
-        val book = PlanBook(File(dir, "plans.json")) { 0L }
+        val book = PlanBook { 0L }
         val tool = PlanToolProvider(watchHost(book))
         suspend fun call(arguments: String): JsonObject =
             Json.parseToJsonElement(tool.callTool(PLAN_TOOL, arguments, ToolCallContext("s", "r", "q")).resultJson).jsonObject
