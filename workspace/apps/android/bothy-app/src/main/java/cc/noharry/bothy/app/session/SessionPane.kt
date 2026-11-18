@@ -106,7 +106,7 @@ internal fun SessionPane(
                 verticalArrangement = Arrangement.spacedBy(Dimens.spaceXsMd),
                 modifier = Modifier.weight(1f),
             ) {
-                items(state.sessions, key = { it.sessionId }) { session ->
+                items(state.sessions.filter { it.turnCount > 0 }, key = { it.sessionId }) { session ->
                     SessionRow(
                         session = session,
                         selected = session.sessionId == state.activeSessionId,

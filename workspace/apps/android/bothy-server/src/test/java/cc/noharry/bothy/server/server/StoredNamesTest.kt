@@ -51,6 +51,18 @@ class StoredNamesTest {
     @After
     fun bareHost() = AppServerTesting.reset()
 
+    @Test fun retiredCompanionPreferencesAndPlaintextCredentialsAreRemovedOnUpgrade() {
+        prefs("debug_companion").edit().putString("service", "retired").commit()
+        val keys = File(app.noBackupFilesDir, "companion-keys").apply { mkdirs() }
+        File(keys, "retired-api-key").writeText("fixture-retired-credential")
+        prefs("debug_voice").edit().putBoolean("keep_history", true).commit()
+        StoredNames.migrate(app)
+        StoredNames.migrate(app)
+        assertFalse(File(app.dataDir, "shared_prefs/debug_companion.xml").exists())
+        assertFalse(keys.exists())
+        assertTrue(prefs("debug_voice").getBoolean("keep_history", false))
+    }
+
     @Test
     fun theModelKeyMovesAndASetupThatWasDoneStaysDone() {
         seedV030ModelKey()

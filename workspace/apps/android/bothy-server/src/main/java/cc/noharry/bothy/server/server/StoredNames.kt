@@ -22,8 +22,18 @@ import java.io.File
  */
 internal object StoredNames {
     fun migrate(app: Context) {
+        runCatching { removeRetiredCompanion(app) }.onFailure { failed("retired voice settings", it) }
         runCatching { movePreferences(app) }.onFailure { failed("preferences", it) }
         runCatching { moveConversations(File(app.filesDir, WORKSPACE_DIR)) }.onFailure { failed(LEGACY_SESSIONS_DIR, it) }
+    }
+
+    /** The removed companion never reads these settings or plaintext service keys again. */
+    private fun removeRetiredCompanion(app: Context) {
+        if (prefsFile(app, "debug_companion").exists()) {
+            check(app.deleteSharedPreferences("debug_companion")) { "Cannot remove retired voice preferences" }
+        }
+        val keys = File(app.noBackupFilesDir, "companion-keys")
+        check(!keys.exists() || keys.deleteRecursively()) { "Cannot remove retired voice credentials" }
     }
 
     /** Every file of [RENAMED_PREFS]; a setup finished with model settings moved is checked again ([Onboarding.recheckModel]). */

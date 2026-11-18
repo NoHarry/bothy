@@ -126,7 +126,6 @@ internal object VoiceHistory {
                 judgment.takingFloor?.let { put("takingFloor", it) }
                 judgment.replacesTask?.let { put("replacesTask", it) }
                 judgment.endsSession?.let { put("endsSession", it) }
-                judgment.smallTalk?.let { put("smallTalk", it) }
             })
             put("model", model); put("latencyMs", judgment.latencyMillis)
         }, expectedGeneration)

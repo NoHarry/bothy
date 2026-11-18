@@ -51,11 +51,10 @@ enum class VoiceHandOverMode {
     REPLACE,
 }
 
-/** An agent turn for the host; [smallTalk] is Jev's small-talk score when the host asked for one. */
+/** An accepted agent turn for the host. */
 data class VoiceHandOver(
     val text: String,
     val mode: VoiceHandOverMode,
-    val smallTalk: Double? = null,
     val judgment: VoiceJudgment? = null,
     val startMs: Long? = null,
     val endMs: Long? = null,
@@ -150,8 +149,6 @@ class VoiceSession(
      * everything. Fed on the recognizer's thread.
      */
     private val nearGate: NearSpeechGate? = null,
-    /** Whether Jev should also score small talk (the host routes it to a companion chat service); read per turn. */
-    private val askSmallTalk: () -> Boolean = { false },
     /**
      * Press-to-talk. Finished utterances are kept until [commit]; [stop] and a discard drop them, including the
      * utterance that has not been closed by silence yet.
@@ -435,7 +432,6 @@ class VoiceSession(
             currentTask = if (hostWorking) task else "",
             taskProgress = if (hostWorking) progress else "",
             canEndSession = onDismiss != null,
-            askSmallTalk = !hostWorking && askSmallTalk(),
         )
         scope?.launch(dispatchers.network) {
             val event = try {
@@ -518,7 +514,7 @@ class VoiceSession(
         remember(VoiceHistoryMessage("user", end.text))
         if (!fullDuplex) handedOverAt = clock()
         updateBusy(clock())
-        onAgentTurn(VoiceHandOver(end.text, mode, end.judgment?.smallTalk, end.judgment,
+        onAgentTurn(VoiceHandOver(end.text, mode, end.judgment,
             epochStart(openedAt), System.currentTimeMillis(), engine.label))
     }
 

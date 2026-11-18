@@ -109,16 +109,12 @@ class JevTurnJudgeTest {
     }
 
     @Test
-    fun smallTalkIsScoredOnlyWhenTheHostAsksAndTheAgentIsIdle() {
+    fun judgmentsNeverAskForTheRetiredCompanionClassification() {
         fun questions(request: VoiceJudgeRequest) = Json.parseToJsonElement(jevTurnBody("m", request)).jsonObject["questions"]!!.jsonObject
-        val asked = questions(VoiceJudgeRequest(snapshot, emptyList(), askSmallTalk = true))
-        val working = questions(VoiceJudgeRequest(snapshot, emptyList(), ASSISTANT_THINKING, currentTask = "导航去广州塔", askSmallTalk = true))
-
-        assertTrue("small_talk" in asked)
-        assertTrue("words during a task belong to it, never to the companion" , "small_talk" !in working)
         assertTrue("small_talk" !in questions(VoiceJudgeRequest(snapshot, emptyList())))
-        assertEquals(0.81, parseJevTurn(ANSWER.replace("}}}", "},\"small_talk\":{\"noul\":0.81}}}")).smallTalk!!, 0.0)
-        assertEquals(null, parseJevTurn(ANSWER).smallTalk)
+        assertTrue("small_talk" !in questions(VoiceJudgeRequest(snapshot, emptyList(), ASSISTANT_THINKING, currentTask = "task")))
+        val legacyAnswer = ANSWER.replace("}}}", "},\"small_talk\":{\"noul\":0.81}}}")
+        assertEquals(parseJevTurn(ANSWER), parseJevTurn(legacyAnswer))
     }
 
     @Test

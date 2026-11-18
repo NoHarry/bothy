@@ -25,8 +25,6 @@ data class VoiceJudgment(
     val endsSession: Double? = null,
     /** Not asked: the words matched what the assistant was saying, so they are its own voice coming back. */
     val echo: Boolean = false,
-    /** Only when the host asks (a companion chat service is set and the agent is idle): the words are small talk. */
-    val smallTalk: Double? = null,
 )
 
 /**
