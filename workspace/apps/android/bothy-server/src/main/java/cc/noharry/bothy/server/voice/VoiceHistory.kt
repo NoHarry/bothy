@@ -26,6 +26,7 @@ internal object VoiceHistory {
     private val scopedKind = ThreadLocal<String?>()
     private val lines = LinkedHashMap<String, PlayedLine>()
     private val lock = Any()
+    private var generation = 0L
 
     fun attach(ctx: PluginContext) {
         val app = ctx.app
@@ -40,16 +41,25 @@ internal object VoiceHistory {
             if (!enabled) synchronized(lock) { lines.clear() }
         }
         refresh()
-        plugin = ctx
+        synchronized(lock) {
+            generation++
+            plugin = ctx
+            lines.clear()
+            runs.clear()
+            kinds.clear()
+        }
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "keep_voice_history") refresh() }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         val subscription = ctx.facts.projection(SpokenSeqProjection(ctx.facts.namespace)).follow { thread, state -> resolved(thread, state) }
         ctx.onStop {
             subscription.close()
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
-            if (plugin === ctx) {
-                plugin = null
-                synchronized(lock) { lines.clear(); runs.clear(); kinds.clear() }
+            synchronized(lock) {
+                if (plugin === ctx) {
+                    generation++
+                    plugin = null
+                    lines.clear(); runs.clear(); kinds.clear()
+                }
             }
         }
     }
@@ -107,19 +117,26 @@ internal object VoiceHistory {
         })
     }
 
-    /** Called by a player's start callback, after synthesis succeeded; a text-only output is not playback. */
-    fun spoken(text: String, kind: String, turn: String? = null): String? {
+    /** Captured when a line is queued, before selection or the plugin lifetime can change. */
+    fun target(turn: String? = null): VoiceHistoryTarget {
+        val captured = synchronized(lock) { Triple(plugin, generation, runs[turn]) }
+        return VoiceHistoryTarget(captured.third ?: captured.first?.currentThread(), turn, captured.second)
+    }
+
+    /** Called by actual playback; a retired producer never posts to a replacement plugin. */
+    fun spoken(text: String, kind: String, turn: String? = null, target: VoiceHistoryTarget = target(turn)): String? {
         if (!enabled || plugin == null || text.isBlank()) return null
-        val thread = synchronized(lock) { runs[turn] } ?: plugin?.currentThread()
+        val thread = target.thread
         val id = UUID.randomUUID().toString()
         synchronized(lock) {
-            lines[id] = PlayedLine(thread, turn)
+            if (generation != target.generation) return null
+            lines[id] = PlayedLine(thread, target.turn, target.generation)
             while (lines.size > MAX_LINES) lines.remove(lines.keys.first())
         }
         post(thread, "spoken", buildJsonObject {
             put("id", id); put("text", text.takeVoice(MAX_SPOKEN_CHARS)); put("kind", kind)
             turn?.let { put("turn", it) }
-        })
+        }, target.generation)
         return id
     }
 
@@ -166,12 +183,15 @@ internal object VoiceHistory {
 
     private fun postCut(line: PlayedLine, seq: Long) {
         val cut = line.cut ?: return
-        post(line.thread, "cut", buildJsonObject { put("spoken", seq); put("atMs", cut.at); put("by", cut.by) })
+        post(line.thread, "cut", buildJsonObject { put("spoken", seq); put("atMs", cut.at); put("by", cut.by) }, line.generation)
     }
 
-    private fun post(thread: String?, kind: String, body: JsonObject) {
+    private fun post(thread: String?, kind: String, body: JsonObject, expectedGeneration: Long? = null) {
         if (!enabled) return
-        val ctx = plugin ?: return
+        val ctx = synchronized(lock) {
+            if (expectedGeneration != null && expectedGeneration != generation) return
+            plugin
+        } ?: return
         try { ctx.facts.post(thread, kind, body) } catch (_: IllegalStateException) {
             if (plugin === ctx) android.util.Log.w("DebugVoice", "voice history post unavailable")
         }
@@ -179,7 +199,8 @@ internal object VoiceHistory {
 }
 
 private data class Cut(val at: Long, val by: String)
-private data class PlayedLine(val thread: String?, val turn: String?, val playing: Boolean = true, val seq: Long? = null, val cut: Cut? = null)
+internal data class VoiceHistoryTarget(val thread: String?, val turn: String?, val generation: Long)
+private data class PlayedLine(val thread: String?, val turn: String?, val generation: Long, val playing: Boolean = true, val seq: Long? = null, val cut: Cut? = null)
 
 private class SpokenSeqProjection(private val namespace: String) : LogProjection<Map<String, Long>> {
     override val id = "voice-spoken"

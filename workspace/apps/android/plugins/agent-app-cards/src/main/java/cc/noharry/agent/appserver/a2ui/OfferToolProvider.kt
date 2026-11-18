@@ -45,6 +45,7 @@ internal class OfferToolProvider(
     private val bindable: BindableTools,
     /** The host's check of a card, what a card gets before it shows and how the reply closes ([CardHooks]). */
     private val cards: CardHooks = CardHooks.NONE,
+    private val persist: (suspend (String, String, Long, (Offer) -> Offer) -> Offer)? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) : McpClientProvider, ToolPrefetchProvider, ToolCatalogCacheIdentity {
     override val serverId: String = OFFER_TOOL_SERVER_ID
@@ -105,7 +106,7 @@ internal class OfferToolProvider(
         } catch (invalid: IllegalArgumentException) {
             return failure("WIDGET_INVALID", invalid.message.orEmpty(), widgetFallback())
         }
-        val shownCards = OfferStore.update(context.sessionId, context.requestId, nowMillis(), change).cards.size
+        val shownCards = update(context, change).cards.size
         val message = if (toolName == SHOW_CARD_TOOL) {
             val shown = if (shownCards > 1) modelText("（这一轮共 $shownCards 张卡片，一起显示）", " ($shownCards cards this round, shown together)") else ""
             modelText(
@@ -159,7 +160,7 @@ internal class OfferToolProvider(
         val labels = options.map { it.label.offerKey() }
         if (labels.toSet().size != labels.size) problems += "Labels must differ."
         if (problems.isNotEmpty()) return failure("OPTION_INVALID", problems.joinToString(" "))
-        OfferStore.update(context.sessionId, context.requestId, nowMillis()) { it.copy(options = options) }
+        update(context) { it.copy(options = options) }
         return ToolCallResult(
             success = true,
             resultJson = buildJsonObject {
@@ -178,6 +179,10 @@ internal class OfferToolProvider(
             trace = ToolCallTrace(validationOk = true, validationCode = "OK"),
         )
     }
+
+    private suspend fun update(context: ToolCallContext, change: (Offer) -> Offer): Offer =
+        persist?.invoke(context.sessionId, context.requestId, nowMillis(), change)
+            ?: OfferStore.update(context.sessionId, context.requestId, nowMillis(), change)
 
     private suspend fun parseOption(ordinal: Int, item: JsonObject, problems: MutableList<String>): OfferOption {
         val label = item.text("label").trim()

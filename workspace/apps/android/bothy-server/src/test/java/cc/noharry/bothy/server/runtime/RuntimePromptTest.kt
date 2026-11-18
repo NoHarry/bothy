@@ -74,12 +74,13 @@ class RuntimePromptTest {
         }
     }
 
-    @Test fun aTripStillCarriesItsSkillWithNormalContinuity() {
+    @Test fun aTripCarriesItsSkillWhileHistoryStaysOutsideTheHostPrompt() {
         val skills = bothySkills(context).map { it.copy(enabled = true) }.filter { it.id != "mcp-task-orchestration" }
         val prompt = AppServerTesting.prompt(context, TRIP_TEXT, skills, history = "lastSuccessfulAction=none")
         assertEquals(listOf("debug_voice_progress", "travel-planning"), prompt.skills.map { it.first })
         assertTrue(prompt.skills.all { (_, body) -> prompt.text.contains(body) })
-        assertTrue(prompt.text.contains("lastSuccessfulAction=none"))
+        // Earlier exchanges belong to P1. Copying them here would duplicate the log's model history.
+        assertFalse(prompt.text.contains("lastSuccessfulAction=none"))
         assertFalse(prompt.text.contains("Deferred runtime skill"))
     }
 

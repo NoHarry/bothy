@@ -15,7 +15,6 @@ import cc.noharry.agent.appserver.protocol.TranscriptRole
 import cc.noharry.agent.appserver.protocol.view.label
 import cc.noharry.bothy.server.server.ServerLink
 import cc.noharry.agent.appserver.session.UiState
-import cc.noharry.agent.appserver.usage.UsageStore
 import cc.noharry.bothy.server.R
 import cc.noharry.bothy.server.voice.VoiceLog
 import cc.noharry.bothy.server.voice.tts.AndroidTtsPlayer
@@ -349,7 +348,7 @@ internal class RealtimeVoice(
                 closeSpeech()
                 sayLate()
                 if (event.inputTokens + event.outputTokens > 0) {
-                    UsageStore.record(REALTIME_USAGE_MODEL, ModelUsage(1, event.inputTokens.toLong(), outputTokens = event.outputTokens.toLong()))
+                    ServerLink.recordUsage("voice.realtime", REALTIME_USAGE_MODEL, ModelUsage(1, event.inputTokens.toLong(), outputTokens = event.outputTokens.toLong()), usageThread)
                 }
             }
             is DoubaoRealtimeEvent.ServerError -> {
@@ -364,7 +363,10 @@ internal class RealtimeVoice(
         }
     }
 
+    private var usageThread: String? = null
+
     private fun hearingStarted() {
+        usageThread = ServerLink.currentThread()
         lastActivity = SystemClock.elapsedRealtime()
         hearingSince = lastActivity
         mutableState.update { it.copy(micActive = true, liveText = "") }
@@ -442,7 +444,7 @@ internal class RealtimeVoice(
         if (words.isBlank()) return
         heard = ""
         val label = context.getString(R.string.realtime_label)
-        main.post { ServerLink.turns.record(words, text, label, speak = false, forModel = words) }
+        main.post { ServerLink.turns.record(words, text, label, speak = false) }
     }
 
     private fun speak(pcm16: ByteArray) {

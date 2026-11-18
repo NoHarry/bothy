@@ -1,6 +1,8 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
 package cc.noharry.bothy.server.voice
+import cc.noharry.agent.appserver.protocol.ModelUsage
+import cc.noharry.bothy.server.server.ServerLink
 import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
 import cc.noharry.agent.spi.ToolPrefetchProvider
 import cc.noharry.agent.spi.ToolPrefetchRequest
@@ -16,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -34,6 +37,7 @@ internal class JevPrefetchProvider(
     private val config: JevConfig,
     private val apiKey: String,
     private val sessionContext: String,
+    private val account: (String, ModelUsage) -> Unit = { thread, usage -> ServerLink.recordUsage("tool-search", config.model, usage, thread) },
     private val transport: (suspend (String) -> String)? = null,
 ) : ToolProvider by delegate, ToolPrefetchProvider {
     override val providerConcurrency: ProviderConcurrencyDeclaration = delegate.providerConcurrency
@@ -45,21 +49,22 @@ internal class JevPrefetchProvider(
         val candidates = if (config.mode != JevMode.FLAT) selectDomainCandidates(request, trace) else request
         if (candidates.tools.isEmpty()) return emptyList()
         val body = jevQuestionBody(candidates, config.model, sessionContext)
-        val result = exchange(body, trace)
+        val result = exchange(body, trace, request.context.sessionId)
         return selectJevTools(result, candidates, config)
     }
 
     private suspend fun selectDomainCandidates(request: ToolPrefetchRequest, trace: ToolPrefetchTrace): ToolPrefetchRequest {
         val domains = jevDomains(request.tools, config.mode == JevMode.TWO_STAGE_SUBDOMAINS)
         val body = jevDomainQuestionBody(request, domains, config.model, sessionContext)
-        val result = exchange(body, trace)
+        val result = exchange(body, trace, request.context.sessionId)
         val selected = selectJevDomains(result, domains, config.domainMinScore)
         return request.copy(tools = selected.flatMap { it.tools }.distinctBy { it.name })
     }
 
-    private suspend fun exchange(body: String, trace: ToolPrefetchTrace): String {
+    private suspend fun exchange(body: String, trace: ToolPrefetchTrace, threadId: String): String {
         trace.request(body)
         val result = transport?.invoke(body) ?: executeJevRequest(config, apiKey, body, trace)
+        account(threadId, jevUsage(result))
         trace.response(result)
         return result
     }
@@ -157,3 +162,10 @@ private val JEV_HTTP_CLIENT = OkHttpClient.Builder()
 private const val JEV_RELEVANCE_QUESTION =
     "Does this tool directly support an explicit part of the latest request, including required prerequisites? " +
         "Use its description; multiple complementary tools can be relevant."
+
+internal fun jevUsage(response: String): ModelUsage {
+    val usage = runCatching { Json.parseToJsonElement(response).jsonObject["usage"] as? JsonObject }.getOrNull()
+    fun value(vararg names: String): Long = names.firstNotNullOfOrNull { usage?.get(it)?.jsonPrimitive?.longOrNull } ?: 0
+    return ModelUsage(1, value("prompt_tokens", "input_tokens"), value("cache_read_input_tokens", "prompt_cache_hit_tokens"),
+        value("cache_creation_input_tokens"), value("completion_tokens", "output_tokens"))
+}

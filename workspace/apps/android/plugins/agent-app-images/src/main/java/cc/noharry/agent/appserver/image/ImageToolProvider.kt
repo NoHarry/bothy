@@ -26,7 +26,7 @@ import kotlinx.serialization.json.putJsonObject
 
 /**
  * `image_generate`: draws with the 生图模型 from Settings and saves the picture in app-private storage.
- * The result carries only a reference to the file, never image bytes; the overlay shows the picture from
+ * The result carries only a reference, never image bytes; the overlay shows the picture from
  * the reference. Mounted only while the image model is enabled and has a key. [shownOn] is where the host's screens
  * show it ([ImagesPlugin]), which the words name; null names nowhere. A picture goes on the [PictureBoard] only while
  * [board] says so: the plugin's say so while it runs, so a run that goes on after it stopped leaves nothing there.
@@ -36,9 +36,11 @@ internal class ImageToolProvider(
     private val board: () -> Boolean = { true },
     private val generate: suspend (prompt: String, sessionId: String) -> ImageResult,
 ) : McpClientProvider, ToolCatalogCacheIdentity {
-    constructor(context: Context, shownOn: String?, board: () -> Boolean) : this(shownOn, board, { prompt, sessionId ->
+    constructor(context: Context, shownOn: String?, board: () -> Boolean, facts: cc.noharry.agent.appserver.server.PluginFacts) : this(shownOn, board, { prompt, sessionId ->
         val app = context.applicationContext
-        ImageGenerator(app).generate(loadImageModelConfig(app), prompt, sessionId)
+        ImageGenerator(app).generate(loadImageModelConfig(app), prompt, sessionId, save = { bytes ->
+            saveLoggedImage(facts, sessionId, prompt, bytes)
+        })
     })
 
     override val serverId: String = IMAGE_TOOL_SERVER_ID

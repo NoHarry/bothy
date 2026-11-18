@@ -1028,6 +1028,15 @@ export interface PathParams {
   path: string;
 }
 
+export interface PictureReadParams {
+  reference: string;
+}
+
+export interface PictureReadResult {
+  base64?: string | null;
+  mediaType?: string | null;
+}
+
 export interface Plan {
   id: string;
   title: string;
@@ -2183,6 +2192,7 @@ export interface ClientRequests {
   "files/list": { params: PathParams; result: FileListResult };
   "files/read": { params: FileReadParams; result: FileReadResult };
   "pages/read": { params: PageReadParams; result: PageReadResult };
+  "pictures/read": { params: PictureReadParams; result: PictureReadResult };
   "imageModel/read": { params: Empty; result: ImageModelConfig };
   "imageModel/save": { params: ImageModelSaveParams; result: ImageModelSaveResult };
   "imageModel/models": { params: Empty; result: ModelListResult };

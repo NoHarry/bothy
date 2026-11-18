@@ -7,7 +7,7 @@ import cc.noharry.agent.appserver.model.ProviderAdapter
 import cc.noharry.agent.appserver.model.ProviderConfig
 import cc.noharry.agent.appserver.model.webLookup
 import cc.noharry.agent.appserver.protocol.view.SAVED_PICTURE
-import cc.noharry.agent.appserver.runtime.generatedImageFile
+import cc.noharry.agent.appserver.runtime.generatedImageBytes
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -72,9 +72,9 @@ suspend fun photoSize(url: String): Pair<Int, Int>? = withContext(Dispatchers.IO
 /** A card picture's size: a saved one's from its file, a public one's from the first bytes of the photo. */
 suspend fun cardPictureSize(context: Context, reference: String): Pair<Int, Int>? = when {
     SAVED_PICTURE.matches(reference) -> withContext(Dispatchers.IO) {
-        val file = generatedImageFile(context, reference) ?: return@withContext null
+        val bytes = generatedImageBytes(context, reference) ?: return@withContext null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         (bounds.outWidth to bounds.outHeight).takeIf { it.first > 0 && it.second > 0 }
     }
     else -> photoSize(reference)

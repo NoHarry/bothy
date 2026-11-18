@@ -20,7 +20,6 @@ import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.text
 import cc.noharry.agent.appserver.session.SessionSettings
 import cc.noharry.agent.appserver.session.UiState
-import cc.noharry.agent.appserver.usage.UsageStore
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.VoiceEngine
 import cc.noharry.bothy.protocol.view.OverlayHud
@@ -371,15 +370,15 @@ internal object VoiceController {
     private fun sessionRecording(config: VoiceConfig, onEffects: (VoiceAudioEffects) -> Unit): VoiceAudioTee =
         VoiceAudioTee(LeasedAudioSource(WakeWord.micLease, microphone(config, onEffects)), copySource = true)
 
-    private fun createJudge(jev: JevConfig, key: String, punctuated: Boolean) = JevTurnJudge(
+    private fun createJudge(jev: JevConfig, key: String, punctuated: Boolean) = usageTrackedJudge(jev.model, "voice.judge") { onUsage -> JevTurnJudge(
         endpoint = jev.endpoint,
         apiKey = key,
         model = jev.model,
         timeoutMillis = jev.timeoutMillis,
         transcriptNotes = if (punctuated) CLOUD_TRANSCRIPT_NOTES else SHERPA_TRANSCRIPT_NOTES,
         identity = XIAOBO_VOICE_IDENTITY,
-        onUsage = { input, output -> UsageStore.record(jev.model, ModelUsage(1, input.toLong(), outputTokens = output.toLong())) },
-    )
+        onUsage = onUsage,
+    ) }
 
     /** The configured recognizer, or why it cannot run. */
     /** The recognizer Settings → 语音 picked; also what 问题反馈's dictation transcribes with. */

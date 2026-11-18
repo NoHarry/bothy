@@ -71,3 +71,7 @@ extracted blobs also need to be readable during the append's projection fold, be
 
 Complete and independently review the remaining dependency-ordered units, cumulative gates, count-only legacy import
 smoke and the approved device checks. Do not mark physical durability or release readiness complete without evidence.
+
+## L15 host prompt integration
+
+The cumulative SDK gate passed after the app-server cutover, including Android shared-test compilation. Host integration found one assertion still expecting the old copied session context inside the host prompt. It now verifies that history stays outside that prompt, while retaining all skill-selection, full-body and size checks. The SDK's actual model-request history and quoted-exchange integration tests remain the history oracle. The host prompt suite passed after this deliberate 5.5 behavior migration; complete integration validation is rerun after the remaining unit merges.

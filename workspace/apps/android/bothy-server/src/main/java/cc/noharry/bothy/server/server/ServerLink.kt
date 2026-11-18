@@ -12,6 +12,7 @@ import cc.noharry.agent.appserver.server.Assistant
 import cc.noharry.agent.appserver.server.PluginContext
 import cc.noharry.agent.appserver.server.Speech
 import cc.noharry.agent.appserver.server.Turns
+import cc.noharry.agent.appserver.protocol.ModelUsage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,13 @@ internal object ServerLink {
 
     /** Before the voice plugin started (a test without the server) nobody presents the assistant, as with no overlay. */
     val assistant: Assistant get() = plugin?.assistant ?: NoAssistant
+
+    /** Capture before a side call starts, so a later UI selection cannot move its usage. */
+    fun currentThread(): String? = plugin?.currentThread()
+
+    fun recordUsage(purpose: String, model: String, usage: ModelUsage, threadId: String? = currentThread()) {
+        plugin?.usage?.record(threadId, purpose, model, usage)
+    }
 
     /** [method] with [params] as a client's request, answered by the server and its plugins on the main thread. */
     suspend fun <P, R> request(method: RequestMethod<P, R>, params: P): R = context().request(method, params)

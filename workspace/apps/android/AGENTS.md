@@ -31,10 +31,10 @@ all of them.
 
 | Module | Plugin | What it brings |
 |---|---|---|
-| `agent-app-cards` | `CardsPlugin` | Cards and options the model shows (`show_card`, the offer tools) |
-| `agent-app-pages` | `PagesPlugin` | Pages the model draws in the conversation (`show_html`) |
+| `agent-app-cards` | `CardsPlugin` | Cards and checked picks from thread facts (`show_card`, the offer tools) |
+| `agent-app-pages` | `PagesPlugin` | Pages drawn by `show_html`; atomic caches restore from logged tool arguments |
 | `agent-app-memory` | `MemoryPlugin` | What the model remembers about the person (`user_memory`) |
-| `agent-app-images` | `ImagesPlugin` | Pictures drawn with an image model (`image_generate`) |
+| `agent-app-images` | `ImagesPlugin` | Generated pictures in thread blobs (`image_generate`); legacy files remain readable |
 | `agent-app-plans` | `PlansPlugin` | Timed and watched plans, their alarm (`PlanAlarmReceiver`) and watches |
 | `agent-app-a2a` | `A2aPlugin` | The person's own agents over A2A, through the runtime's `agent-a2a` (its direct client, and its official one on the official A2A Java SDK, which this module adds) |
 

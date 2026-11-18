@@ -17,6 +17,7 @@ import cc.noharry.agent.spi.reliability.RuntimeCompletionSummary
 import cc.noharry.agent.spi.reliability.RuntimeRunStatus
 import cc.noharry.bothy.server.voice.SpeechAudio
 import cc.noharry.bothy.server.voice.VoiceHistory
+import cc.noharry.bothy.server.voice.VoiceHistoryTarget
 import java.io.File
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
@@ -327,7 +328,7 @@ internal class TtsAnnouncer(
         val player = requireNotNull(player)
         TtsActivity.speaking(text)
         var spoken: String? = null
-        val started = { spoken = VoiceHistory.spoken(text, next.historyKind, next.runId); Unit }
+        val started = { spoken = VoiceHistory.spoken(text, next.historyKind, next.runId, next.historyTarget); Unit }
         try {
             if (config.stream) {
                 onStatus("TTS streaming")
@@ -355,6 +356,7 @@ private data class QueuedTtsAnnouncement(
     val kind: TtsAnnouncementKind,
     val runId: String?,
     val historyKind: String = kind.name,
+    val historyTarget: VoiceHistoryTarget = VoiceHistory.target(runId),
 )
 
 private enum class TtsAnnouncementKind {

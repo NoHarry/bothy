@@ -144,3 +144,6 @@ private class LampProvider : ToolProvider {
 private const val SESSION = "s"
 private const val TURN = "turn-1"
 private const val NOW = 1_000_000L
+
+/** Isolated provider fixture; production staleness is derived from the later run record. */
+internal fun OfferStore.endTurn(sessionId: String) = restore(sessionId, null, null)

@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The pages the agent drew, read when a front end shows one (`pages/read`), which the plugin answers while it runs. */
-fun pageRoutes(app: Context): RouteModule = RouteModule {
-    on(PageRequests.READ) { params -> withContext(Dispatchers.IO) { PageReadResult(readDrawnPage(app, params.reference)) } }
+fun pageRoutes(app: Context): RouteModule = pageRoutes(app, null)
+
+internal fun pageRoutes(app: Context, log: PageLog?): RouteModule = RouteModule {
+    on(PageRequests.READ) { params -> withContext(Dispatchers.IO) { PageReadResult(readDrawnPage(app, params.reference) ?: log?.read(params.reference)) } }
 }

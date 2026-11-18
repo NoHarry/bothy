@@ -253,6 +253,14 @@
           "$ref": "#/$defs/PageReadResult"
         }
       },
+      "pictures/read": {
+        "params": {
+          "$ref": "#/$defs/PictureReadParams"
+        },
+        "result": {
+          "$ref": "#/$defs/PictureReadResult"
+        }
+      },
       "imageModel/read": {
         "params": {
           "$ref": "#/$defs/Empty"
@@ -5553,6 +5561,42 @@
       "required": [
         "path"
       ]
+    },
+    "PictureReadParams": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference"
+      ]
+    },
+    "PictureReadResult": {
+      "type": "object",
+      "properties": {
+        "base64": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mediaType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     },
     "Plan": {
       "type": "object",

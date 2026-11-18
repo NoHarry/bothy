@@ -3,13 +3,12 @@ import android.content.Context
 import android.util.Log
 import cc.noharry.agent.appserver.model.ProviderConfig
 import cc.noharry.agent.appserver.protocol.ModelUsage
-import cc.noharry.agent.appserver.usage.UsageStore
-import cc.noharry.agent.appserver.usage.toModelUsage
 import cc.noharry.agent.spi.model.ModelEvent
 import cc.noharry.agent.spi.model.ModelMessage
 import cc.noharry.agent.spi.model.ModelRequest
 import cc.noharry.agent.model.ModelVariantRegistry
 import cc.noharry.bothy.server.model.isOnDevice
+import cc.noharry.bothy.server.server.ServerLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -20,6 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * takes longer than [ACK_TIMEOUT_MILLIS]; the working agent is then asked to acknowledge instead.
  */
 internal suspend fun voiceAck(context: Context, task: String, words: String): String? = withContext(Dispatchers.IO) {
+    val thread = ServerLink.currentThread()
     val started = System.nanoTime()
     fun elapsed() = (System.nanoTime() - started) / 1_000_000
     try {
@@ -36,21 +36,23 @@ internal suspend fun voiceAck(context: Context, task: String, words: String): St
             val canSkipThinking = ModelVariantRegistry.variants(ref.providerId, ref.modelId).any { it.id == NO_THINKING }
             if (canSkipThinking) ref.copy(variant = NO_THINKING) else ref
         }
-        val finished = withTimeoutOrNull(ACK_TIMEOUT_MILLIS) {
+        val usage = SideCallUsage { ServerLink.recordUsage("voice.ack", ref.modelId, it, thread) }
+        val finished = try { withTimeoutOrNull(ACK_TIMEOUT_MILLIS) {
             config.client(profile, stream = true).complete(
                 ModelRequest(messages = listOf(ModelMessage(role = "user", content = voiceAckPrompt(task, words))), modelRef = ref),
             ).collect { event ->
+                usage.observe(event)
                 when (event) {
                     is ModelEvent.ThinkingDelta -> if (firstThinking < 0) firstThinking = elapsed()
                     is ModelEvent.TextDelta -> {
                         if (firstText < 0) firstText = elapsed()
                         reply.append(event.text)
                     }
-                    is ModelEvent.UsageDelta -> UsageStore.record(ref.modelId, event.toModelUsage())
                     else -> Unit
                 }
             }
         }
+        } finally { usage.finish() }
         val line = voiceAckLine(reply.toString())
         Log.i(
             TAG,
@@ -83,11 +85,3 @@ private const val ACK_TIMEOUT_MILLIS = 6_000L
 private const val NO_THINKING = "none"
 private const val MAX_ACK_CHARS = 30
 private const val TAG = "DebugVoice"
-
-private fun ModelEvent.UsageDelta.toModelUsage() = ModelUsage(
-    requests = 1,
-    inputTokens = inputTokens.toLong(),
-    cacheReadTokens = cacheReadTokens.toLong(),
-    cacheWriteTokens = cacheWriteTokens.toLong(),
-    outputTokens = outputTokens.toLong(),
-)
