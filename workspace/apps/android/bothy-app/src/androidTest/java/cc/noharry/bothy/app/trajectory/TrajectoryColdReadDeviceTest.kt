@@ -24,6 +24,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.flowOf
@@ -106,22 +107,33 @@ class TrajectoryColdReadDeviceTest {
 
     @Test fun deletionWaitsForAnAdmittedColdReaderAndDoesNotCutOffItsResult() = runBlocking {
         val writer = store()
-        try { writer.startThread(ThreadOptions(threadId = "held")).record(RecordedTurn("question", "reply", "fixture", turnId = "one")) }
-        finally { writer.closeAndJoin() }
+        val expected = try {
+            writer.startThread(ThreadOptions(threadId = "held")).record(RecordedTurn("question", "reply", "fixture", turnId = "one"))
+            writer.diagnostics.replaySessionEvents("held", "one")
+        } finally { writer.closeAndJoin() }
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val projection = HeldFinishes(entered, release)
         val reader = AndroidAgentRuntime.builder(context).storage(root).model(unusedModel).projection(projection).buildAsync()
         try {
-            val read = async(Dispatchers.IO) { reader.resumeThread("held").read(projection) }
-            assertTrue("reader did not enter the cold fold", entered.await(10, TimeUnit.SECONDS))
-            val deleted = async(Dispatchers.IO) { reader.deleteThread("held"); true }
-            assertNull("delete finished while the read held its log", withTimeoutOrNull(200) { deleted.await() })
-            release.countDown()
-            assertEquals(1, read.await())
-            assertTrue(deleted.await())
-            assertFalse(reader.diagnostics.logStatus("held").exists)
-        } finally { release.countDown(); reader.closeAndJoin() }
+            coroutineScope {
+                // Replay owns the cold load. Resuming a handle first would test its generation check instead of a read.
+                val read = async(Dispatchers.IO) {
+                    reader.diagnostics.replaySessionEvents("held", "one")
+                }
+                try {
+                    assertTrue("reader did not enter the cold fold", entered.await(10, TimeUnit.SECONDS))
+                    val deleted = async(Dispatchers.IO) { reader.deleteThread("held"); true }
+                    assertNull("delete finished while the read held its log", withTimeoutOrNull(200) { deleted.await() })
+                    release.countDown()
+                    val actual = read.await()
+                    assertEquals(expected, actual)
+                    assertEquals(1, actual.count { it.payload is SessionEventPayload.RunFinished })
+                    assertTrue(deleted.await())
+                    assertFalse(reader.diagnostics.logStatus("held").exists)
+                } finally { release.countDown() }
+            }
+        } finally { reader.closeAndJoin() }
     }
 
     @Test fun theDatabaseStaysInPrivateNoBackupOutsideTheWorkspace() = runBlocking {
