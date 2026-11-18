@@ -105,7 +105,7 @@ class A2aJournalLifecycleTest {
         }
         A2aDelegations.start(object : PluginContext by ctx {
             override val facts = facts
-            override fun deliver(delivery: Delivery) { delivered.complete(Unit) }
+            override suspend fun deliver(delivery: Delivery) { delivered.complete(Unit) }
         })
         withTimeout(5000) { entered.await() }
         val track = async(start = CoroutineStart.UNDISPATCHED) {
@@ -155,6 +155,7 @@ class A2aJournalLifecycleTest {
         capture()
         val file = File(app.noBackupFilesDir, "a2a-delegations.json")
         file.writeText("""[{"agentLabel":"Fixture","taskId":"one","request":"first request","startedAt":1,"profileId":"profile"},{"agentLabel":"Fixture","taskId":"two","request":"second request","startedAt":2,"profileId":"profile"}]""")
+        val original = file.readBytes()
         val appends = AtomicInteger()
         val facts = object : PluginFacts by ctx.facts {
             override suspend fun append(threadId: String?, kind: String, body: JsonObject, key: String?): Long {
@@ -169,6 +170,13 @@ class A2aJournalLifecycleTest {
         assertEquals(setOf("one"), journal.read().entries.keys)
         journal.importLegacy(file)
         assertFalse(file.exists())
+        val archived = File(file.parentFile, "legacy-0.5/a2a-delegations.json")
+        assertArrayEquals(original, archived.readBytes())
+        file.writeBytes(original)
+        journal.importLegacy(file)
+        assertFalse(file.exists())
+        assertArrayEquals(original, archived.readBytes())
+        journal.importLegacy(file)
         assertEquals(setOf("one", "two"), journal.read().entries.keys)
         val runtime = withContext(Dispatchers.IO) { AgentRuntimeBuilder.create().storage(File(app.noBackupFilesDir, "app-server")).buildStore() }
         try { assertEquals(2, runtime.hostLog.events().count { (it.payload as? SessionEventPayload.Fact)?.kind == "delegated" }) }
@@ -229,13 +237,11 @@ class A2aJournalLifecycleTest {
             val real = ctx
             A2aDelegations.start(object : PluginContext by real {
                 override fun currentThread(): String? = "other-selected-thread"
-                override fun deliver(delivery: Delivery) {
-                    runBlocking {
+                override suspend fun deliver(delivery: Delivery) {
                         val state = A2aJournal(real.facts).read()
                         assertFalse(state.entries.getValue("settled-task").open)
                         assertEquals(delivery.key, state.reports.values.single().report.deliveryKey)
                         assertEquals("origin", delivery.threadId)
-                    }
                     deliveries.trySend(delivery)
                 }
             })
@@ -268,6 +274,117 @@ class A2aJournalLifecycleTest {
             override fun set(id: String, on: Boolean) = Unit
         })
         host.startAll()
+    }
+
+    @Test fun corruptLegacyDelegationsArePreservedAndDoNotPreventNewTracking() = runBlocking {
+        capture()
+        val file = File(app.noBackupFilesDir, "a2a-delegations.json")
+        val damaged = "[{\"taskId\":\"old-task\",\"request\":\"keep this recoverable\""
+        file.writeText(damaged)
+        A2aDelegations.start(ctx)
+        val polled = CompletableDeferred<Unit>()
+        val task = A2aDelegation("Fixture", "new-task", "new request", System.currentTimeMillis(), threadId = "origin")
+        withTimeout(5000) {
+            A2aDelegations.track(task, JournalHangingClient { polled.complete(Unit) }, RemoteAgentRef("fixture", URI("https://example.com/a2a")))
+            polled.await()
+        }
+        assertFalse(file.exists())
+        val archived = File(file.parentFile, "legacy-0.5").listFiles()!!.single()
+        assertEquals(damaged, archived.readText())
+        assertEquals(setOf("new-task"), A2aJournal(ctx.facts).read().entries.keys)
+        val runtime = withContext(Dispatchers.IO) { AgentRuntimeBuilder.create().storage(File(app.noBackupFilesDir, "app-server")).buildStore() }
+        try { assertEquals(1, runtime.hostLog.events().count { (it.payload as? SessionEventPayload.Fact)?.kind == "import.failed" }) }
+        finally { runtime.closeAndJoin() }
+    }
+
+    @Test fun startupWaitHasABoundedDeadline() = kotlinx.coroutines.test.runTest {
+        val waiting = CompletableDeferred<Unit>()
+        val call = async { runCatching { awaitDelegationStartup(waiting) } }
+        testScheduler.advanceTimeBy(30_001)
+        assertTrue(call.await().exceptionOrNull() is TimeoutCancellationException)
+        assertFalse("Timing out one tool must not cancel shared startup", waiting.isCancelled)
+    }
+
+    @Test fun aCancellationWriteFailureIsContainedAndCanBeRetried() = runBlocking {
+        capture()
+        val reject = AtomicBoolean()
+        val facts = object : PluginFacts by ctx.facts {
+            override suspend fun append(threadId: String?, kind: String, body: JsonObject, key: String?): Long {
+                if (kind == "state" && reject.get()) throw java.io.IOException("fixture store closing")
+                return ctx.facts.append(threadId, kind, body, key)
+            }
+        }
+        A2aDelegations.start(object : PluginContext by ctx { override val facts = facts })
+        val polled = CompletableDeferred<Unit>()
+        val task = A2aDelegation("Fixture", "cancel-write", "request", System.currentTimeMillis())
+        A2aDelegations.track(task, JournalHangingClient { polled.complete(Unit) }, RemoteAgentRef("fixture", URI("https://example.com/a2a")))
+        withTimeout(5000) { polled.await() }
+        reject.set(true)
+        org.robolectric.shadows.ShadowLog.clear()
+        A2aDelegations.cancel(task.taskId)
+        withTimeout(5000) { while (org.robolectric.shadows.ShadowLog.getLogsForTag("DebugA2aDelegation").none {
+            it.msg.startsWith("A2A cancellation failed")
+        }) delay(10) }
+        reject.set(false)
+        A2aDelegations.cancel(task.taskId)
+        withTimeout(5000) { while (A2aJournal(ctx.facts).read().entries.getValue(task.taskId).open) delay(10) }
+        assertEquals(DelegationStage.CANCELLED, A2aJournal(ctx.facts).read().entries.getValue(task.taskId).view.stage)
+    }
+
+    @Test fun clearDoesNotWaitForASuspendedFollowerCleanup() = runBlocking {
+        capture()
+        A2aDelegations.start(ctx)
+        val polled = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+        val client = object : JournalHangingClient({}) {
+            override suspend fun getTask(remote: RemoteAgentRef, taskId: String): A2aResult<A2aTask> {
+                try { polled.complete(Unit); awaitCancellation() }
+                finally { withContext(NonCancellable) { release.await(); finished.complete(Unit) } }
+            }
+        }
+        A2aDelegations.track(A2aDelegation("Fixture", "cleared", "request", System.currentTimeMillis()), client, RemoteAgentRef("fixture", URI("https://example.com/a2a")))
+        withTimeout(5000) { polled.await() }
+        val caller = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val clear = caller.submit { A2aDelegations.clear() }
+            try { clear.get(1, java.util.concurrent.TimeUnit.SECONDS) }
+            finally { release.complete(Unit) }
+            withTimeout(5000) { finished.await() }
+            assertTrue(A2aDelegations.views.value.isEmpty())
+        } finally { caller.shutdownNow(); release.complete(Unit) }
+    }
+
+    @Test fun aDuplicateTrackWaitingForOldCleanupCannotWriteIntoTheClearedStore() = runBlocking {
+        capture()
+        A2aDelegations.start(ctx)
+        val polled = CompletableDeferred<Unit>()
+        val cleanup = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+        val client = object : JournalHangingClient({}) {
+            override suspend fun getTask(remote: RemoteAgentRef, taskId: String): A2aResult<A2aTask> {
+                try { polled.complete(Unit); awaitCancellation() }
+                finally { withContext(NonCancellable) { cleanup.complete(Unit); release.await(); finished.complete(Unit) } }
+            }
+        }
+        val task = A2aDelegation("Fixture", "same-task-clear", "request", System.currentTimeMillis())
+        val remote = RemoteAgentRef("fixture", URI("https://example.com/a2a"))
+        A2aDelegations.track(task, client, remote)
+        withTimeout(5000) { polled.await() }
+        val replacing = async { runCatching { A2aDelegations.track(task, JournalHangingClient {}, remote) } }
+        try {
+            withTimeout(5000) { cleanup.await() }
+            A2aDelegations.clear()
+            AppServerTesting.reset()
+            val root = File(app.noBackupFilesDir, "app-server")
+            check(!root.exists() || root.deleteRecursively())
+            release.complete(Unit)
+            withTimeout(5000) { finished.await() }
+            val outcome = withTimeout(5000) { replacing.await() }
+            assertTrue("The operation belongs to the cleared lifetime", outcome.exceptionOrNull() is CancellationException)
+            assertTrue("The old operation must not resurrect its delegation", A2aJournal(ctx.facts).read().entries.isEmpty())
+        } finally { release.complete(Unit); replacing.cancel() }
     }
 }
 

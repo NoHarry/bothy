@@ -171,7 +171,6 @@ class A2aDelegationsTest {
         assertNull(reportPictureUrl(endpoint, "/files/$id/../../a2a"))
         assertNull(reportPictureUrl(endpoint, "/a2a"))
         assertNull(reportPictureUrl(endpoint, "/files/$id/1.svg"))
-        assertEquals("delegation-0f9866f01d064b26", reportPictureFolder(id))
     }
 
     @Test

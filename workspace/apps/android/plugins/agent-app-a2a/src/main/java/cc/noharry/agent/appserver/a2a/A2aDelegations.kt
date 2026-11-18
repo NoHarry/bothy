@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -156,10 +157,6 @@ internal object A2aDelegations : A2aDelegationSink {
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 owned.ready.cancel(cancelled)
                 throw cancelled
-            } catch (failure: IllegalArgumentException) {
-                owned.ready.completeExceptionally(failure)
-                Log.w(TAG, "A2A journal initialization failed (${failure.javaClass.simpleName}).")
-                return
             } catch (failure: Exception) {
                 Log.w(TAG, "A2A journal initialization will retry (${failure.javaClass.simpleName}).")
                 delay(1_000)
@@ -177,10 +174,11 @@ internal object A2aDelegations : A2aDelegationSink {
         mutableViews.value = emptyList()
     }
 
+    @Synchronized
     fun clear() {
         val previous = host
         host = null
-        kotlinx.coroutines.runBlocking(Dispatchers.IO) { previous?.scope?.coroutineContext?.get(Job)?.cancelAndJoin() }
+        previous?.scope?.coroutineContext?.get(Job)?.cancel()
         mutableViews.value = emptyList()
     }
 
@@ -195,7 +193,8 @@ internal object A2aDelegations : A2aDelegationSink {
         val owned = synchronized(this) {
             host ?: run { start(checkNotNull(activeContext) { "The A2A plugin is stopped." }); checkNotNull(host) }
         }
-        owned.ready.await()
+        inLifetime(owned) {
+        awaitDelegationStartup(owned.ready)
         owned.lifecycle.withLock {
         check(host === owned && owned.scope.isActive) { "The A2A plugin is stopped." }
         owned.jobs.remove(delegation.taskId)?.cancelAndJoin()
@@ -209,20 +208,35 @@ internal object A2aDelegations : A2aDelegationSink {
         refreshView(owned)
         launchFollower(owned, followed, client, remote)
         }
+        }
     }
 
     override suspend fun answered(taskId: String) {
         val owned = host ?: return
-        owned.ready.await()
-        owned.journal.answered(taskId)
-        refreshView(owned)
+        inLifetime(owned) {
+            awaitDelegationStartup(owned.ready)
+            owned.journal.answered(taskId)
+            refreshView(owned)
+        }
+    }
+
+    /** Clear/stop cancel the operation as well as its followers; the caller's causal context is retained. */
+    private suspend fun <T> inLifetime(owned: Host, block: suspend () -> T): T {
+        val caller = kotlinx.coroutines.currentCoroutineContext()
+        caller.ensureActive()
+        val operation = owned.scope.async(caller.minusKey(Job)) {
+            check(host === owned && owned.scope.isActive) { "The A2A plugin is stopped." }
+            block()
+        }
+        try { return operation.await() } finally { operation.cancel() }
     }
 
     @OptIn(ExperimentalA2aClientApi::class)
     fun cancel(taskId: String) {
         val owned = host ?: return
         owned.scope.launch {
-            owned.ready.await()
+            try {
+            awaitDelegationStartup(owned.ready)
             owned.lifecycle.withLock {
             val follower = owned.followers.remove(taskId)
             val closeAfter = follower?.let { owned.take(it.first) } == true
@@ -230,12 +244,16 @@ internal object A2aDelegations : A2aDelegationSink {
             owned.jobs.remove(taskId)?.cancelAndJoin()
             follower?.let { (client, remote) -> runCatching { client.cancelTask(remote, taskId) } }
             } finally { if (closeAfter) follower?.first?.let { runCatching { it.close() } } }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (host !== owned) return@withLock
             val entry = owned.journal.read().entries[taskId] ?: return@withLock
             owned.journal.state(taskId, entry.view.copy(stage = DelegationStage.CANCELLED,
                 outcome = modelText("已停止跟踪", "No longer followed"), ended = finding(FindingCode.A2A_STOPPED),
                 updatedAtEpochMillis = System.currentTimeMillis()), open = false)
             refreshView(owned)
             }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (failure: Exception) { Log.w(TAG, "A2A cancellation failed (${failure.javaClass.simpleName}).") }
         }
     }
 
@@ -285,9 +303,11 @@ internal object A2aDelegations : A2aDelegationSink {
         if (host !== owned) return
         val parts = followed.task?.let(::reportParts)
         val pictures = if (remote == null) emptyList() else fetchReportPictures(owned.context, remote,
-            delegation.taskId, parts?.pictures.orEmpty(), facts = owned.ctx.facts)
+            parts?.pictures.orEmpty(), facts = owned.ctx.facts)
         val report = delegationReport(delegation, followed, pictures)
         val entry = owned.journal.read().entries[delegation.taskId] ?: return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (host !== owned) return
         val stage = followed.task?.status.reportedStage()
         val kind = when (stage) { DelegationStage.DONE -> "DONE"; DelegationStage.ASKING -> "ASKING"; DelegationStage.LOST -> "LOST"; else -> "FAILED" }
         val view = entry.view.copy(stage = DelegationStage.REPORTING, outcome = report.display,
@@ -303,6 +323,8 @@ internal object A2aDelegations : A2aDelegationSink {
     private suspend fun polled(owned: Host, taskId: String, task: A2aTask) {
         if (task.status in SETTLED || host !== owned) return
         val previous = owned.journal.read().entries[taskId]?.view ?: return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (host !== owned) return
         val progress = relayProgress(task)
         owned.journal.state(taskId, previous.copy(stage = progress.stage,
             statusText = task.statusMessage?.parts.orEmpty().text().ifBlank { previous.statusText },
@@ -339,6 +361,11 @@ internal object A2aDelegations : A2aDelegationSink {
             else client.close()
         } }
     }
+}
+
+/** A damaged store cannot hold a foreground tool indefinitely while initialization retries. */
+internal suspend fun awaitDelegationStartup(ready: kotlinx.coroutines.Deferred<Unit>, timeoutMillis: Long = 30_000) {
+    kotlinx.coroutines.withTimeout(timeoutMillis) { ready.await() }
 }
 
 @OptIn(ExperimentalA2aClientApi::class)

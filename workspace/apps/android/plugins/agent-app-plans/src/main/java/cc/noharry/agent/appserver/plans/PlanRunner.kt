@@ -62,11 +62,11 @@ internal object PlanRunner {
         ledger = target
         plugin = ctx
         val subscription = target.view.follow { thread, _ ->
-            if (thread == null) scope.launch {
+            if (thread == null) scope.launch { backgroundFailure("refresh") {
                 lock.withLock {
                     if (plugin === ctx) settle(ctx.app, target.load(), target)
                 }
-            }
+            } }
         }
         ctx.onStop { subscription.close() }
         init(ctx.app)

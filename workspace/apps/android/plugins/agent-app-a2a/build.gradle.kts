@@ -75,3 +75,8 @@ listOf("Debug", "Release").forEach { variant ->
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().matching { "UnitTest" in it.name }.configureEach {
     compilerOptions.optIn.add("cc.noharry.agent.appserver.InternalAppServerApi")
 }
+
+// The crash proof starts independent JVMs, outside Gradle's isolated worker class loader.
+tasks.withType<Test>().configureEach {
+    doFirst { systemProperty("bothy.a2aKillClasspath", classpath.asPath) }
+}

@@ -89,15 +89,16 @@ internal class PlanLedger(
 
     private fun readLegacy(): Pair<List<Plan>, List<cc.noharry.agent.appserver.protocol.PlanFiring>> {
         if (!file.isFile) return emptyList<Plan>() to emptyList()
-        return try {
-            val text = file.readText()
-            val json = Json.parseToJsonElement(text) as? JsonObject
-            // A derived cache can never become authority when its source log has gone away.
-            if (json?.get("seq") != null) emptyList<Plan>() to emptyList() else decodePlanFile(text)
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-            Log.w(PLAN_LOG_TAG, "legacy plans unreadable: ${error.javaClass.simpleName}")
-            emptyList<Plan>() to emptyList()
+        val text = file.readText()
+        val json = Json.parseToJsonElement(text) as? JsonObject
+            ?: throw IllegalArgumentException("Invalid legacy plan book.")
+        // A derived cache can never become authority when its source log has gone away.
+        if (json["seq"] != null) return emptyList<Plan>() to emptyList()
+        val plans = json["plans"] as? JsonArray ?: throw IllegalArgumentException("Legacy plans are missing.")
+        val history = json["history"] as? JsonArray ?: throw IllegalArgumentException("Legacy plan history is missing.")
+        validateLegacyPlanBook(plans, history)
+        return decodePlanFile(text).also { (decodedPlans, decodedHistory) ->
+            require(decodedPlans.size == plans.size && decodedHistory.size == history.size) { "Invalid legacy plan entries." }
         }
     }
 

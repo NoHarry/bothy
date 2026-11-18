@@ -27,6 +27,49 @@ class PlanLogRecoveryTest {
     }))
     @After fun reset() { host.setEnabled("plans", false); AppServerTesting.reset() }
 
+    @Test fun anUnreadableLegacyBookIsNotMarkedImportedOrReplacedAndCanBeRetried() = runBlocking {
+        val file = File(app.filesDir, "retry-plans/plans.json").apply { parentFile.mkdirs() }
+        val damaged = "{\"plans\":[{\"title\":\"valuable old reminder\""
+        file.writeText(damaged)
+        host.startAll()
+        val ledger = PlanLedger(requireNotNull(context).facts, file)
+        try { ledger.load(); fail("Corruption must remain an explicit import failure") } catch (_: IllegalArgumentException) { }
+        assertEquals(damaged, file.readText())
+        assertFalse(ledger.view.host().imported)
+        assertFalse(File(file.parentFile, "legacy-0.5").exists())
+        val old = PlanBook().add("water", "Drink water", null, PlanTrigger.Once(1), null).getOrThrow()
+        file.writeText(encodePlanFile(listOf(old), emptyList()))
+        assertEquals(listOf(old), ledger.load().plans)
+        assertTrue(ledger.view.host().imported)
+    }
+
+    @Test fun invalidLegacyRowsCannotBeSilentlyDroppedAndArchived() = runBlocking {
+        val file = File(app.filesDir, "invalid-plans/plans.json").apply { parentFile.mkdirs() }
+        val damaged = """{"plans":[{"id":"valuable","title":"Do not drop","trigger":{"type":"future-format"}}],"history":[]}"""
+        file.writeText(damaged)
+        host.startAll()
+        val ledger = PlanLedger(requireNotNull(context).facts, file)
+        try { ledger.load(); fail("An undecodable row must keep its source") } catch (_: IllegalArgumentException) { }
+        assertEquals(damaged, file.readText())
+        assertFalse(ledger.view.host().imported)
+    }
+
+    @Test fun invalidNestedActionsAndHistoryPreserveTheWholeOriginalBook() = runBlocking {
+        host.startAll()
+        val actionBodies = listOf("""{"server":"home"}""", """{"server":"home","tool":"set","arguments":"invalid"}""")
+        val plan = """{"id":"kept","title":"Keep the action","trigger":{"type":"once","at":1},"actions":[%s]}"""
+        val books = actionBodies.map { """{"plans":[${plan.format(it)}],"history":[]}""" } +
+            """{"plans":[],"history":[{"planId":"kept","title":"history","at":1,"note":[] }]}"""
+        books.forEachIndexed { index, damaged ->
+            val file = File(app.filesDir, "nested-$index/plans.json").apply { parentFile.mkdirs(); writeText(damaged) }
+            val ledger = PlanLedger(requireNotNull(context).facts, file)
+            try { ledger.load(); fail("Invalid nested values must remain recoverable") } catch (_: IllegalArgumentException) { }
+            assertEquals(damaged, file.readText())
+            assertFalse(ledger.view.host().imported)
+            assertFalse(File(file.parentFile, "legacy-0.5").exists())
+        }
+    }
+
     @Test fun aValidLegacyPlanWithLargeActionArgumentsStillImports() = runBlocking {
         val action = PlanAction("home", "set_scene", buildJsonObject { put("scene", "x".repeat(80_000)) }, "Scene")
         val old = PlanBook().add("scene", "Scene due", null, PlanTrigger.Once(1), null, listOf(action)).getOrThrow()

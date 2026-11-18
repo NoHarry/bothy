@@ -66,7 +66,7 @@ class PlanFiringCrashTest {
             val state = ledger.view.host()
             (state.queued - state.delivered).forEach { key -> facts.event(SessionEventPayload.DeliveryDone(key, "thread", "turn", "RECORDED")) }
             effects().recover()
-            assertTrue("boundary $boundary calls=$calls", calls <= 1)
+            assertEquals("boundary $boundary", if (boundary == 2) 0 else 1, calls)
             assertEquals(1, facts.events.count { it.payload is SessionEventPayload.DeliveryQueued })
             assertEquals(1, facts.events.count { it.payload is SessionEventPayload.DeliveryDone })
             assertEquals(1, ledger.view.host().history.count { it.note.code == "PLANS_NOTE_REMINDED" })

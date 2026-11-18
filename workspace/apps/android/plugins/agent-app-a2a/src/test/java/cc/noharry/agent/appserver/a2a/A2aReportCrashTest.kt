@@ -39,31 +39,7 @@ class A2aReportCrashTest {
         AppServerTesting.reset()
     }
 
-    @Test fun aReportCommittedBeforeDeliveryRestoresTheSameKeyAndOriginUntilP12CompletesIt() = runBlocking {
-        start()
-        val entry = journal.delegated(delegation)
-        val report = journal.report("task", "DONE", A2aReport("result", "model result", "task"), entry.view,
-            DelegationStage.DONE, "", emptyList())
-        restart()
-        val restored = journal.read().reports.values.single()
-        assertEquals(report, restored)
-        val delivery = restored.report.toDelivery(app)
-        assertEquals("a2a:task:1", delivery.key)
-        assertEquals("origin", delivery.threadId)
-        val runtime = runtime(model = true)
-        try {
-            runtime.appendAppDeliveryRecord(SessionEventPayload.DeliveryQueued(delivery.key!!, "a2a", "origin",
-                delivery.shown, delivery.title, delivery.forModel, null, false))
-            runtime.appendAppDeliveryRecord(SessionEventPayload.DeliveryClaimed(delivery.key!!, "origin", "delivered", null))
-            runtime.startThread(ThreadOptions(threadId = "origin")).run(delivery.forModel, TurnOptions(turnId = "delivered"))
-            runtime.appendAppDeliveryRecord(SessionEventPayload.DeliveryDone(delivery.key!!, "origin", "delivered", "TURN"))
-        } finally { runtime.closeAndJoin() }
-        assertTrue(journal.read().reports.isEmpty())
-        assertEquals(DelegationStage.DONE, journal.read().entries.getValue("task").view.stage)
-        restart()
-        assertTrue(journal.read().reports.isEmpty())
-        assertEquals(1, facts("report").size)
-    }
+    @Test fun aReportSurvivesSigkillAtItsRealJournalAndDeliveryBoundaries() = A2aKillProof.run()
 
     @Test fun questionsRestoreExpireByLoggedTimeAndAreClosedByADurableAnswer() = runBlocking {
         start()
@@ -110,7 +86,7 @@ class A2aReportCrashTest {
             server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(png)))
             val id = "0f9866f0-1d06-4b26-b0c2-150168931aa1"
             val remote = cc.noharry.agent.a2a.RemoteAgentRef("fixture", java.net.URI(server.url("/a2a").toString()))
-            val picture = fetchReportPictures(app, remote, id, listOf("/files/$id/1.png" to "caption"), facts = context.facts).single()
+            val picture = fetchReportPictures(app, remote, listOf("/files/$id/1.png" to "caption"), facts = context.facts).single()
             assertNotNull(picture.sha256)
             assertTrue(picture.reference.startsWith("generated-images/_host/"))
             assertFalse(File(app.filesDir, "generated-images").exists())

@@ -24,3 +24,17 @@
 - **解决方案**：检查数组长度而不是 HTTP 状态码来判断是否结束
 
 -->
+
+### [2026-11-18] Bind background operations to their owner's lifetime
+
+- **ID**：mem-2026-11-18-001
+- **Type**: procedural
+- **Scope**: project
+- **Status**: active
+- **Confidence**: high
+- **Evidence**: `workspace/apps/android/plugins/agent-app-a2a/src/test/java/cc/noharry/agent/appserver/a2a/A2aJournalLifecycleTest.kt`; `workspace/apps/android/plugins/agent-app-plans/src/test/java/cc/noharry/agent/appserver/plans/PlanLogRecoveryTest.kt`.
+- **来源**：`workspace/apps/android/plugins/agent-app-a2a/src/test/java/cc/noharry/agent/appserver/a2a/A2aJournalLifecycleTest.kt`
+- **上下文**：后台任务、调用者协程和可清除的会话存储有不同生命周期。
+- **陷阱**：只取消后台 follower，不能阻止仍在等待旧 follower 清理的外部调用继续写入替换后的存储；宽松的旧数据解码还可能静默丢弃嵌套动作。
+- **解决方案**：把写入事务绑定到 owner 的子协程，同时保留调用者的取消与因果上下文；清除后拒绝旧事务。导入前严格验证已知嵌套字段，失败时保留原始文件，成功后归档原始字节。
+- **验证证据**：`A2aJournalLifecycleTest.aDuplicateTrackWaitingForOldCleanupCannotWriteIntoTheClearedStore`、`PlanLogRecoveryTest.invalidNestedActionsAndHistoryPreserveTheWholeOriginalBook`。
