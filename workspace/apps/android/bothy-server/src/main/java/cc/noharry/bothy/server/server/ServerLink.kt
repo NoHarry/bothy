@@ -87,6 +87,8 @@ private object NotStarted : Turns, Speech {
     override fun record(words: String, reply: String, label: String, speak: Boolean,
         forModel: String?, usage: List<cc.noharry.agent.SideUsage>) = notStarted()
 
+    override fun recordIn(threadId: String, words: String, reply: String, label: String) = notStarted()
+
     override fun checkHostedSearch(text: String, stream: Boolean) = notStarted()
 
     override fun note(text: String) = Unit

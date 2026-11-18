@@ -89,20 +89,35 @@ internal object VoiceHistory {
         try { speak() } finally { scopedKind.set(before) }
     }
 
-    fun heard(turn: VoiceHandOver, model: String) {
+    fun heard(turn: VoiceHandOver, model: String, target: VoiceHistoryTarget = target()) {
         if (turn.text.isBlank()) return
-        val target = plugin?.currentThread()
+        post(target.thread, "heard", heardBody(turn), target.generation)
+        turn.judgment?.let { judged(turn.mode.name, it, model, target.thread, target.generation) }
+    }
+
+    /** Realtime acceptance precedes its recorded reply or task; it never waits on the UI thread. */
+    suspend fun accepted(turn: VoiceHandOver, target: VoiceHistoryTarget): Boolean {
+        if (!enabled || turn.text.isBlank()) return true
+        val ctx = synchronized(lock) {
+            if (generation != target.generation) return false
+            plugin
+        } ?: return true
+        ctx.facts.append(target.thread, "heard", heardBody(turn))
+        return true
+    }
+
+    private fun heardBody(turn: VoiceHandOver): JsonObject {
         val endedAt = turn.endMs ?: System.currentTimeMillis()
-        post(target, "heard", buildJsonObject {
+        return buildJsonObject {
             put("text", turn.text.takeVoice(MAX_HEARD_CHARS))
             put("startMs", turn.startMs ?: endedAt)
             put("endMs", endedAt)
             put("engine", turn.engine ?: "text")
-        })
-        turn.judgment?.let { judged(turn.mode.name, it, model, target) }
+        }
     }
 
-    fun judged(decision: String, judgment: VoiceJudgment, model: String, thread: String? = plugin?.currentThread()) {
+    fun judged(decision: String, judgment: VoiceJudgment, model: String, thread: String? = plugin?.currentThread(),
+        expectedGeneration: Long? = null) {
         post(thread, "judged", buildJsonObject {
             put("decision", decision)
             put("scores", buildJsonObject {
@@ -114,7 +129,7 @@ internal object VoiceHistory {
                 judgment.smallTalk?.let { put("smallTalk", it) }
             })
             put("model", model); put("latencyMs", judgment.latencyMillis)
-        })
+        }, expectedGeneration)
     }
 
     /** Captured when a line is queued, before selection or the plugin lifetime can change. */

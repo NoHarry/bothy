@@ -85,7 +85,7 @@ class RealtimeVoiceTest {
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { second += "created" }, others = { second += it })))
         val asked = LinkedBlockingQueue<String>()
         val answer = CompletableDeferred<String>()
-        val voice = voice(agent = { request, _ -> asked += request; answer.await() })
+        val voice = voice(agent = { request, _, _ -> asked += request; answer.await() })
         voice.start()
         assertEquals("打开空调", asked.poll(10, TimeUnit.SECONDS))
         assertEquals("created", second.poll(10, TimeUnit.SECONDS))
@@ -115,7 +115,7 @@ class RealtimeVoiceTest {
         val sent = LinkedBlockingQueue<String>()
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { sockets += it }, others = { sent += it })))
         val asked = LinkedBlockingQueue<String>()
-        val voice = voice(agent = { request, _ -> asked += request; "好" }, bargeIn = bargeIn)
+        val voice = voice(agent = { request, _, _ -> asked += request; "好" }, bargeIn = bargeIn)
         voice.start()
         val socket = sockets.poll(10, TimeUnit.SECONDS)!!
         waitFor { voice.state.value.status == VoiceSessionStatus.LISTENING }
@@ -146,7 +146,7 @@ class RealtimeVoiceTest {
         val sent = LinkedBlockingQueue<String>()
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { sockets += it }, others = { sent += it })))
         val asked = LinkedBlockingQueue<String>()
-        val voice = voice(agent = { request, _ -> asked += request; "好" }, bargeIn = true, speaking = true)
+        val voice = voice(agent = { request, _, _ -> asked += request; "好" }, bargeIn = true, speaking = true)
         voice.start()
         val socket = sockets.poll(10, TimeUnit.SECONDS)!!
         waitFor { voice.state.value.status == VoiceSessionStatus.LISTENING }
@@ -181,7 +181,7 @@ class RealtimeVoiceTest {
         val sockets = LinkedBlockingQueue<WebSocket>()
         val sent = LinkedBlockingQueue<String>()
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { sockets += it }, others = { sent += it })))
-        val voice = voice(agent = { _, _ -> "小博还在办" })
+        val voice = voice(agent = { _, _, _ -> "小博还在办" })
         voice.start()
         val socket = sockets.poll(10, TimeUnit.SECONDS)!!
         waitFor { voice.state.value.status == VoiceSessionStatus.LISTENING }
@@ -206,7 +206,7 @@ class RealtimeVoiceTest {
         val sent = LinkedBlockingQueue<String>()
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { sockets += it }, others = { sent += it })))
         val asked = LinkedBlockingQueue<String>()
-        val voice = voice(agent = { request, _ -> asked += request; "好" }, lateSpeech = false)
+        val voice = voice(agent = { request, _, _ -> asked += request; "好" }, lateSpeech = false)
         voice.start()
         val socket = sockets.poll(10, TimeUnit.SECONDS)!!
         waitFor { voice.state.value.status == VoiceSessionStatus.LISTENING }
@@ -241,7 +241,7 @@ class RealtimeVoiceTest {
     }
 
     private fun voice(
-        agent: RealtimeAgent = RealtimeAgent { _, _ -> "好" },
+        agent: RealtimeAgent = RealtimeAgent { _, _, _ -> "好" },
         onEnd: (String) -> Unit = {},
         bargeIn: Boolean = false,
         /** The microphone's level: someone speaking (a square wave at -20 dBFS), or the default silence. */
