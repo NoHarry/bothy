@@ -25,9 +25,14 @@ import kotlinx.coroutines.flow.flow
  */
 internal class OnDeviceModelClient(
     private val ready: suspend () -> LlamaServer.State.Ready,
+    private val preparationClient: ModelClient,
     private val clientFor: (LlamaServer.State.Ready) -> ModelClient,
 ) : ModelClient {
     override val providerConcurrency: ProviderConcurrencyDeclaration = ProviderConcurrencyDeclaration.serialized()
+
+    override fun prepare(request: ModelRequest): ModelRequest = preparationClient.prepare(request)
+
+    override fun wireProfile(request: ModelRequest): String = preparationClient.wireProfile(request)
 
     override fun complete(request: ModelRequest): Flow<ModelEvent> = flow {
         val server = try {

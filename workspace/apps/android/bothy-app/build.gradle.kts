@@ -142,6 +142,8 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1")
     // Device lane: the Trajectory cold read depends on real filesystem, lock and permission
     // behaviour that a JVM/Robolectric run cannot reproduce.
+    androidTestImplementation(platform("cc.noharry:agent-bom:${providers.gradleProperty("agentRuntimeVersion").get()}"))
+    androidTestImplementation("cc.noharry:agent-runtime-android")
     androidTestImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.5.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")

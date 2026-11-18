@@ -108,10 +108,26 @@ class OnDeviceModelTest {
     }
 
     @Test
+    fun preparationAndWireProfileAreAvailableBeforeTheServerStarts() {
+        val request = ModelRequest(messages = listOf(ModelMessage("user", "hello")))
+        val preparation = object : ModelClient {
+            override fun prepare(request: ModelRequest) = request.copy(system = "prepared", toolChoice = "auto")
+            override fun wireProfile(request: ModelRequest) = "local-model stream=true"
+            override fun complete(request: ModelRequest) = error("preparation never executes a request")
+        }
+        val client = OnDeviceModelClient(ready = { error("preparation must not start the server") }, preparationClient = preparation) { fixed() }
+        val prepared = client.prepare(request)
+        assertEquals("prepared", prepared.system)
+        assertEquals("auto", prepared.toolChoice)
+        assertTrue(request.messages === prepared.messages)
+        assertEquals("local-model stream=true", client.wireProfile(prepared))
+    }
+
+    @Test
     fun theClientWaitsForTheServerAndCallsItsAddress() = runBlocking {
         var calledWith: LlamaServer.State.Ready? = null
         val ready = LlamaServer.State.Ready("http://127.0.0.1:4321/v1", "key", LlamaDevice.NPU)
-        val client = OnDeviceModelClient(ready = { ready }) { server ->
+        val client = OnDeviceModelClient(ready = { ready }, preparationClient = fixed()) { server ->
             calledWith = server
             fixed(ModelEvent.TextDelta("好的"), ModelEvent.Completed)
         }
@@ -126,7 +142,7 @@ class OnDeviceModelTest {
     @Test
     fun aFinishTheModelWroteAsTextReachesTheRuntimeAsTheCall() = runBlocking {
         val ready = LlamaServer.State.Ready("http://127.0.0.1:4321/v1", "key", LlamaDevice.NPU)
-        val client = OnDeviceModelClient(ready = { ready }) { fixed(ModelEvent.TextDelta("finish(response=\"调好了。\")"), ModelEvent.Completed) }
+        val client = OnDeviceModelClient(ready = { ready }, preparationClient = fixed()) { fixed(ModelEvent.TextDelta("finish(response=\"调好了。\")"), ModelEvent.Completed) }
 
         val events = client.complete(ModelRequest(messages = emptyList(), tools = listOf(ModelTool("finish", "{}")))).toList()
 
@@ -138,7 +154,7 @@ class OnDeviceModelTest {
     @Test
     fun aBackendToolTheModelMadeUpReachesTheRuntimeAsASearch() = runBlocking {
         val ready = LlamaServer.State.Ready("http://127.0.0.1:4321/v1", "key", LlamaDevice.NPU)
-        val client = OnDeviceModelClient(ready = { ready }) { fixed(ModelEvent.ToolCall("c", "home__set_temperature", "{}"), ModelEvent.Completed) }
+        val client = OnDeviceModelClient(ready = { ready }, preparationClient = fixed()) { fixed(ModelEvent.ToolCall("c", "home__set_temperature", "{}"), ModelEvent.Completed) }
         val request = ModelRequest(messages = listOf(ModelMessage("user", "客厅调到25度")), tools = listOf(ModelTool("search_tools", "{}")))
 
         val call = client.complete(request).toList().first() as ModelEvent.ToolCall
@@ -148,7 +164,7 @@ class OnDeviceModelTest {
 
     @Test
     fun aServerThatCannotStartEndsTheRunWithItsReason() = runBlocking {
-        val client = OnDeviceModelClient(ready = { error("本机模型启动失败：no NPU") }) { fail("no client without a server"); fixed() }
+        val client = OnDeviceModelClient(ready = { error("本机模型启动失败：no NPU") }, preparationClient = fixed()) { fail("no client without a server"); fixed() }
 
         try {
             client.complete(ModelRequest(messages = emptyList())).toList()

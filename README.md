@@ -310,6 +310,11 @@ The on-device voice models are committed (with the sherpa-onnx native libraries 
 voice works out of the box on arm64 devices; `tools/voice/fetch_voice_assets.py` re-downloads and verifies them.
 The on-device chat model's llama.cpp libraries are committed in `bothy-llm`; the model itself is downloaded on request.
 
+The trajectory uses the runtime's canonical v3 session log. To check the public log API on a connected device, run
+`./gradlew :bothy-app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=cc.noharry.bothy.app.trajectory.TrajectoryColdReadDeviceTest`
+from `workspace/apps/android`. The SDK's `:agent-app-server:connectedDebugAndroidTest` suite owns the production
+trajectory gateway's cold replay, isolation and read/clear race checks.
+
 ## Requirements
 
 - Demo app: `minSdk 24`, `compileSdk 37` (core library desugaring with `desugar_jdk_libs_nio`, since the runtime uses
