@@ -319,8 +319,10 @@ The on-device chat model's llama.cpp libraries are committed in `bothy-llm`; the
 
 The trajectory uses the runtime's canonical v3 session log. To check the public log API on a connected device, run
 `./gradlew :bothy-app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=cc.noharry.bothy.app.trajectory.TrajectoryColdReadDeviceTest`
-from `workspace/apps/android`. The SDK's `:agent-app-server:connectedDebugAndroidTest` suite owns the production
-trajectory gateway's cold replay, isolation and read/clear race checks.
+from `workspace/apps/android`. This test covers public cold-read restoration. The SDK's storage and app-server
+device suites are separate; their results must name the suite and device actually used.
+`python scripts/validate.py` includes release assembly, Android lint and instrumented-test compilation;
+it does not run connected-device tests.
 
 ## Requirements
 

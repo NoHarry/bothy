@@ -28,7 +28,7 @@ evals:
 platforms:
   android:
     path: "workspace/apps/android"
-    build: "./gradlew assembleDebug"
+    build: "./gradlew assembleDebug :bothy-app:assembleRelease :bothy-app:lintDebug :bothy-app:lintRelease :bothy-server:lintDebug compileDebugAndroidTestKotlin"
     test: "./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest :agent-app-cards:testDebugUnitTest :agent-app-pages:testDebugUnitTest :agent-app-memory:testDebugUnitTest :agent-app-images:testDebugUnitTest :agent-app-plans:testDebugUnitTest :agent-app-a2a:testDebugUnitTest :agent-app-cards:apiCheck :agent-app-pages:apiCheck :agent-app-memory:apiCheck :agent-app-images:apiCheck :agent-app-plans:apiCheck :agent-app-a2a:apiCheck checkPluginsStandAlone"
     gradle_modules:
       - ":bothy-protocol"

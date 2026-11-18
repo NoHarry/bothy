@@ -661,6 +661,12 @@ export interface ItemDelta {
   delta: string;
 }
 
+export interface ItemMoved {
+  threadId: string;
+  itemId: number;
+  beforeItemId?: number | null;
+}
+
 export interface ItemRemoved {
   threadId: string;
   itemId: number;
@@ -2336,6 +2342,7 @@ export interface ServerNotifications {
   "item/updated": { params: ItemChanged };
   "item/delta": { params: ItemDelta };
   "item/removed": { params: ItemRemoved };
+  "item/moved": { params: ItemMoved };
   "state/changed": { params: StateChanged };
   "approval/resolved": { params: ApprovalResolved };
   "presentation/planDue": { params: PlanNoticeEntry };

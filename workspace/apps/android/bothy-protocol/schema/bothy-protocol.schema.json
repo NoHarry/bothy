@@ -1306,6 +1306,11 @@
           "$ref": "#/$defs/ItemRemoved"
         }
       },
+      "item/moved": {
+        "params": {
+          "$ref": "#/$defs/ItemMoved"
+        }
+      },
       "state/changed": {
         "params": {
           "$ref": "#/$defs/StateChanged"
@@ -4119,6 +4124,31 @@
         "threadId",
         "itemId",
         "delta"
+      ]
+    },
+    "ItemMoved": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "itemId": {
+          "type": "integer"
+        },
+        "beforeItemId": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "threadId",
+        "itemId"
       ]
     },
     "ItemRemoved": {

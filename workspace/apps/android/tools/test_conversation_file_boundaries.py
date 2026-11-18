@@ -29,6 +29,17 @@ class ConversationFileBoundaryTest(unittest.TestCase):
             result = checker.main()
         self.assertNotEqual(0, result, 'The CLI must check production variant sources')
 
+    def test_cli_includes_bothy_server_and_ui(self):
+        for module in ('bothy-server', 'bothy-app'):
+            path = checker.ROOT / f'{module}/src/main/java/ReturnedStore.kt'
+            path.parent.mkdir(parents=True)
+            path.write_text('context.openFileOutput("transcript", 0)')
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = checker.main()
+        self.assertNotEqual(0, result)
+        self.assertIn('bothy-server/', output.getvalue())
+        self.assertIn('bothy-app/', output.getvalue())
+
     def test_a_production_flavor_named_latest_is_not_treated_as_a_test(self):
         path = self.source('latest')
         path.parent.mkdir(parents=True)

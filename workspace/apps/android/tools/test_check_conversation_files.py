@@ -13,6 +13,19 @@ class ConversationFileRulesTest(unittest.TestCase):
         self.assertTrue(problems(path, 'target.writeText(json)'))
         self.assertTrue(problems(path, 'import android.database.sqlite.SQLiteDatabase'))
 
+    def test_host_voice_and_front_end_sources_are_checked(self):
+        for module, package in (("bothy-server", "server/voice"), ("bothy-app", "app/console")):
+            path = ROOT / f"{module}/src/main/java/cc/noharry/bothy/{package}/ReturnedStore.kt"
+            for writer in ('context.getSharedPreferences("conversation", 0)', 'context.openFileOutput("transcript", 0)',
+                           'old.copyTo(new)', 'old.renameTo(new)', 'target.writeText(json)'):
+                self.assertTrue(problems(path, writer), writer)
+
+    def test_reviewed_file_cannot_add_an_unrelated_storage_api(self):
+        path = self.source("a2a", "A2aTokens")
+        self.assertTrue(problems(path, 'context.getSharedPreferences("conversation", 0)'))
+        self.assertTrue(problems(path, 'context.openFileOutput("conversation", 0)'))
+        self.assertTrue(problems(path, 'import android.database.sqlite.SQLiteDatabase'))
+
     def test_atomic_writers_cannot_create_another_conversation_store(self):
         path = self.source("cards", "ReturnedStore")
         self.assertTrue(problems(path, 'saveFileAtomically(target, json)'))
@@ -29,7 +42,8 @@ class ConversationFileRulesTest(unittest.TestCase):
 
     def test_reviewed_cache_does_not_allow_legacy_conversation_names(self):
         path = self.source("pages", "DrawnPages")
-        self.assertFalse(problems(path, 'file.writeText(html)'))
+        self.assertFalse(problems(path, 'FileOutputStream(temporary).use { output -> output.write(html) }'))
+        self.assertTrue(problems(path, 'file.writeText(html)'))
         self.assertTrue(problems(path, 'val old = "turns.jsonl"'))
         moved = path.parent / "other" / path.name
         self.assertTrue(problems(moved, 'file.writeText(json)'))
