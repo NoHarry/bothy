@@ -20,7 +20,7 @@ internal fun saveDrawnPage(context: Context, sessionId: String, html: String, no
 }
 
 /** A complete cache file appears at once; a reader never observes a partially written page. */
-internal fun cacheDrawnPage(file: File, html: String) = synchronized(pageFilesLock) {
+private fun cacheDrawnPage(file: File, html: String) = synchronized(pageFilesLock) {
     file.parentFile?.mkdirs()
     val temporary = File(file.parentFile, ".${file.name}.${screenFileName("tmp")}")
     try {
@@ -64,6 +64,7 @@ internal fun pageCacheToken(context: Context, sessionId: String): PageCacheToken
 }
 
 internal fun restoreDrawnPage(file: File, html: String, token: PageCacheToken): Boolean = synchronized(pageFilesLock) {
+    if (file.parentFile?.canonicalPath != token.session) return@synchronized false
     if (rootVersions.getOrDefault(token.root, 0) != token.rootVersion ||
         sessionVersions.getOrDefault(token.session, 0) != token.sessionVersion) return@synchronized false
     cacheDrawnPage(file, html)

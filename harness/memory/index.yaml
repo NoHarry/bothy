@@ -338,3 +338,19 @@ entries:
       - "scripts/sync_skills.py registry.project.yaml merge"
       - "duplicate skill name rejection"
     last_validated_at: "2026-06-16"
+  - id: mem-2026-11-17-001
+    file: tool-environment-lessons.md
+    title: "Isolate SDK output during composite validation"
+    type: procedural
+    scope: project
+    status: active
+    confidence: high
+    tags:
+      - gradle
+      - include-build
+      - validation
+      - worktree
+    evidence:
+      - trace: harness/trace/2026-11-17-log-as-source.md
+      - file: workspace/apps/android/settings.gradle.kts
+    last_validated_at: "2026-11-17"

@@ -30,7 +30,7 @@ class MemoryPlugin(private val page: String? = null) : AppServerPlugin {
         ctx.routes(memoryRoutes(app))
         // The owner's rule (2026-11-10): writing the assistant's memory never asks, "deny all" included.
         ctx.ownToolServer(USER_MEMORY_SERVER_ID) { _, _ -> false }
-        ctx.runTools { facts -> if (userMemoryEnabled(facts.context)) listOf(UserMemoryToolProvider(facts.context)) else emptyList() }
+        ctx.runTools { facts -> if (userMemoryEnabled(facts.context)) listOf(UserMemoryToolProvider(facts.context, ctx.facts)) else emptyList() }
         ctx.contextProviders { facts -> if (userMemoryEnabled(facts.context)) listOf(UserMemoryContext(facts.context)) else emptyList() }
         // Only a clearing of every conversation that asks for the memories too takes them; deleting one keeps them.
         ctx.onClearData { clearing -> !clearing.alsoClears(id) || UserMemoryStore.clear(app) }

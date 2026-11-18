@@ -4,6 +4,7 @@ import cc.noharry.agent.a2a.ExperimentalA2aClientApi
 import cc.noharry.agent.a2a.RemoteAgentRef
 import cc.noharry.agent.appserver.runtime.imageExtension
 import cc.noharry.agent.appserver.protocol.view.GENERATED_IMAGES_DIR
+import cc.noharry.agent.appserver.server.PluginFacts
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -16,7 +17,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** A picture a delegation report attached, saved where the screens find generated pictures. */
-internal data class A2aReportPicture(val reference: String, val caption: String)
+internal data class A2aReportPicture(val reference: String, val caption: String, val sha256: String? = null)
 
 /**
  * The relay URL of a report picture: only a `/files/<task>/<n>.<ext>` path on the profile endpoint's own origin, so
@@ -43,6 +44,7 @@ internal suspend fun fetchReportPictures(
     taskId: String,
     pictures: List<Pair<String, String>>,
     client: OkHttpClient = REPORT_PICTURE_CLIENT,
+    facts: PluginFacts? = null,
 ): List<A2aReportPicture> = withContext(Dispatchers.IO) {
     if (pictures.isEmpty()) return@withContext emptyList()
     val token = A2aTokens.read(context, remote.id)
@@ -51,12 +53,18 @@ internal suspend fun fetchReportPictures(
     val saved = pictures.take(MAX_REPORT_PICTURES).mapIndexedNotNull { index, (path, caption) ->
         val url = reportPictureUrl(remote.endpoint, path) ?: return@mapIndexedNotNull null
         val bytes = download(client, url, token) ?: return@mapIndexedNotNull null
+        if (facts != null) {
+            val extension = imageExtension(bytes)
+            val mediaType = if (extension == "jpg") "image/jpeg" else "image/$extension"
+            val sha = facts.putBlob(null, bytes, mediaType)
+            return@mapIndexedNotNull A2aReportPicture("$GENERATED_IMAGES_DIR/_host/$sha.$extension", caption, sha)
+        }
         dir.mkdirs()
         val file = File(dir, "${index + 1}.${imageExtension(bytes)}")
         runCatching { file.writeBytes(bytes) }.getOrNull() ?: return@mapIndexedNotNull null
         A2aReportPicture("$GENERATED_IMAGES_DIR/$folder/${file.name}", caption)
     }
-    pruneReportFolders(File(context.filesDir, GENERATED_IMAGES_DIR))
+    if (facts == null) pruneReportFolders(File(context.filesDir, GENERATED_IMAGES_DIR))
     saved
 }
 

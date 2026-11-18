@@ -42,8 +42,9 @@ class A2aPlugin(private val host: A2aHost = A2aHost.NONE) : AppServerPlugin {
             A2aServerManager.start(app, host, ctx.outsideTurns)
             ctx.onStop(A2aServerManager::stop)
         }
-        A2aDelegations.start(app) { report -> ctx.deliver(report.toDelivery(app)) }
+        A2aDelegations.start(ctx)
         ctx.onStop(A2aDelegations::stop)
+        ctx.onClearData { clearing -> if (clearing.sessionId == null) A2aDelegations.clear(); true }
         ctx.onStop(A2aClientConsole::stop)
         ctx.routes(a2aRoutes(app, host.localServer))
         ctx.ownToolServer("$A2A_SERVER_PREFIX*", mainAgentOnly = true)
@@ -86,6 +87,8 @@ internal fun A2aReport.toDelivery(context: Context): Delivery = Delivery(
     shown = display,
     title = context.getString(R.string.a2a_delegation_report_title),
     forModel = model,
+    key = deliveryKey.takeIf(String::isNotBlank),
+    threadId = threadId,
     delivered = { A2aDelegations.markDelivered(taskId) },
 )
 

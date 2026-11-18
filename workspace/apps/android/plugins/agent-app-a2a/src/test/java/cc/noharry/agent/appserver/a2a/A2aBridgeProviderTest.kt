@@ -136,7 +136,7 @@ class A2aBridgeProviderTest {
         assertEquals("working on it", json.getValue("text").jsonPrimitive.content)
         assertEquals("ctx-9", json.getValue("contextId").jsonPrimitive.content)
         assertTrue(json.getValue("followUp").jsonPrimitive.content.contains("do not wait or poll"))
-        assertEquals(A2aDelegation("Direct Agent", "task-9", "go", 1_000L, profileId = "official-local"), followed.tracked.single().first)
+        assertEquals(A2aDelegation("Direct Agent", "task-9", "go", 1_000L, profileId = "official-local", threadId = "session", contextId = "ctx-9"), followed.tracked.single().first)
         assertEquals("official-local", followed.tracked.single().second.id)
     }
 
@@ -409,7 +409,7 @@ private class RecordingDelegations(
 
     override fun inFlight(agentLabel: String): List<DelegationView> = open.filter { it.agentLabel == agentLabel }
 
-    override fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
+    override suspend fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
         tracked += delegation to remote
     }
 }

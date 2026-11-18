@@ -75,3 +75,42 @@ smoke and the approved device checks. Do not mark physical durability or release
 ## L15 host prompt integration
 
 The cumulative SDK gate passed after the app-server cutover, including Android shared-test compilation. Host integration found one assertion still expecting the old copied session context inside the host prompt. It now verifies that history stays outside that prompt, while retaining all skill-selection, full-body and size checks. The SDK's actual model-request history and quoted-exchange integration tests remain the history oracle. The host prompt suite passed after this deliberate 5.5 behavior migration; complete integration validation is rerun after the remaining unit merges.
+
+## L16-L21 cumulative review and cut-over checks
+
+The cumulative SDK gate passed API, source, catalogue, lint, sample builds and shared Android-test compilation:
+1,905 runtime tests and 741 app-server tests, zero failures; six optional skips across those suites. Independently
+reviewed usage, atomic recorded deliveries, media reconstruction and the recorded-reply bridge are integrated.
+The late-page transcript regression retains live approval decisions and streamed text; its independent controlled
+probes and complete 714-test app-server suite passed before integration. Clear completion reopens recorded-turn
+admission before notifying callers, with an explicit callback regression.
+
+The cards restart suspicion was disproved with the actual plugin and published state: enriched offers restore
+without a new write, registered credentials stay hidden live and after reopen, and personal text remains visible.
+The complete page and image suites also passed. Physical measurements use a separate synthetic test package;
+partial or failed benchmark runs are not acceptance evidence. Long observation and actual power cuts remain pending.
+
+A project memory entry records the observed Gradle composite-output collision and requires sequential builds or
+separate SDK worktrees; see `harness/memory/tool-environment-lessons.md` (`mem-2026-11-17-001`). New source checks
+reject conversation file writers outside explicitly reviewed import/configuration/cache files.
+
+## L17 and L20 plugin state
+
+Plugin facts and reliable delivery now use the shared conversation store. Delivery acknowledgements require the
+real durable target record; recorded exchanges commit as one transaction. Independent crash-prefix probes found
+premature acknowledgement and verified recovery with one model-history exchange and one side-usage contribution.
+A real refused-clear probe verifies that existing pending delivery resumes without another producer call.
+
+A2A delegation, progress, report and answer facts rebuild the open set, questions and pending deliveries. Reports
+retain their original thread and stable delivery key, and pictures use host blobs. The old delegation file is deleted
+only after all keyed import records commit. The personal memory book stays separate; successful model tool mutations
+append a durable `changed` thread fact before returning, while page edits append no conversation fact.
+
+Independent scheduling probes reproduced duplicate task followers, stale startup settlement and cancellation during
+the first handoff. Additional probes reproduced the fact-size and key-length limits. The implementation serializes
+task lifecycle, stores large text in immutable blobs and hashes only oversized fact keys. The corresponding probes
+are retained as regressions; the same reviewer reruns them against the final checkpoint.
+
+Bothy's complete validation passed after consuming the compatible media and voice integration baseline: 1036 tests,
+zero failures or skips, with build, API, architecture and repository checks. The subsequent A2A/memory regression gate
+passes all plugin tests and API checks; final cumulative validation repeats after independent review.

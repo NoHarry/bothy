@@ -47,6 +47,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.5.0")
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.50.3.0")
 }
 
 // Its tests start it on the server's plugin host, which the server keeps public only for tests.

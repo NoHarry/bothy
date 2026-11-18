@@ -100,9 +100,20 @@ fun Project.registerApiChecks(kotlinCompile: String, javaCompile: String) {
 // The plugins stand on their own: their classpaths reach the runtime (its artifacts, or its projects from source) and
 // other plugins, never one of Bothy's modules, so plugins/ can be a repository of its own as it is.
 val pluginProjects = subprojects.filter { it.projectDir.parentFile == rootProject.file("plugins") }
+val testConversationFileRules by tasks.registering(Exec::class) {
+    group = "verification"
+    commandLine("python3", "-m", "unittest", "discover", "-s", rootProject.file("tools"), "-p", "test_*conversation_file*.py")
+}
+val checkNoConversationFiles by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Plugin conversation state uses the log, with explicit configuration/cache/import exceptions."
+    dependsOn(testConversationFileRules)
+    commandLine("python3", rootProject.file("tools/check_conversation_files.py"))
+}
 val checkPluginsStandAlone by tasks.registering {
     group = "verification"
     description = "The plugins' classpaths reach no Bothy module."
+    dependsOn(checkNoConversationFiles)
     val allowed = pluginProjects.map { it.path }.toSet()
     val reached = pluginProjects.map { plugin ->
         plugin.provider {

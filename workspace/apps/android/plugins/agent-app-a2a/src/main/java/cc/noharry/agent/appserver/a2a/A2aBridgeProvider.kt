@@ -99,7 +99,10 @@ class A2aBridgeProvider(
             return errorResult(ERROR_SEND_FAILED, "A2A message send failed unexpectedly.")
         }
         return when (result) {
-            is A2aResult.Success -> successResult(result.value, arguments.text, client)
+            is A2aResult.Success -> {
+                arguments.taskId?.let { delegations.answered(it) }
+                successResult(result.value, arguments.text, client, context.sessionId)
+            }
             is A2aResult.Failure -> failureResult(result.error)
         }
     }
@@ -168,13 +171,13 @@ class A2aBridgeProvider(
         )
     }
 
-    private fun successResult(result: A2aSendMessageResult, text: String, client: A2aClient): ToolCallResult = when (result) {
+    private suspend fun successResult(result: A2aSendMessageResult, text: String, client: A2aClient, threadId: String): ToolCallResult = when (result) {
         is A2aSendMessageResult.Message -> ToolCallResult(success = true, resultJson = messageResultJson(result.value))
         is A2aSendMessageResult.Task -> {
             val task = result.value
             val followed = task.status == A2aTask.Status.SUBMITTED || task.status == A2aTask.Status.WORKING
             if (followed) {
-                delegations.track(A2aDelegation(profile.label, task.id, text, clock(), profile.id), client, profile.toRemoteAgentRef())
+                delegations.track(A2aDelegation(profile.label, task.id, text, clock(), profile.id, threadId, task.contextId), client, profile.toRemoteAgentRef())
             }
             ToolCallResult(success = true, resultJson = taskResultJson(task, followed))
         }

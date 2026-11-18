@@ -126,6 +126,9 @@ interop runners) live in the runtime's repository.
   no-backup storage and never in the server address.
 - The sample's plan watches read MCP resources, or call a server's read-only tool (MCP `readOnlyHint`) no more often
   than every five minutes; automation actions always pass `automation-policy.json`.
+- Conversation state in plugins uses `PluginFacts`. `checkNoConversationFiles` rejects old ledger names and file I/O
+  outside explicitly listed import, configuration and cache files; it runs with `checkPluginsStandAlone` during validation.
+  Every file exception has a purpose in `tools/check_conversation_files.py`; changes to it require review.
 
 ## Verify
 
