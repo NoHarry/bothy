@@ -10,6 +10,7 @@ import cc.noharry.agent.appserver.protocol.DelegationStage
 import cc.noharry.agent.appserver.runtime.generatedImageBytes
 import cc.noharry.agent.appserver.server.*
 import cc.noharry.agent.runtime.AgentRuntimeBuilder
+import cc.noharry.agent.runtime.LogProjectionHarness
 import cc.noharry.agent.runtime.appendAppDeliveryRecord
 import cc.noharry.agent.spi.*
 import java.io.File
@@ -57,24 +58,18 @@ class A2aReportCrashTest {
         assertEquals(1, facts("answered").size)
     }
 
-    @Test fun unchangedPollsAppendNothingAndLegacyRowsImportOnceBeforeTheirFileIsDeleted() = runBlocking {
+    @Test fun unchangedPollsAppendNothingAndA2aProjectionPassesHardenedHarness() = runBlocking {
         start()
-        val file = File(app.noBackupFilesDir, "a2a-delegations.json")
-        file.writeBytes(javaClass.getResourceAsStream("/legacy-0.5/a2a-delegations.json")!!.readBytes())
-        journal.importLegacy(file)
-        assertFalse(file.exists())
-        assertEquals(3, journal.read().entries.size)
-        assertTrue(journal.read().entries.values.all { it.delegation.threadId == null })
-        file.writeBytes(javaClass.getResourceAsStream("/legacy-0.5/a2a-delegations.json")!!.readBytes())
-        journal.importLegacy(file)
-        assertEquals(3, facts("delegated").size)
-        val entry = journal.read().entries.values.first()
+        val entry = journal.delegated(delegation)
         val view = entry.view.copy(stage = DelegationStage.WORKING, statusText = "progress", updatedAtEpochMillis = 1)
         journal.state(entry.delegation.taskId, view, open = true)
         journal.state(entry.delegation.taskId, view.copy(updatedAtEpochMillis = 99), open = true)
         assertEquals(1, facts("state").size)
+        journal.report(entry.delegation.taskId, "DONE", A2aReport("done", "done for model", entry.delegation.taskId), view, DelegationStage.DONE, "", emptyList())
+        val hostEvents = runtime().let { rt -> try { rt.hostLog.events() } finally { rt.closeAndJoin() } }
+        LogProjectionHarness.check(A2aProjection, hostEvents)
         restart()
-        assertEquals("progress", journal.read().entries.getValue(entry.delegation.taskId).view.statusText)
+        assertEquals("done", journal.read().reports.values.single().report.display)
     }
 
     @Test fun reportPicturesRemainReadableFromHostBlobsAfterRestartWithoutGeneratedFiles() = runBlocking {

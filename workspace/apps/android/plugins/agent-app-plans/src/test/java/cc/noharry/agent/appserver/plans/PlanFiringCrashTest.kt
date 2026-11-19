@@ -51,7 +51,7 @@ class PlanFiringCrashTest {
             var calls = 0
             fun effects() = PlanEffects(ledger, AutomationPolicy(emptyList()), ConfirmationMode.ALLOW_ALL_SESSION,
                 call = { calls++; null }, deliver = { firing ->
-                    facts.event(SessionEventPayload.DeliveryQueued(firing.key, "plans", shown = "due", title = "plan", forModel = "due", showCard = false))
+                    facts.event(SessionEventPayload.DeliveryQueued(firing.key, "plans", shown = "due", title = "plan", forModel = "due"))
                     facts.event(SessionEventPayload.DeliveryDone(firing.key, "thread", "turn", "RECORDED"))
                 })
             facts.writes = 0
@@ -101,25 +101,31 @@ class PlanFiringCrashTest {
         val plan = ledger.change { it.add("水", "喝水", null, PlanTrigger.Once(1), null) }.getOrThrow()
         fired(facts, plan)
         val key = ledger.view.host().firings.keys.single()
-        facts.event(SessionEventPayload.DeliveryQueued(key, "plans", shown = "due", title = "plan", forModel = "due", showCard = false))
+        facts.event(SessionEventPayload.DeliveryQueued(key, "plans", shown = "due", title = "plan", forModel = "due"))
         assertTrue(ledger.view.host().history.isEmpty())
         facts.event(SessionEventPayload.DeliveryDone(key, "thread", "turn", "RECORDED"))
         assertEquals("PLANS_NOTE_REMINDED", ledger.view.host().history.single().note.code)
     }
 
-    @Test fun cacheDeletionOrCorruptionCannotEraseTheBookOrReimportIt() = runBlocking {
+    @Test fun cacheDeletionOrCorruptionCannotEraseTheBookAndOverwritesLegacyFile() = runBlocking {
         val facts = MemoryPlanFacts()
         val cache = File(temporary.newFolder(), "plans.json")
-        val old = PlanBook().add("旧计划", "喝水", null, PlanTrigger.Once(1), null).getOrThrow()
-        cache.writeText(encodePlanFile(listOf(old), emptyList()))
-        val first = PlanLedger(facts, cache).load()
-        assertEquals(1, first.plans.size)
-        assertTrue(File(cache.parentFile, "legacy-0.5/plans.json").isFile)
+        val legacy = PlanBook().add("旧计划", "喝水", null, PlanTrigger.Once(1), null).getOrThrow()
+        cache.writeText(encodePlanFile(listOf(legacy), emptyList()))
+        // D2: pre-0.6 plans.json is discarded, not imported, and overwritten with the seq-stamped cache.
+        val initial = PlanLedger(facts, cache).load()
+        assertTrue(initial.plans.isEmpty())
+        assertFalse(File(cache.parentFile, "legacy-0.5").exists())
+        assertTrue(cache.readText().contains("\"seq\""))
+
+        val created = PlanLedger(facts, cache).change {
+            it.add("新计划", "喝水", null, PlanTrigger.Once(2), null)
+        }.getOrThrow()
         cache.writeText("broken cache")
-        assertEquals(first.plans, PlanLedger(facts, cache).load().plans)
+        assertEquals(listOf(created), PlanLedger(facts, cache).load().plans)
         cache.delete()
-        assertEquals(first.plans, PlanLedger(facts, cache).load().plans)
-        assertEquals(1, facts.events.mapNotNull { it.payload as? SessionEventPayload.Fact }.count { it.kind == "imported" })
+        assertEquals(listOf(created), PlanLedger(facts, cache).load().plans)
+        assertTrue(facts.events.mapNotNull { it.payload as? SessionEventPayload.Fact }.none { it.kind == "imported" })
         assertTrue(cache.readText().contains("\"seq\""))
     }
 

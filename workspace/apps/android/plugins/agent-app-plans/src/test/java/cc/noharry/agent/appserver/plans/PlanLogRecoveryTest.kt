@@ -6,6 +6,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.appserver.protocol.*
 import cc.noharry.agent.appserver.server.*
+import cc.noharry.agent.runtime.LogProjectionHarness
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -27,72 +28,118 @@ class PlanLogRecoveryTest {
     }))
     @After fun reset() { host.setEnabled("plans", false); AppServerTesting.reset() }
 
-    @Test fun anUnreadableLegacyBookIsNotMarkedImportedOrReplacedAndCanBeRetried() = runBlocking {
-        val file = File(app.filesDir, "retry-plans/plans.json").apply { parentFile.mkdirs() }
-        val damaged = "{\"plans\":[{\"title\":\"valuable old reminder\""
-        file.writeText(damaged)
+    @Test fun preUpgradeOrCorruptPlansJsonDoesNotBlockLoadingOrCreateArchive() = runBlocking {
+        val cases = listOf(
+            "{\"plans\":[{\"title\":\"truncated\"",
+            """{"plans":[{"id":"old","title":"Legacy","trigger":{"type":"once","at":1}}],"history":[]}""",
+            """{"plans":[{"id":"bad","title":"Future","trigger":{"type":"future-format"}}],"history":[]}""",
+        )
         host.startAll()
-        val ledger = PlanLedger(requireNotNull(context).facts, file)
-        try { ledger.load(); fail("Corruption must remain an explicit import failure") } catch (_: IllegalArgumentException) { }
-        assertEquals(damaged, file.readText())
-        assertFalse(ledger.view.host().imported)
-        assertFalse(File(file.parentFile, "legacy-0.5").exists())
-        val old = PlanBook().add("water", "Drink water", null, PlanTrigger.Once(1), null).getOrThrow()
-        file.writeText(encodePlanFile(listOf(old), emptyList()))
-        assertEquals(listOf(old), ledger.load().plans)
-        assertTrue(ledger.view.host().imported)
-    }
-
-    @Test fun invalidLegacyRowsCannotBeSilentlyDroppedAndArchived() = runBlocking {
-        val file = File(app.filesDir, "invalid-plans/plans.json").apply { parentFile.mkdirs() }
-        val damaged = """{"plans":[{"id":"valuable","title":"Do not drop","trigger":{"type":"future-format"}}],"history":[]}"""
-        file.writeText(damaged)
-        host.startAll()
-        val ledger = PlanLedger(requireNotNull(context).facts, file)
-        try { ledger.load(); fail("An undecodable row must keep its source") } catch (_: IllegalArgumentException) { }
-        assertEquals(damaged, file.readText())
-        assertFalse(ledger.view.host().imported)
-    }
-
-    @Test fun invalidNestedActionsAndHistoryPreserveTheWholeOriginalBook() = runBlocking {
-        host.startAll()
-        val actionBodies = listOf("""{"server":"home"}""", """{"server":"home","tool":"set","arguments":"invalid"}""")
-        val plan = """{"id":"kept","title":"Keep the action","trigger":{"type":"once","at":1},"actions":[%s]}"""
-        val books = actionBodies.map { """{"plans":[${plan.format(it)}],"history":[]}""" } +
-            """{"plans":[],"history":[{"planId":"kept","title":"history","at":1,"note":[] }]}"""
-        books.forEachIndexed { index, damaged ->
-            val file = File(app.filesDir, "nested-$index/plans.json").apply { parentFile.mkdirs(); writeText(damaged) }
+        cases.forEachIndexed { index, raw ->
+            val file = File(app.filesDir, "discard-$index/plans.json").apply { parentFile.mkdirs(); writeText(raw) }
             val ledger = PlanLedger(requireNotNull(context).facts, file)
-            try { ledger.load(); fail("Invalid nested values must remain recoverable") } catch (_: IllegalArgumentException) { }
-            assertEquals(damaged, file.readText())
-            assertFalse(ledger.view.host().imported)
+            val state = ledger.load()
+            assertTrue(state.plans.isEmpty())
             assertFalse(File(file.parentFile, "legacy-0.5").exists())
+            assertTrue(file.readText().contains("\"seq\""))
         }
     }
 
-    @Test fun aValidLegacyPlanWithLargeActionArgumentsStillImports() = runBlocking {
+    @Test fun planWithLargeActionArgumentsRoundTripsThroughBlobsAcrossReopen() = runBlocking {
         val action = PlanAction("home", "set_scene", buildJsonObject { put("scene", "x".repeat(80_000)) }, "Scene")
-        val old = PlanBook().add("scene", "Scene due", null, PlanTrigger.Once(1), null, listOf(action)).getOrThrow()
         val file = File(app.filesDir, "large-plans/plans.json").apply { parentFile.mkdirs() }
-        file.writeText(encodePlanFile(listOf(old), emptyList()))
-        assertTrue(file.length() > 64 * 1024)
         host.startAll()
         val ledger = PlanLedger(requireNotNull(context).facts, file)
-        val state = ledger.load()
-        assertEquals(listOf(old), state.plans)
-        assertTrue(state.imported)
-        val body = ledger.planBody(old)
+        val created = ledger.change { it.add("scene", "Scene due", null, PlanTrigger.Once(1), null, listOf(action)) }.getOrThrow()
+        assertTrue(file.length() > 64 * 1024)
+        val body = ledger.planBody(created)
         requireNotNull(context).facts.append(null, "fired", buildJsonObject {
             put("plan", body); put("dueAt", 1); put("at", 2)
-        }, "fired:${old.id}:1")
+        }, "fired:${created.id}:1")
         file.delete()
+        host.setEnabled("plans", false)
+        AppServerTesting.reset()
+        host.setEnabled("plans", true)
         val reopened = PlanLedger(requireNotNull(context).facts, file)
-        reopened.load()
+        val state = reopened.load()
+        assertEquals(listOf(created.copy(lastDueAtMillis = 1, lastFiredAtMillis = 2, firedCount = 1, end = PlanEnd.DONE)), state.plans)
         var calls = 0
         PlanEffects(reopened, AutomationPolicy(emptyList()), ConfirmationMode.ALLOW_ALL_SESSION,
             call = { actual -> assertEquals(action, actual); calls++; null }, deliver = {}).recover()
         assertEquals(1, calls)
         assertEquals(1, reopened.state().outcomes.size)
+    }
+
+    @Test fun planProjectionPassesHardenedProjectionHarness() {
+        val plan = PlanBook().add("water", "Drink water", null, PlanTrigger.Once(1), null).getOrThrow()
+        val events = listOf(
+            cc.noharry.agent.spi.SessionEvent(
+                threadId = "", seq = 1, recordedAtEpochMillis = 1, type = cc.noharry.agent.spi.SessionEventType.FACT,
+                payload = cc.noharry.agent.spi.SessionEventPayload.Fact(
+                    "plans", "book", null,
+                    buildJsonObject { put("op", "CREATE"); put("plan", encodePlan(plan)) }.logValue(),
+                ),
+            ),
+            cc.noharry.agent.spi.SessionEvent(
+                threadId = "", seq = 2, recordedAtEpochMillis = 2, type = cc.noharry.agent.spi.SessionEventType.FACT,
+                payload = cc.noharry.agent.spi.SessionEventPayload.Fact(
+                    "plans", "fired", "fired:${plan.id}:1",
+                    buildJsonObject { put("plan", encodePlan(plan)); put("dueAt", 1); put("at", 2) }.logValue(),
+                ),
+            ),
+            cc.noharry.agent.spi.SessionEvent(
+                threadId = "", seq = 3, recordedAtEpochMillis = 3, type = cc.noharry.agent.spi.SessionEventType.DELIVERY_QUEUED,
+                payload = cc.noharry.agent.spi.SessionEventPayload.DeliveryQueued(
+                    key = "plans:${plan.id}:1",
+                    plugin = "plans",
+                    shown = "due",
+                    title = "plan",
+                    forModel = "due",
+                ),
+            ),
+            cc.noharry.agent.spi.SessionEvent(
+                threadId = "", seq = 4, recordedAtEpochMillis = 4, type = cc.noharry.agent.spi.SessionEventType.DELIVERY_DONE,
+                payload = cc.noharry.agent.spi.SessionEventPayload.DeliveryDone("plans:${plan.id}:1", "t1", "turn1", "RECORDED"),
+            ),
+        )
+        LogProjectionHarness.check(PlanProjection("plans"), events)
+    }
+
+    @Test fun sqliteReopenRecoversQueuedDeliveryAndActionAcrossStoreRestart() = runBlocking {
+        host.startAll()
+        val file = File(app.filesDir, "sqlite-firing/plans.json")
+        val action = PlanAction("home", "set_light", JsonObject(emptyMap()), "Light")
+        val firstLedger = PlanLedger(requireNotNull(context).facts, file)
+        val plan = firstLedger.change { it.add("灯", "灯已到点", null, PlanTrigger.Once(1), null, listOf(action)) }.getOrThrow()
+        requireNotNull(context).facts.append(null, "fired", buildJsonObject {
+            put("planId", plan.id); put("plan", encodePlan(plan)); put("dueAt", 1); put("at", 2); put("late", false)
+        }, "fired:${plan.id}:1")
+        var calls = 0
+        var queued = 0
+        try {
+            PlanEffects(firstLedger, AutomationPolicy(emptyList()), ConfirmationMode.ALLOW_ALL_SESSION,
+                call = { calls++; null },
+                deliver = { firing ->
+                    queued++
+                    requireNotNull(context).deliver(Delivery(shown = "due", title = "计划", forModel = "due", said = "灯已到点", key = firing.key))
+                    throw PlanProcessDeath()
+                },
+            ).recover()
+        } catch (_: PlanProcessDeath) { /* crash right after durable SQLite enqueue */ }
+        assertEquals(1, calls)
+        assertEquals(1, queued)
+        host.setEnabled("plans", false)
+        AppServerTesting.reset()
+        host.setEnabled("plans", true)
+        val reopened = PlanLedger(requireNotNull(context).facts, file)
+        reopened.load()
+        PlanEffects(reopened, AutomationPolicy(emptyList()), ConfirmationMode.ALLOW_ALL_SESSION,
+            call = { calls++; null },
+            deliver = { queued++ },
+        ).recover()
+        assertEquals("reopen must not repeat committed action", 1, calls)
+        assertEquals("reopen must not re-enqueue durable delivery", 1, queued)
+        assertEquals(setOf("plans:${plan.id}:1"), reopened.state().queued)
     }
 
     @Test fun aDroppedDeliveryDoesNotClaimTheReminderWasSaid() {

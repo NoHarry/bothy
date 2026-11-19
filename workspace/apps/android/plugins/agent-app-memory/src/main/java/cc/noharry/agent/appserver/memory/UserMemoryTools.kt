@@ -6,7 +6,6 @@ import cc.noharry.agent.appserver.protocol.MemorySource
 import cc.noharry.agent.appserver.protocol.UserMemory
 import cc.noharry.agent.appserver.runtime.Cues
 import cc.noharry.agent.appserver.runtime.modelText
-import cc.noharry.agent.appserver.server.PluginFacts
 import cc.noharry.agent.appserver.tools.SchemaValidation
 import cc.noharry.agent.appserver.tools.validateInputSchema
 import cc.noharry.agent.spi.ContextStability
@@ -46,20 +45,9 @@ import kotlinx.serialization.json.put
 @OptIn(ExperimentalAgentRuntimeApi::class)
 internal class UserMemoryToolProvider(
     private val memoryPage: String? = UserMemoryStore.page,
-    private val changed: suspend (String, MemoryWrite, ToolCallContext) -> Unit = { _, _, _ -> },
     private val write: (change: (UserMemoryBook) -> MemoryWrite) -> MemoryWrite,
 ) : McpClientProvider, ToolPrefetchProvider, ToolCatalogCacheIdentity {
     constructor(context: Context) : this(write = { change -> UserMemoryStore.write(context.applicationContext, change) })
-    constructor(context: Context, facts: PluginFacts) : this(changed = { op, result, call ->
-        val memory = when (result) {
-            is MemoryWrite.Saved -> result.memory
-            is MemoryWrite.Removed -> result.memory
-            is MemoryWrite.Refused -> null
-        }
-        memory?.let { facts.append(call.sessionId, "changed", buildJsonObject {
-            put("op", op); put("id", it.id); put("category", it.category.id)
-        }) }
-    }, write = { change -> UserMemoryStore.write(context.applicationContext, change) })
 
     override val serverId: String = USER_MEMORY_SERVER_ID
     override val displayName: String get() = modelText("记忆", "Memory")
@@ -103,7 +91,6 @@ internal class UserMemoryToolProvider(
                 MemoryRefusal.Arguments,
             )
         }
-        if (result !is MemoryWrite.Refused) changed(requireNotNull(action), result, context)
         return outcome(result)
     }
 

@@ -33,7 +33,6 @@ internal data class LoggedFiring(val plan: Plan, val dueAt: Long, val at: Long, 
 
 internal data class PlanLogState(
     val seq: Long = 0,
-    val imported: Boolean = false,
     val plans: List<Plan> = emptyList(),
     val history: List<PlanFiring> = emptyList(),
     val firings: Map<String, LoggedFiring> = emptyMap(),
@@ -41,7 +40,6 @@ internal data class PlanLogState(
     val outcomes: Map<String, Finding> = emptyMap(),
     val queued: Set<String> = emptySet(),
     val delivered: Set<String> = emptySet(),
-    val importParts: Map<String, JsonObject> = emptyMap(),
     val planBlobs: Map<String, String> = emptyMap(),
     val firingBlobs: Map<String, String> = emptyMap(),
 )
@@ -70,17 +68,6 @@ internal class PlanProjection(private val namespace: String) : LogProjection<Pla
 
     private fun fact(state: PlanLogState, kind: String, key: String?, body: JsonObject, at: Long): PlanLogState {
         return when (kind) {
-        "imported.part" -> state.copy(importParts = state.importParts + (requireNotNull(key) to body))
-        "imported" -> {
-            val parts = if (body["plans"] != null) listOf(body) else state.importParts.toSortedMap().values.take(body.number("parts")?.toInt() ?: 0)
-            val books = parts.map { decodePlanFile(it.toString()) }
-            val blobs = parts.flatMap { (it["plans"] as? JsonArray).orEmpty() }.mapNotNull {
-                val plan = it as? JsonObject ?: return@mapNotNull null
-                plan.word("blob")?.let { sha -> requireNotNull(plan.word("id")) to sha }
-            }.toMap()
-            state.copy(imported = true, plans = books.flatMap { it.first }, history = books.flatMap { it.second }.take(MAX_HISTORY),
-                importParts = emptyMap(), planBlobs = blobs)
-        }
         "book" -> {
             val plan = (body["plan"] as? JsonObject)?.let(::decodePlan) ?: return state
             val kept = state.plans.filterNot { it.id == body.word("pruned") }

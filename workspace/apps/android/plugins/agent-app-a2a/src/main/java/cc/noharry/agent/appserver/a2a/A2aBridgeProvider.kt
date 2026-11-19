@@ -100,7 +100,15 @@ class A2aBridgeProvider(
         }
         return when (result) {
             is A2aResult.Success -> {
-                arguments.taskId?.let { delegations.answered(it) }
+                arguments.taskId?.let {
+                    try {
+                        delegations.answered(it)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Remote send already succeeded; tracking note is best-effort.
+                    }
+                }
                 successResult(result.value, arguments.text, client, context.sessionId)
             }
             is A2aResult.Failure -> failureResult(result.error)
@@ -177,7 +185,24 @@ class A2aBridgeProvider(
             val task = result.value
             val followed = task.status == A2aTask.Status.SUBMITTED || task.status == A2aTask.Status.WORKING
             if (followed) {
-                delegations.track(A2aDelegation(profile.label, task.id, text, clock(), profile.id, threadId, task.contextId), client, profile.toRemoteAgentRef())
+                try {
+                    delegations.track(A2aDelegation(profile.label, task.id, text, clock(), profile.id, threadId, task.contextId), client, profile.toRemoteAgentRef())
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return ToolCallResult(
+                        success = false,
+                        resultJson = buildJsonObject {
+                            put(KEY_ERROR, ERROR_TRACKING_FAILED)
+                            put(KEY_MESSAGE, "The remote agent accepted the task, but local background tracking could not be started. Do not re-send automatically.")
+                            put(KEY_PROFILE_ID, profile.id)
+                            put(KEY_TASK_ID, task.id)
+                            put(KEY_STATUS, task.status.name)
+                            task.contextId?.let { put(KEY_CONTEXT_ID, it) }
+                        }.toString(),
+                        retryable = false,
+                    )
+                }
             }
             ToolCallResult(success = true, resultJson = taskResultJson(task, followed))
         }
@@ -364,6 +389,7 @@ private const val ERROR_UNKNOWN_TOOL = "unknown_a2a_bridge_tool"
 private const val ERROR_INVALID_ARGUMENTS = "invalid_arguments"
 private const val ERROR_CLIENT_NOT_LOADED = "a2a_client_not_loaded"
 private const val ERROR_SEND_FAILED = "a2a_send_failed"
+private const val ERROR_TRACKING_FAILED = "a2a_tracking_failed"
 private const val TEXT_PART_SEPARATOR = "\n"
 
 /** A stage as the model reads it in a delegation's status. */

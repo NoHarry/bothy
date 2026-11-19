@@ -333,6 +333,32 @@ class A2aBridgeProviderTest {
     }
 
     @Test
+    fun trackingFailureAfterRemoteAcceptanceReturnsStructuredToolErrorInsteadOfEndingTurn() = runBlocking {
+        val client = FakeA2aClient(
+            A2aResult.Success(
+                A2aSendMessageResult.Task(
+                    A2aTask(id = "task-accepted", contextId = "ctx-1", status = A2aTask.Status.WORKING),
+                ),
+            ),
+        )
+        val failingSink = object : A2aDelegationSink {
+            override suspend fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
+                throw IllegalStateException("The A2A journal did not start within 30000ms.")
+            }
+        }
+        val provider = A2aBridgeProvider(profile("direct-local"), delegations = failingSink) { client }
+
+        val result = provider.callTool("a2a_message_send", """{"text":"go"}""", callContext())
+
+        assertFalse(result.success)
+        assertFalse(result.retryable)
+        val json = Json.parseToJsonElement(result.resultJson).jsonObject
+        assertEquals("a2a_tracking_failed", json.getValue("error").jsonPrimitive.content)
+        assertEquals("task-accepted", json.getValue("taskId").jsonPrimitive.content)
+        assertEquals("WORKING", json.getValue("status").jsonPrimitive.content)
+    }
+
+    @Test
     fun bridgeProvidersOnlyMountEnabledProfiles() {
         val config = A2aModuleConfig(
             state = A2aModuleState(

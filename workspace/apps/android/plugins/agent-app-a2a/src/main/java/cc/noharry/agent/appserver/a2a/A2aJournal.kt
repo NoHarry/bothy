@@ -2,14 +2,13 @@
 
 package cc.noharry.agent.appserver.a2a
 
+import android.content.Context
 import cc.noharry.agent.appserver.protocol.DelegationStage
 import cc.noharry.agent.appserver.protocol.DelegationView
 import cc.noharry.agent.appserver.server.PluginFacts
-import android.content.Context
 import java.io.File
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 
 /** A2A effects and reports commit before tool results or delivery. The view and polling jobs are disposable. */
@@ -57,58 +56,9 @@ internal class A2aJournal(private val facts: PluginFacts) {
         }, key = a2aFactKey("report", taskId, number))
         checkNotNull(read().reports[deliveryKey])
     }
-
-    /** Every source row commits with its stable key before the unchanged source is archived for one version. */
-    suspend fun importLegacy(file: File) = lock.withLock { importA2aLegacy(facts, file) }
-}
-
-private suspend fun importA2aLegacy(facts: PluginFacts, file: File) {
-        if (!file.exists()) return
-        val bytes = file.readBytes()
-        val entries = try { decodeLegacyDelegations(bytes.toString(Charsets.UTF_8)) } catch (failure: IllegalArgumentException) {
-            quarantineLegacyDelegations(facts, file, bytes)
-            return
-        }
-        entries.forEach { delegation -> appendA2aFact(facts, "delegated", buildJsonObject {
-            delegation.json().forEach { (key, value) -> put(key, value) }
-            put("imported", true)
-        }, key = a2aFactKey("task", delegation.taskId)) }
-        archiveLegacyDelegations(file, bytes, corrupt = false)
-}
-
-private fun decodeLegacyDelegations(text: String): List<A2aDelegation> =
-        Json.parseToJsonElement(text).jsonArray.map { item ->
-            val row = item.jsonObject
-            require(row.text("taskId").isNotBlank() && row["startedAt"]?.jsonPrimitive?.longOrNull != null) { "Invalid legacy delegation." }
-            A2aDelegation(row.text("agentLabel"), row.text("taskId"), row.text("request"), row.long("startedAt"), row.text("profileId"))
-        }
-
-/** A truncated old non-atomic file remains recoverable without disabling new delegations. */
-private suspend fun quarantineLegacyDelegations(facts: PluginFacts, file: File, bytes: ByteArray) {
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it) }
-        facts.append(null, "import.failed", buildJsonObject { put("sha256", digest); put("reason", "INVALID_LEGACY_JSON") }, "import-failed:$digest")
-        archiveLegacyDelegations(file, bytes, corrupt = true)
-        android.util.Log.w("A2A", "Invalid legacy delegations were preserved for recovery; new delegations remain available.")
 }
 
 private val legacyDelegationFiles = Any()
-
-private suspend fun archiveLegacyDelegations(file: File, bytes: ByteArray, corrupt: Boolean) {
-    val execution = kotlinx.coroutines.currentCoroutineContext()
-    synchronized(legacyDelegationFiles) {
-        execution.ensureActive()
-        val directory = File(file.parentFile, "legacy-0.5")
-        check(directory.isDirectory || directory.mkdirs()) { "Cannot create the legacy delegation archive." }
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        val preferred = File(directory, "a2a-delegations.json")
-        val archive = if (corrupt) File(directory, "a2a-delegations-corrupt-$digest.json")
-            else if (preferred.exists() && !preferred.readBytes().contentEquals(bytes)) File(directory, "a2a-delegations-$digest.json") else preferred
-        if (archive.exists()) {
-            check(archive.readBytes().contentEquals(bytes) && file.delete()) { "Cannot preserve the legacy delegation file." }
-        } else check(file.renameTo(archive)) { "Cannot preserve the legacy delegation file." }
-    }
-}
 
 /** Only this plugin's old conversation copies go; profiles and access credentials are configuration. */
 internal fun clearA2aLegacyFiles(context: Context, listArchive: (File) -> Array<File>? = { it.listFiles() }): Boolean = synchronized(legacyDelegationFiles) {

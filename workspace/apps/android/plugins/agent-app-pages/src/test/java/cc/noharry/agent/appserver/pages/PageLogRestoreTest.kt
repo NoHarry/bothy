@@ -54,7 +54,9 @@ class PageLogRestoreTest {
         try {
             val result = runtime.startThread(ThreadOptions(threadId = "owner", approvalPolicy = ApprovalPolicy.APPROVE_ALL)).run("draw")
             assertEquals(result.toString(), TurnStatus.COMPLETED, result.status)
-            val event = runtime.diagnostics.querySessionEvents(SessionEventQuery("owner")).mapNotNull {
+            val events = runtime.diagnostics.querySessionEvents(SessionEventQuery("owner"))
+            LogProjectionHarness.check(PageProjection, events)
+            val event = events.mapNotNull {
                 it.payload as? SessionEventPayload.ToolResult
             }.single { it.callId == "page" }
             reference = Json.parseToJsonElement(event.content).jsonObject["page"]!!.jsonPrimitive.content

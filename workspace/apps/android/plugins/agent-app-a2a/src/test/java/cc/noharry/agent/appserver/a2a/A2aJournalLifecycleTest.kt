@@ -151,36 +151,19 @@ class A2aJournalLifecycleTest {
         }
         assertFalse("Cancellation must serialize with the pending track commit", journal.read().entries.getValue(task.taskId).open)
     }
-    @Test fun aLegacyImportInterruptedAfterOneFactRetainsTheFileAndRetriesWithoutDuplicates() = runBlocking {
+    @Test fun preUpgradeLegacyDelegationsFileIsNotImportedAndDoesNotBlockTracking() = runBlocking {
         capture()
         val file = File(app.noBackupFilesDir, "a2a-delegations.json")
-        file.writeText("""[{"agentLabel":"Fixture","taskId":"one","request":"first request","startedAt":1,"profileId":"profile"},{"agentLabel":"Fixture","taskId":"two","request":"second request","startedAt":2,"profileId":"profile"}]""")
-        val original = file.readBytes()
-        val appends = AtomicInteger()
-        val facts = object : PluginFacts by ctx.facts {
-            override suspend fun append(threadId: String?, kind: String, body: JsonObject, key: String?): Long {
-                if (appends.incrementAndGet() == 2) throw IllegalStateException("fixture process loss")
-                return ctx.facts.append(threadId, kind, body, key)
-            }
+        file.writeText("""[{"agentLabel":"Fixture","taskId":"old-task","request":"old request","startedAt":1,"profileId":"profile"}]""")
+        A2aDelegations.start(ctx)
+        val polled = CompletableDeferred<Unit>()
+        val task = A2aDelegation("Fixture", "new-task", "new request", System.currentTimeMillis(), threadId = "origin")
+        withTimeout(5000) {
+            A2aDelegations.track(task, JournalHangingClient { polled.complete(Unit) }, RemoteAgentRef("fixture", URI("https://example.com/a2a")))
+            polled.await()
         }
-        try { A2aJournal(facts).importLegacy(file); fail("The interrupted import must fail") }
-        catch (_: IllegalStateException) { }
-        assertTrue(file.exists())
-        val journal = A2aJournal(ctx.facts)
-        assertEquals(setOf("one"), journal.read().entries.keys)
-        journal.importLegacy(file)
-        assertFalse(file.exists())
-        val archived = File(file.parentFile, "legacy-0.5/a2a-delegations.json")
-        assertArrayEquals(original, archived.readBytes())
-        file.writeBytes(original)
-        journal.importLegacy(file)
-        assertFalse(file.exists())
-        assertArrayEquals(original, archived.readBytes())
-        journal.importLegacy(file)
-        assertEquals(setOf("one", "two"), journal.read().entries.keys)
-        val runtime = withContext(Dispatchers.IO) { AgentRuntimeBuilder.create().storage(File(app.noBackupFilesDir, "app-server")).buildStore() }
-        try { assertEquals(2, runtime.hostLog.events().count { (it.payload as? SessionEventPayload.Fact)?.kind == "delegated" }) }
-        finally { runtime.closeAndJoin() }
+        assertFalse(File(file.parentFile, "legacy-0.5").exists())
+        assertEquals(setOf("new-task"), A2aJournal(ctx.facts).read().entries.keys)
     }
     @Test fun aValidLongRemoteTaskIdentifierDoesNotOverflowFactIdempotencyKeys() = runBlocking {
         capture()
@@ -276,10 +259,10 @@ class A2aJournalLifecycleTest {
         host.startAll()
     }
 
-    @Test fun corruptLegacyDelegationsArePreservedAndDoNotPreventNewTracking() = runBlocking {
+    @Test fun corruptPreUpgradeDelegationsDoNotPreventNewTrackingOrCreateImportFacts() = runBlocking {
         capture()
         val file = File(app.noBackupFilesDir, "a2a-delegations.json")
-        val damaged = "[{\"taskId\":\"old-task\",\"request\":\"keep this recoverable\""
+        val damaged = "[{\"taskId\":\"old-task\",\"request\":\"broken\""
         file.writeText(damaged)
         A2aDelegations.start(ctx)
         val polled = CompletableDeferred<Unit>()
@@ -288,20 +271,20 @@ class A2aJournalLifecycleTest {
             A2aDelegations.track(task, JournalHangingClient { polled.complete(Unit) }, RemoteAgentRef("fixture", URI("https://example.com/a2a")))
             polled.await()
         }
-        assertFalse(file.exists())
-        val archived = File(file.parentFile, "legacy-0.5").listFiles()!!.single()
-        assertEquals(damaged, archived.readText())
+        assertFalse(File(file.parentFile, "legacy-0.5").exists())
         assertEquals(setOf("new-task"), A2aJournal(ctx.facts).read().entries.keys)
         val runtime = withContext(Dispatchers.IO) { AgentRuntimeBuilder.create().storage(File(app.noBackupFilesDir, "app-server")).buildStore() }
-        try { assertEquals(1, runtime.hostLog.events().count { (it.payload as? SessionEventPayload.Fact)?.kind == "import.failed" }) }
+        try { assertEquals(0, runtime.hostLog.events().count { (it.payload as? SessionEventPayload.Fact)?.kind == "import.failed" }) }
         finally { runtime.closeAndJoin() }
     }
 
-    @Test fun startupWaitHasABoundedDeadline() = kotlinx.coroutines.test.runTest {
+    @Test fun startupWaitHasABoundedDeadlineAndThrowsNormalExceptionNotCancellation() = kotlinx.coroutines.test.runTest {
         val waiting = CompletableDeferred<Unit>()
         val call = async { runCatching { awaitDelegationStartup(waiting) } }
         testScheduler.advanceTimeBy(30_001)
-        assertTrue(call.await().exceptionOrNull() is TimeoutCancellationException)
+        val failure = call.await().exceptionOrNull()
+        assertTrue("Startup timeout must not abort the turn as CancellationException, got $failure", failure is IllegalStateException)
+        assertFalse(failure is CancellationException)
         assertFalse("Timing out one tool must not cancel shared startup", waiting.isCancelled)
     }
 
@@ -382,7 +365,9 @@ class A2aJournalLifecycleTest {
             release.complete(Unit)
             withTimeout(5000) { finished.await() }
             val outcome = withTimeout(5000) { replacing.await() }
-            assertTrue("The operation belongs to the cleared lifetime", outcome.exceptionOrNull() is CancellationException)
+            val failure = outcome.exceptionOrNull()
+            assertTrue("Plugin clear/stop must report IllegalStateException rather than cancelling caller turn, got $failure", failure is IllegalStateException)
+            assertFalse(failure is CancellationException)
             assertTrue("The old operation must not resurrect its delegation", A2aJournal(ctx.facts).read().entries.isEmpty())
         } finally { release.complete(Unit); replacing.cancel() }
     }

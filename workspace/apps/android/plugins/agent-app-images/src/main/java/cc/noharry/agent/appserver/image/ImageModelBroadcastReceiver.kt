@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import cc.noharry.agent.appserver.protocol.ImageModelConfig
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,7 +24,9 @@ class ImageModelBroadcastReceiver : BroadcastReceiver() {
         }
         val pending = goAsync()
         val appContext = context.applicationContext
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            Log.w(TAG, "IMAGE_MODEL failed: ${error.javaClass.simpleName}")
+        })
         scope.launch {
             val saved = try {
                 save(appContext, intent)

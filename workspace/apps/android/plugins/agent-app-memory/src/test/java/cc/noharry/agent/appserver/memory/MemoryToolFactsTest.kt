@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class MemoryToolFactsTest {
-    @Test fun successfulToolChangesAreDurableBeforeTheirResultWhilePageEditsStayInThePersonalBook() = runBlocking {
+    @Test fun memoryToolAndPageEditsStayInThePersonalBookWithoutWritingMemoryFactsToLogDb() = runBlocking {
         val app: Application = ApplicationProvider.getApplicationContext()
         val host = PluginHost(app, listOf(MemoryPlugin()), object : PluginSwitches {
             private var enabled = true
@@ -44,13 +44,9 @@ class MemoryToolFactsTest {
                 AgentRuntimeBuilder.create().storage(File(app.noBackupFilesDir, "app-server")).buildStore()
             }
             try {
-                val events = runtime.diagnostics.querySessionEvents(SessionEventQuery("origin"))
-                    .filter { (it.payload as? SessionEventPayload.Fact)?.ns == "memory" }
-                assertEquals(3, events.size)
-                assertEquals(listOf("remember", "update", "forget"), events.map { ((it.payload as SessionEventPayload.Fact).body as SessionJson.Object).values["op"] }.map { (it as SessionJson.Text).value })
-                assertTrue(events.all { (it.payload as SessionEventPayload.Fact).kind == "changed" })
-                assertTrue(events.all { "content" !in ((it.payload as SessionEventPayload.Fact).body as SessionJson.Object).values })
-                assertTrue(runtime.diagnostics.logStatus("origin").durableSeq >= events.last().seq)
+                val threadEvents = runCatching { runtime.diagnostics.querySessionEvents(SessionEventQuery("origin")) }.getOrDefault(emptyList())
+                val allFacts = (runtime.hostLog.events() + threadEvents).mapNotNull { it.payload as? SessionEventPayload.Fact }
+                assertTrue("D5: memory/changed facts must not be written to log.db", allFacts.none { it.ns == "memory" })
                 assertEquals("Page fixture", UserMemoryStore.inUse(app).single().content)
                 assertTrue(File(app.filesDir, "user-memory/memories.json").isFile)
             } finally { runtime.closeAndJoin() }

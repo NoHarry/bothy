@@ -23,6 +23,8 @@ internal class PlanLedger(
 ) {
     val view = facts.projection(PlanProjection(facts.namespace))
     private val decodedBlobs = java.util.concurrent.ConcurrentHashMap<String, Plan>()
+    @Volatile private var lastCachedKey: Triple<Long, List<Plan>, List<cc.noharry.agent.appserver.protocol.PlanFiring>>? = null
+    @Volatile private var lastCachedSize: Long = -1L
 
     /** Large plan values remain in the same log's blobs; the pure fold carries their durable reference. */
     suspend fun state(): PlanLogState {
@@ -59,47 +61,9 @@ internal class PlanLedger(
     }
 
     suspend fun load(): PlanLogState {
-        var state = state()
-        if (!state.imported) {
-            val legacy = readLegacy()
-            importBook(legacy.first, legacy.second)
-            state = state()
-        }
+        val state = state()
         cache(state)
         return state
-    }
-
-    private suspend fun importBook(plans: List<Plan>, history: List<cc.noharry.agent.appserver.protocol.PlanFiring>) {
-        val bodies = plans.map { planBody(it) }
-        val historyBody = Json.parseToJsonElement(encodePlanFile(emptyList(), history)) as JsonObject
-        val book = JsonObject(historyBody + ("plans" to JsonArray(bodies)))
-        val text = book.toString()
-        if (text.toByteArray(Charsets.UTF_8).size <= IMPORT_INLINE_BYTES) {
-            facts.append(null, "imported", Json.parseToJsonElement(text) as JsonObject, "import-0.5")
-            return
-        }
-        // Large old books stay ordinary JSON, visible to redaction. Only the final marker publishes all parts.
-        val parts = bodies.map { plan -> buildJsonObject { put("plans", JsonArray(listOf(plan))) } } +
-            history.map { firing -> Json.parseToJsonElement(encodePlanFile(emptyList(), listOf(firing))) as JsonObject }
-        parts.forEachIndexed { index, body ->
-            facts.append(null, "imported.part", body, "import-0.5:${index.toString().padStart(4, '0')}")
-        }
-        facts.append(null, "imported", buildJsonObject { put("parts", parts.size) }, "import-0.5")
-    }
-
-    private fun readLegacy(): Pair<List<Plan>, List<cc.noharry.agent.appserver.protocol.PlanFiring>> {
-        if (!file.isFile) return emptyList<Plan>() to emptyList()
-        val text = file.readText()
-        val json = Json.parseToJsonElement(text) as? JsonObject
-            ?: throw IllegalArgumentException("Invalid legacy plan book.")
-        // A derived cache can never become authority when its source log has gone away.
-        if (json["seq"] != null) return emptyList<Plan>() to emptyList()
-        val plans = json["plans"] as? JsonArray ?: throw IllegalArgumentException("Legacy plans are missing.")
-        val history = json["history"] as? JsonArray ?: throw IllegalArgumentException("Legacy plan history is missing.")
-        validateLegacyPlanBook(plans, history)
-        return decodePlanFile(text).also { (decodedPlans, decodedHistory) ->
-            require(decodedPlans.size == plans.size && decodedHistory.size == history.size) { "Invalid legacy plan entries." }
-        }
     }
 
     suspend fun <T> change(block: (PlanBook) -> T): T {
@@ -135,29 +99,17 @@ internal class PlanLedger(
 
     fun cache(state: PlanLogState) {
         try {
-            if (!state.imported) return
-            archiveLegacy()
+            val key = Triple(state.seq, state.plans, state.history)
+            if (lastCachedKey == key && file.isFile && file.length() == lastCachedSize) return
             val body = Json.parseToJsonElement(encodePlanFile(state.plans, state.history)) as JsonObject
-            saveFileAtomically(file, JsonObject(body + ("seq" to kotlinx.serialization.json.JsonPrimitive(state.seq))).toString())
+            val encoded = JsonObject(body + ("seq" to kotlinx.serialization.json.JsonPrimitive(state.seq))).toString()
+            saveFileAtomically(file, encoded)
+            lastCachedKey = key
+            lastCachedSize = file.length()
         } catch (error: Exception) {
             // A cache failure cannot roll back a committed plan, or tell a caller to create it a second time.
             Log.w(PLAN_LOG_TAG, "plan cache deferred: ${error.javaClass.simpleName}")
         }
-    }
-
-    private fun archiveLegacy() {
-        if (!file.isFile) return
-        val bytes = file.readBytes()
-        val isCache = runCatching { (Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as? JsonObject)?.get("seq") != null }.getOrDefault(false)
-        if (isCache) return
-        val directory = File(file.parentFile, "legacy-0.5")
-        check(directory.isDirectory || directory.mkdirs()) { "Cannot create plan archive" }
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }.take(16)
-        val preferred = File(directory, "plans.json")
-        val archived = if (preferred.exists()) File(directory, "plans-$digest.json") else preferred
-        if (archived.isFile && archived.readBytes().contentEquals(bytes)) {
-            check(file.delete()) { "Cannot replace archived plan file" }
-        } else check(file.renameTo(archived)) { "Cannot archive legacy plans" }
     }
 }
 

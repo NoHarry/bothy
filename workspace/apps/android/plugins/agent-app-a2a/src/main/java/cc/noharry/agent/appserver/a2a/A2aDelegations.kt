@@ -17,6 +17,7 @@ import cc.noharry.agent.appserver.protocol.FindingCode
 import cc.noharry.agent.appserver.protocol.USER_TURN_LABEL
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.runtime.modelText
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,7 +102,9 @@ internal object A2aDelegations : A2aDelegationSink {
     @OptIn(ExperimentalA2aClientApi::class)
     private class Host(val ctx: cc.noharry.agent.appserver.server.PluginContext) {
         val context = ctx.app
-        val scope = CoroutineScope(SupervisorJob(ctx.scope.coroutineContext[Job]) + Dispatchers.IO)
+        val scope = CoroutineScope(SupervisorJob(ctx.scope.coroutineContext[Job]) + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            Log.w(TAG, "A2A background work failed (${error.javaClass.simpleName}).")
+        })
         val journal = A2aJournal(ctx.facts)
         val lifecycle = Mutex()
         val presentation = Mutex()
@@ -148,7 +151,6 @@ internal object A2aDelegations : A2aDelegationSink {
     private suspend fun initialize(owned: Host) {
         while (owned.scope.isActive && host === owned) {
             try {
-                owned.journal.importLegacy(File(owned.context.noBackupFilesDir, PERSIST_FILE))
                 if (owned.following == null) owned.following = owned.journal.view.follow { thread, _ -> if (thread == null) owned.updates.trySend(Unit) }
                 refreshView(owned)
                 owned.ready.complete(Unit)
@@ -220,7 +222,7 @@ internal object A2aDelegations : A2aDelegationSink {
         }
     }
 
-    /** Clear/stop cancel the operation as well as its followers; the caller's causal context is retained. */
+    /** Clear/stop cancel the operation as well as its followers; when the caller is still active, plugin stop reports a normal error rather than aborting the turn. */
     private suspend fun <T> inLifetime(owned: Host, block: suspend () -> T): T {
         val caller = kotlinx.coroutines.currentCoroutineContext()
         caller.ensureActive()
@@ -228,7 +230,14 @@ internal object A2aDelegations : A2aDelegationSink {
             check(host === owned && owned.scope.isActive) { "The A2A plugin is stopped." }
             block()
         }
-        try { return operation.await() } finally { operation.cancel() }
+        try {
+            return operation.await()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            caller.ensureActive()
+            throw IllegalStateException("The A2A plugin is stopped.", cancelled)
+        } finally {
+            operation.cancel()
+        }
     }
 
     @OptIn(ExperimentalA2aClientApi::class)
@@ -363,9 +372,10 @@ internal object A2aDelegations : A2aDelegationSink {
     }
 }
 
-/** A damaged store cannot hold a foreground tool indefinitely while initialization retries. */
+/** A damaged store cannot hold a foreground tool indefinitely while initialization retries; timeout surfaces as a normal error, not a turn cancellation. */
 internal suspend fun awaitDelegationStartup(ready: kotlinx.coroutines.Deferred<Unit>, timeoutMillis: Long = 30_000) {
-    kotlinx.coroutines.withTimeout(timeoutMillis) { ready.await() }
+    kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) { ready.await() }
+        ?: throw IllegalStateException("The A2A journal did not start within ${timeoutMillis}ms.")
 }
 
 @OptIn(ExperimentalA2aClientApi::class)
@@ -568,6 +578,5 @@ private const val DATA_CARD = "card"
 private const val DATA_IMAGES = "images"
 private val STRUCTURED_KEYS = setOf(DATA_CARD, DATA_IMAGES, "images_failed")
 private const val TAG = "DebugA2aDelegation"
-private const val PERSIST_FILE = "a2a-delegations.json"
 private const val SETTLED_KEPT_MS = 30 * 60_000L
 private const val MAX_VIEWS = 12

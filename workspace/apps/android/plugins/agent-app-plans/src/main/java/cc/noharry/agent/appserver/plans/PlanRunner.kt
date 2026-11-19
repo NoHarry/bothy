@@ -24,6 +24,7 @@ import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,7 +49,9 @@ internal object PlanRunner {
     val plans: StateFlow<List<Plan>> = mutablePlans
     val history: StateFlow<List<PlanFiring>> = mutableHistory
     var zone: () -> ZoneId = ZoneId::systemDefault
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+        Log.w(TAG, "plan runner failed: ${error.javaClass.simpleName}")
+    })
     private val lock = kotlinx.coroutines.sync.Mutex()
     private val effectLock = kotlinx.coroutines.sync.Mutex()
     private var retryAt = 0L
@@ -252,7 +255,9 @@ internal object PlanRunner {
 class PlanAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            Log.w(TAG, "plan alarm failed: ${error.javaClass.simpleName}")
+        }).launch {
             try { PlanRunner.check(context) } finally { pending.finish() }
         }
     }

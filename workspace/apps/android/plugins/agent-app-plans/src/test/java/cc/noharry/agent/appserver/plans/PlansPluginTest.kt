@@ -66,12 +66,11 @@ class PlansPluginTest {
 
     @Test
     fun withoutThePluginNothingDueFiresOrSetsAnAlarm() = runBlocking {
-        val old = PlanBook().add("拿快递", "去拿快递", null, PlanTrigger.Once(System.currentTimeMillis() + HOUR), said = null).getOrThrow()
-        java.io.File(app.filesDir, "plans/plans.json").also { it.parentFile.mkdirs(); it.writeText(encodePlanFile(listOf(old), emptyList())) }
         PlanRunner.check(app)
         assertTrue(alarms.isEmpty())
         assertFalse(PlanRunner.running)
         host.startAll()
+        PlanRunner.write(app) { it.add("拿快递", "去拿快递", null, PlanTrigger.Once(System.currentTimeMillis() + HOUR), said = null) }.getOrThrow()
         idle()
         assertEquals(1, alarms.size)
         // Turned off: the alarm left is let go, and the alarm's receiver going off meanwhile sets none.
