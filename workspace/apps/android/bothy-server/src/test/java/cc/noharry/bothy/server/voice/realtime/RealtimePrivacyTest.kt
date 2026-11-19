@@ -21,6 +21,7 @@ import cc.noharry.bothy.voice.VoiceAudioSource
 import java.io.File
 import java.io.IOException
 import java.time.Duration
+import java.util.Base64
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -53,8 +54,9 @@ class RealtimePrivacyTest {
         startServer()
         val origin = ctx.currentThread()!!
         val service = MockWebServer()
+        val toolResults = LinkedBlockingQueue<String>()
         service.enqueue(connection())
-        service.enqueue(connection())
+        service.enqueue(connection(toolResults))
         val voice = voice(service)
         try {
             voice.start()
@@ -62,7 +64,7 @@ class RealtimePrivacyTest {
             ignoredSpeech(socket, voice, origin)
             acceptedSpeech(socket, voice, origin)
             delayedSelection(socket, origin)
-            replacedAndReconnected(socket, voice, origin)
+            replacedAndReconnected(socket, voice, origin, toolResults)
         } finally {
             voice.stop()
             service.shutdown()
@@ -70,6 +72,102 @@ class RealtimePrivacyTest {
             main.cancel()
             AppServerTesting.reset()
         }
+    }
+
+    @Test fun aToolResultReplyCannotAcceptOverlappingSpeech() =
+        verifyToolResultReplyPrivacy(speechBeforeResult = true)
+
+    @Test fun toolResultAudioCannotAcceptSpeechThatStartsWhileWaitingForTheReply() =
+        verifyToolResultReplyPrivacy(speechBeforeResult = false)
+
+    @Test fun rejectedToolResultSendStillDisownsTheOpenResponse() = runBlocking {
+        val history = RealtimeInputHistory(this)
+        history.toolResultAttempted(sourceResponseOpen = true, sent = false)
+        history.begin("overlap")
+        history.heard("bystander", 0L, 1L, "overlap")
+        assertTrue(history.uncorrelated)
+        assertNull(history.accept())
+
+        history.responseDone()
+        history.begin("fresh")
+        assertFalse("a rejected send has no result reply to wait for", history.uncorrelated)
+    }
+
+    private fun verifyToolResultReplyPrivacy(speechBeforeResult: Boolean) {
+        startServer()
+        val thread = ctx.currentThread()!!
+        val service = MockWebServer()
+        val result = CompletableDeferred<String>()
+        val requests = LinkedBlockingQueue<String>()
+        val toolResults = LinkedBlockingQueue<String>()
+        service.enqueue(connection(toolResults))
+        val voice = voice(service, RealtimeAgent { request, _, _ ->
+            requests += request
+            result.await()
+        })
+        try {
+            voice.start()
+            val socket = sockets.poll(10, TimeUnit.SECONDS)!!
+            started(socket)
+            completed(socket, "Synthetic first request")
+            tool(socket, ASK_XIAOBO, callId = "first")
+            assertTrue(requests.poll(10, TimeUnit.SECONDS).orEmpty().contains("Synthetic first request"))
+            if (speechBeforeResult) {
+                socket.send("""{"type":"response.done"}""")
+                bystanderSpeech(socket, voice)
+            }
+            result.complete("Synthetic task result")
+            val firstResult = toolResults.poll(10, TimeUnit.SECONDS).orEmpty()
+            assertTrue(firstResult.contains("Synthetic task result"))
+            if (!speechBeforeResult) {
+                // The fast result crosses the end of the response that called the tool.
+                socket.send("""{"type":"response.done"}""")
+                bystanderSpeech(socket, voice)
+                val pcm = Base64.getEncoder().encodeToString(ByteArray(32))
+                socket.send("""{"type":"response.output_audio.delta","delta":"$pcm"}""")
+            }
+            verifyToolResultFollowUp(socket, voice, thread, requests, toolResults)
+        } finally {
+            voice.stop()
+            service.shutdown()
+            onMain { client.close() }
+            main.cancel()
+            AppServerTesting.reset()
+        }
+    }
+
+    private fun verifyToolResultFollowUp(
+        socket: WebSocket,
+        voice: RealtimeVoice,
+        thread: String,
+        requests: LinkedBlockingQueue<String>,
+        toolResults: LinkedBlockingQueue<String>,
+    ) {
+        replied(socket, "Synthetic tool result explanation")
+        tool(socket, ASK_XIAOBO, callId = "follow-up")
+        val followUp = toolResults.poll(10, TimeUnit.SECONDS).orEmpty()
+        assertEquals("the result reply must not accept the bystander's ASR", 1, heard(thread).size)
+        assertTrue("the result reply must not use the ASR as the recorded turn's user side",
+            events(thread).none { (it.payload as? SessionEventPayload.RunStarted)?.kind == "RECORDED" })
+        assertTrue("the ASR must never be handed to a tool", requests.isEmpty())
+        assertTrue("the ambiguous call must be answered as ignored", IGNORED_CALL_RESULT in followUp)
+        assertTrue("the ASR must remain out of feedback", voice.state.value.segments.none { it.text == "bystander" })
+        assertTrue("the ASR must remain out of diagnostics", VoiceLog.snapshot().none { "bystander" in it })
+        // One completion can cover both the original result and the ignored follow-up result.
+        socket.send("""{"type":"response.done"}""")
+
+        started(socket)
+        completed(socket, "Synthetic new addressed question")
+        replied(socket, "Synthetic direct answer")
+        waitFor { events(thread).any { (it.payload as? SessionEventPayload.RunStarted)?.kind == "RECORDED" } }
+        assertEquals("a fresh addressed request can be accepted", 2, heard(thread).size)
+    }
+
+    private fun bystanderSpeech(socket: WebSocket, voice: RealtimeVoice) {
+        started(socket)
+        waitFor { voice.state.value.micActive }
+        completed(socket, "bystander")
+        waitFor { !voice.state.value.micActive }
     }
 
     private fun ignoredSpeech(socket: WebSocket, voice: RealtimeVoice, thread: String) {
@@ -123,7 +221,12 @@ class RealtimePrivacyTest {
         drain()
     }
 
-    private fun replacedAndReconnected(socket: WebSocket, voice: RealtimeVoice, origin: String) {
+    private fun replacedAndReconnected(
+        socket: WebSocket,
+        voice: RealtimeVoice,
+        origin: String,
+        toolResults: LinkedBlockingQueue<String>,
+    ) {
         val other = ctx.currentThread()!!
         started(socket)
         completed(socket, "Synthetic replaced speech")
@@ -150,7 +253,7 @@ class RealtimePrivacyTest {
         drain()
         assertTrue(heard(other).isEmpty())
         overlappedIds(next, other)
-        confirmedTools(next, other)
+        confirmedTools(next, voice, other, toolResults)
         failedHistory(next, other)
         started(next)
         completed(next, "Synthetic stopped speech")
@@ -194,19 +297,28 @@ class RealtimePrivacyTest {
         assertTrue("a failed history barrier cannot invoke the task", taskFacts.isEmpty())
     }
 
-    private fun confirmedTools(socket: WebSocket, thread: String) {
+    private fun confirmedTools(socket: WebSocket, voice: RealtimeVoice, thread: String, toolResults: LinkedBlockingQueue<String>) {
         started(socket)
         completed(socket, "Synthetic unknown tool input")
         tool(socket, "unknown-tool")
+        assertTrue(toolResults.poll(10, TimeUnit.SECONDS).orEmpty().contains("unknown-tool"))
         socket.send("""{"type":"response.done"}""")
         drain()
         assertTrue("an unknown tool does not accept speech", heard(thread).isEmpty())
+        bystanderSpeech(socket, voice)
+        replied(socket, "Synthetic unknown tool result")
+        socket.send("""{"type":"response.done"}""")
+        drain()
+        assertTrue("an unknown tool's result reply cannot accept unrelated speech", heard(thread).isEmpty())
         started(socket)
         completed(socket, "Synthetic task input")
         tool(socket, ASK_XIAOBO)
         val atTask = taskFacts.poll(10, TimeUnit.SECONDS)!!
         assertEquals("heard must be durable before invoking the task", 1,
             atTask.count { (it.payload as? SessionEventPayload.Fact)?.kind == "heard" })
+        assertTrue(toolResults.poll(10, TimeUnit.SECONDS).orEmpty().contains("Synthetic task result"))
+        socket.send("""{"type":"response.done"}""")
+        replied(socket, "Synthetic tool result explanation")
         socket.send("""{"type":"response.done"}""")
         drain()
         started(socket)
@@ -233,19 +345,23 @@ class RealtimePrivacyTest {
         waitFor { ctx.currentThread() != null }
     }
 
-    private fun voice(service: MockWebServer) = RealtimeVoice(
+    private fun voice(
+        service: MockWebServer,
+        agent: RealtimeAgent = RealtimeAgent { _, _, thread -> taskFacts += events(thread!!); "Synthetic task result" },
+    ) = RealtimeVoice(
         app, RealtimeConfig(enabled = true), VoiceAudioSource { emptyFlow() }, NearSpeechGate(null),
-        RealtimeAgent { _, _, thread -> taskFacts += events(thread!!); "Synthetic task result" },
+        agent,
         false, {}, { endingFacts += heard(ctx.currentThread()!!) }, OkHttpClient(), "synthetic-key",
         service.url("/").toString().replace("http", "ws"),
     )
 
-    private fun connection() = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+    private fun connection(toolResults: LinkedBlockingQueue<String>? = null) = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             if ("\"session.create\"" in text) {
                 webSocket.send("""{"type":"session.created","session":{"id":"synthetic"}}""")
                 sockets += webSocket
             }
+            if ("\"role\":\"tool\"" in text) toolResults?.add(text)
         }
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
     })
@@ -253,8 +369,8 @@ class RealtimePrivacyTest {
     private fun started(socket: WebSocket) { socket.send("""{"type":"conversation.item.input_audio_transcription.started"}""") }
     private fun completed(socket: WebSocket, text: String) { socket.send("""{"type":"conversation.item.input_audio_transcription.completed","text":"$text"}""") }
     private fun replied(socket: WebSocket, text: String) { socket.send("""{"type":"response.output_text.done","text":"$text"}""") }
-    private fun tool(socket: WebSocket, name: String) {
-        socket.send("""{"type":"response.function_call_arguments.done","items":[{"call_id":"$name","name":"$name","arguments":"{}"}]}""")
+    private fun tool(socket: WebSocket, name: String, callId: String = name) {
+        socket.send("""{"type":"response.function_call_arguments.done","items":[{"call_id":"$callId","name":"$name","arguments":"{}"}]}""")
     }
     private fun heard(thread: String) = events(thread).filter { (it.payload as? SessionEventPayload.Fact)?.kind == "heard" }
     private fun events(thread: String): List<SessionEvent> = runBlocking(Dispatchers.IO) {

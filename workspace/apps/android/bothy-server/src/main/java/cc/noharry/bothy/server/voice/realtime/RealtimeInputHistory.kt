@@ -20,6 +20,9 @@ internal class RealtimeInputHistory(
     private var hearing = false
     private var ambiguous = false
     private var noIdOverlap = false
+    private var toolReplyPending = false
+    private var originalResponseOpen = false
+    private val toolResponsePending: Boolean get() = toolReplyPending || originalResponseOpen
     private val retired = LinkedHashSet<String>()
     private var accepted: RealtimeHeard? = null
     private var replyRecorded = false
@@ -32,7 +35,7 @@ internal class RealtimeInputHistory(
     fun begin(itemId: String?) {
         if ((outstanding || target != null) && (itemId == null || item == null)) noIdOverlap = true
         retire()
-        ambiguous = outstanding || target != null || (itemId == null && noIdOverlap)
+        ambiguous = outstanding || target != null || toolResponsePending || (itemId == null && noIdOverlap)
         hearing = true
         pending = null
         accepted = null
@@ -47,7 +50,7 @@ internal class RealtimeInputHistory(
 
     fun heard(text: String, from: Long, until: Long, itemId: String?) {
         if (!matches(itemId)) return
-        if (pending != null) ambiguous = true
+        if (pending != null || toolResponsePending) ambiguous = true
         item = itemId ?: item
         hearing = false
         pending = RealtimeHeard(VoiceHandOver(text, VoiceHandOverMode.NEW_TURN,
@@ -72,7 +75,20 @@ internal class RealtimeInputHistory(
 
     fun reply(): RealtimeHeard? = accepted?.takeUnless { replyRecorded }?.also { replyRecorded = true }
 
+    fun toolResultAttempted(sourceResponseOpen: Boolean, sent: Boolean) {
+        // Output carries no input item ID. The tool-calling response can finish after the send, and multiple
+        // results can share a reply. A failed send can only leave the original response open.
+        originalResponseOpen = originalResponseOpen || (sourceResponseOpen && !toolReplyPending)
+        toolReplyPending = toolReplyPending || sent
+        if (!toolResponsePending) return
+        if (hearing || pending != null) ambiguous = true
+        accepted = null
+        receipt = null
+    }
+
     fun responseDone() {
+        if (originalResponseOpen) originalResponseOpen = false
+        else toolReplyPending = false
         // A response can end while a newer ASR is still in progress. It cannot clear or confirm that input.
         if (hearing) { ambiguous = true; outstanding = false; return }
         retire()
@@ -91,6 +107,8 @@ internal class RealtimeInputHistory(
 
     fun discard() {
         clear()
+        toolReplyPending = false
+        originalResponseOpen = false
         retired.clear()
         noIdOverlap = false
     }

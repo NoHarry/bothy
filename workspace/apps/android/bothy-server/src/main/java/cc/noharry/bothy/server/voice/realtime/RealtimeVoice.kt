@@ -118,6 +118,8 @@ internal class RealtimeVoice(
     @Volatile private var pendingTools = 0
     /** ask_xiaobo calls waiting for 小博, oldest first. */
     private val pendingCalls = ArrayList<String>()
+    /** Calls in the voice response whose response.done has yet to arrive. */
+    private val callsInResponse = HashSet<String>()
     /** Calls asked on a connection that has since been replaced: 小博 still works on them; nobody hears the answer. */
     private val orphanedCalls = HashSet<String>()
     /** The stretch of speech taking audio now; closed when the model stops talking or calls 小博. */
@@ -203,6 +205,7 @@ internal class RealtimeVoice(
         // conversation stays open until it is done (2026-10-14: a timeout mid-task, then an idle end 20 s later).
         orphanedCalls += pendingCalls
         pendingCalls.clear()
+        callsInResponse.clear()
         inputHistory.discard()
         heard = ""
         hearingSince = 0L
@@ -359,6 +362,7 @@ internal class RealtimeVoice(
     private var usageThread: String? = null
 
     private fun responseDone(event: DoubaoRealtimeEvent.ResponseDone) {
+        callsInResponse.clear()
         inputHistory.responseDone()
         heard = ""
         spokeThisResponse = false
@@ -582,11 +586,12 @@ internal class RealtimeVoice(
 
     private fun callTool(call: DoubaoToolCall) {
         toolTurn = true
-        // Asked on words heard over 小博's late result: nothing is handed over, and nothing ends.
+        if (call.name != END_CONVERSATION) callsInResponse += call.callId
+        // A call on unconfirmed speech cannot pass a request or end the conversation.
         if (heardOverXiaobo || inputHistory.uncorrelated) {
-            VoiceLog.i(TAG, "${call.name} on words heard over 小博: ignored")
+            VoiceLog.i(TAG, "${call.name} on unconfirmed speech: ignored")
             if (call.name != END_CONVERSATION) {
-                connection.send(doubaoRealtimeToolResult(call.callId, IGNORED_CALL_RESULT))
+                sendToolResult(call.callId, IGNORED_CALL_RESULT)
                 ignoredCallAnswered = true
             }
             return
@@ -606,7 +611,7 @@ internal class RealtimeVoice(
             return
         }
         if (call.name != ASK_XIAOBO) {
-            connection.send(doubaoRealtimeToolResult(call.callId, "没有这个工具：${call.name}"))
+            sendToolResult(call.callId, "没有这个工具：${call.name}")
             return
         }
         startTask(call)
@@ -644,6 +649,11 @@ internal class RealtimeVoice(
         if (endsWhenIdle) main.post(onDismiss) else end("ended by voice", failed = false)
     }
 
+    private fun sendToolResult(callId: String, text: String) {
+        val sent = connection.send(doubaoRealtimeToolResult(callId, text))
+        inputHistory.toolResultAttempted(sourceResponseOpen = callId in callsInResponse, sent = sent)
+    }
+
     private fun toolAnswered(call: DoubaoToolCall, reply: String, started: Long) {
         // Asked on a connection that has since been replaced: done, its answer stays on the card.
         if (orphanedCalls.remove(call.callId)) {
@@ -658,7 +668,7 @@ internal class RealtimeVoice(
         if (index < 0) return
         // Calls made before this one joined the same run (their waits end with it, in any order): answered as merged.
         val earlier = pendingCalls.subList(0, index).toList()
-        earlier.forEach { connection.send(doubaoRealtimeToolResult(it, REALTIME_MERGED_RESULT)) }
+        earlier.forEach { sendToolResult(it, REALTIME_MERGED_RESULT) }
         pendingCalls.removeAll(earlier)
         val result = realtimeToolAnswer(call.callId, pendingCalls, reply)
         pendingCalls -= call.callId
@@ -669,7 +679,7 @@ internal class RealtimeVoice(
         dropSpeech = false
         heardAt = SystemClock.elapsedRealtime()
         replyOwedSince = heardAt
-        connection.send(doubaoRealtimeToolResult(call.callId, result))
+        sendToolResult(call.callId, result)
         endIfTasksDone()
     }
 
