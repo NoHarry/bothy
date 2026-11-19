@@ -61,6 +61,20 @@ data class VoiceHandOver(
     val engine: String? = null,
 )
 
+/** Text-free metadata for the most recently closed utterance (B2 / D5: never retains non-agent recognized speech). */
+data class VoiceSegmentOutcome(
+    val id: Long,
+    val label: VoiceSegmentLabel,
+    val judgment: VoiceJudgment?,
+    val reason: VoiceEndReason,
+    val endedAtEpochMillis: Long,
+    val submitted: Boolean,
+    val handOver: VoiceHandOverMode? = null,
+    val dismissed: Boolean = false,
+    val peakDb: Double? = null,
+    val textChars: Int = 0,
+)
+
 data class VoiceSessionState(
     val status: VoiceSessionStatus = VoiceSessionStatus.IDLE,
     val engineLabel: String = "",
@@ -69,7 +83,10 @@ data class VoiceSessionState(
     val micActive: Boolean = false,
     /** Recent loudness, oldest first, 0..1 each, 50 per second: the level meter. */
     val micLevels: List<Float> = emptyList(),
+    /** Always empty (B2 / D5): non-agent recognized speech is never retained in memory or sent to clients. */
     val segments: List<VoiceSegment> = emptyList(),
+    /** Text-free classification outcome of the latest ended stretch for idle detection and length-only telemetry. */
+    val lastOutcome: VoiceSegmentOutcome? = null,
     val judgeCount: Int = 0,
     val judgeFailures: Int = 0,
     val lastJudgeLatencyMillis: Long? = null,
@@ -197,7 +214,10 @@ class VoiceSession(
 
     fun start() {
         if (scope != null) return
-        val sessionScope = CoroutineScope(SupervisorJob() + dispatchers.logic)
+        val handler = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            events.trySend(Event.Failed(VoiceProblem.Other(error.message ?: error.javaClass.simpleName)))
+        }
+        val sessionScope = CoroutineScope(SupervisorJob() + dispatchers.logic + handler)
         scope = sessionScope
         mutableState.value = VoiceSessionState(status = VoiceSessionStatus.STARTING, engineLabel = engine.label, fullDuplex = fullDuplex)
         sessionScope.launch { for (event in events) handle(event) }
@@ -246,11 +266,12 @@ class VoiceSession(
         return active.isActive && events.trySend(Event.Commit).isSuccess
     }
 
-    /** Ends listening; the recognizer and microphone are released. Segments stay visible. A held utterance is not sent. */
+    /** Ends listening; the recognizer and microphone are released. Live text and transient state are cleared (B2). */
     fun stop() {
         val active = scope ?: return
         scope = null
         active.cancel()
+        held.clear()
         val job = asrJob
         if (job == null) dispatchers.close() else job.invokeOnCompletion { dispatchers.close() }
         mutableState.update {
@@ -260,6 +281,8 @@ class VoiceSession(
                 liveJudgment = null,
                 micActive = false,
                 micLevels = emptyList(),
+                segments = emptyList(),
+                lastOutcome = null,
             )
         }
     }
@@ -521,11 +544,10 @@ class VoiceSession(
     private fun epochStart(openedAt: Long?): Long =
         System.currentTimeMillis() - (openedAt?.let { (clock() - it).coerceAtLeast(0) } ?: 0L)
 
-    /** Shows the ended turn; it was submitted when it has a [handOver] mode. */
+    /** Records text-free outcome metadata for the ended stretch and clears live text immediately (B2 / D5). */
     private fun addSegment(end: VoiceTurnAction.End, peakDb: Double?, handOver: VoiceHandOverMode?, dismissed: Boolean) {
-        val segment = VoiceSegment(
+        val outcome = VoiceSegmentOutcome(
             id = ++segmentIds,
-            text = end.text,
             label = end.label,
             judgment = end.judgment,
             reason = end.reason,
@@ -534,8 +556,9 @@ class VoiceSession(
             handOver = handOver,
             dismissed = dismissed,
             peakDb = peakDb,
+            textChars = end.text.length,
         )
-        mutableState.update { it.copy(segments = (it.segments + segment).takeLast(MAX_SEGMENTS)) }
+        mutableState.update { it.copy(segments = emptyList(), lastOutcome = outcome) }
     }
 
     /** The loudest frame since shortly before the turn's first words (the recognizer runs behind the audio). */
@@ -566,7 +589,11 @@ class VoiceSession(
     }
 
     private fun publishLive() {
-        val text = tracker.transcript
+        val text = if (hold && held.isNotEmpty()) {
+            (held + tracker.transcript).map(String::trim).filter(String::isNotEmpty).joinToString(" ")
+        } else {
+            tracker.transcript
+        }
         val judgment = tracker.latestJudgment
         val current = mutableState.value
         if (current.liveText != text || current.liveJudgment != judgment) {
@@ -603,7 +630,6 @@ private const val HOLD_FLUSH_MILLIS = 600L
 private const val BUSY_TAIL_MILLIS = 600L
 /** A handed-over turn the host never picked up stops blocking the mic after this long. */
 private const val HAND_OVER_TIMEOUT_MILLIS = 10_000L
-private const val MAX_SEGMENTS = 50
 /** Frame levels kept for a turn's loudest frame: longer than the longest turn. */
 private const val LEVELS_LOG_MILLIS = 20_000L
 /** Audio this long before a turn's first words still belongs to it: the recognizer writes them late. */

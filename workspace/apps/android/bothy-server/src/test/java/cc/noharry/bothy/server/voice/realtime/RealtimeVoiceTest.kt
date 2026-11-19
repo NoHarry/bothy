@@ -135,7 +135,8 @@ class RealtimeVoiceTest {
         Thread.sleep(200)
         assertTrue("小博 is not asked again", asked.isEmpty())
         assertFalse("the model's answer is not played over 小博", voice.state.value.assistantSpeaking)
-        assertTrue(voice.state.value.segments.none { it.text == "3 点了。" })
+        assertTrue(voice.state.value.segments.isEmpty())
+        assertTrue("echo-ignored call surfaces visible message", voice.state.value.message.orEmpty().contains("忽略"))
         voice.stop()
     }
 
@@ -169,9 +170,9 @@ class RealtimeVoiceTest {
         socket.send("""{"type":"conversation.item.input_audio_transcription.completed","text":"停一下，改坐高铁吧。"}""")
         socket.send("""{"type":"response.function_call_arguments.done","items":[{"call_id":"c9","name":"$ASK_XIAOBO","arguments":"{\"request\":\"改坐高铁\"}"}]}""")
         waitFor { asked.isNotEmpty() }
-        assertTrue(asked.peek().orEmpty(), asked.peek().orEmpty().startsWith("改坐高铁"))
+        assertEquals("D9: forward only Doubao's explicit ask_xiaobo argument", "改坐高铁", asked.peek())
         assertTrue(sent.none { "c9" in it && IGNORED_CALL_RESULT in it })
-        assertTrue(voice.state.value.segments.any { it.text == "停一下，改坐高铁吧。" })
+        assertTrue("B2: segments remain empty", voice.state.value.segments.isEmpty())
         voice.stop()
     }
 
@@ -223,7 +224,7 @@ class RealtimeVoiceTest {
         socket.send("""{"type":"conversation.item.input_audio_transcription.completed","text":"改坐高铁吧。"}""")
         socket.send("""{"type":"response.function_call_arguments.done","items":[{"call_id":"c9","name":"$ASK_XIAOBO","arguments":"{\"request\":\"改坐高铁\"}"}]}""")
         waitFor { asked.isNotEmpty() }
-        assertTrue(asked.peek().orEmpty(), asked.peek().orEmpty().startsWith("改坐高铁"))
+        assertEquals("改坐高铁", asked.peek())
         assertTrue(sent.none { IGNORED_CALL_RESULT in it })
         voice.stop()
     }

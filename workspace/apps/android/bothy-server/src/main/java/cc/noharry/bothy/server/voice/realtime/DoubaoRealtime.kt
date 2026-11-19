@@ -129,7 +129,7 @@ internal fun realtimeInstructions(
 internal fun realtimeRecentText(recent: List<Pair<String, String>>): String =
     if (recent.isEmpty()) ""
     else REALTIME_RECENT_RULE + recent.joinToString("") { (words, answer) ->
-        "\n用户：${clipRecent(withoutUserWords(words))}\n回答：${clipRecent(answer)}"
+        "\n用户：${clipRecent(words)}\n回答：${clipRecent(answer)}"
     }
 
 private fun clipRecent(text: String): String =

@@ -99,7 +99,8 @@ internal fun VoiceStrip() {
     val state = LocalServer.current.state.voice
     val listening = state.status.isOn
     val problem = (state.notice ?: state.problem)?.let { words(it) }.orEmpty()
-    if (!listening && problem.isEmpty() && state.segments.isEmpty()) return
+    // B2 / D5: Show only live listening status, active partial utterance, or error/notice — never past speech segments.
+    if (!listening && problem.isEmpty()) return
     Column(
         Modifier.fillMaxWidth().padding(bottom = Dimens.spaceSm),
         verticalArrangement = Arrangement.spacedBy(Dimens.spaceXs),
@@ -120,13 +121,6 @@ internal fun VoiceStrip() {
             // Open-mic chatter can run long; the newest words matter.
             val live = state.liveText.let { if (it.length > LIVE_TEXT_CHARS) "…" + it.takeLast(LIVE_TEXT_CHARS) else it }
             Text("$live  ${scoresLine(state.liveJudgment)}", style = ConsoleType.bodySmall, color = ConsoleColors.text)
-        }
-        if (state.segments.isNotEmpty()) {
-            val list = rememberLazyListState()
-            LaunchedEffect(state.segments.size) { list.animateScrollToItem(state.segments.lastIndex) }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 168.dp), state = list) {
-                items(state.segments, key = VoiceSegmentView::id) { segment -> VoiceSegmentRow(segment) }
-            }
         }
     }
 }

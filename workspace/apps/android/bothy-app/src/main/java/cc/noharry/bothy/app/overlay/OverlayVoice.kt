@@ -201,21 +201,18 @@ internal fun overlayVoiceLine(
             ?: OverlayVoiceLine(resources.getString(R.string.overlay_voice_ended), OverlayVoiceTone.HINT)
     }
     if (state.liveText.isNotBlank()) return OverlayVoiceLine(state.liveText.takeLast(MAX_LIVE_CHARS), OverlayVoiceTone.LIVE)
-    val recent = state.segments.lastOrNull()?.takeIf { nowMillis - it.endedAtEpochMillis < RECENT_SEGMENT_MILLIS }
+    // B2 / D5: Never display non-agent recognized speech after the utterance ends; only submitted agent hand-overs if present.
+    val recent = state.segments.lastOrNull()?.takeIf {
+        it.label == SegmentLabel.AGENT && it.submitted && nowMillis - it.endedAtEpochMillis < RECENT_SEGMENT_MILLIS
+    }
     if (recent != null) {
         val text = recent.text.takeLast(MAX_LIVE_CHARS)
-        return when {
-            recent.label == SegmentLabel.AGENT && recent.handOver == SegmentHandOver.APPEND ->
+        return when (recent.handOver) {
+            SegmentHandOver.APPEND ->
                 OverlayVoiceLine(resources.getString(R.string.overlay_voice_appended, text), OverlayVoiceTone.SENT)
-            recent.label == SegmentLabel.AGENT && recent.handOver == SegmentHandOver.REPLACE ->
+            SegmentHandOver.REPLACE ->
                 OverlayVoiceLine(resources.getString(R.string.overlay_voice_replaced, text), OverlayVoiceTone.SENT)
-            recent.label == SegmentLabel.AGENT -> OverlayVoiceLine(text, OverlayVoiceTone.SENT)
-            recent.label == SegmentLabel.SIDE -> OverlayVoiceLine(
-                resources.getString(R.string.overlay_voice_not_a_request, text),
-                OverlayVoiceTone.IGNORED,
-            )
-            else ->
-                OverlayVoiceLine(resources.getString(R.string.overlay_voice_not_for_me, text), OverlayVoiceTone.IGNORED)
+            else -> OverlayVoiceLine(text, OverlayVoiceTone.SENT)
         }
     }
     val hint = when {
@@ -275,15 +272,10 @@ internal fun voiceAskedLine(
     nowMillis: Long,
 ): OverlayVoiceLine {
     val listening = state.status == VoiceStatus.LISTENING || state.status == VoiceStatus.BUSY
-    val recent = state.segments.lastOrNull()?.takeIf { nowMillis - it.endedAtEpochMillis < RECENT_SEGMENT_MILLIS }
+    // B2 / D5: Show live utterance while speaking, or the request handed to the agent; never display non-agent segments.
     return when {
         !listening && failure != null -> OverlayVoiceLine(failure, OverlayVoiceTone.WARN)
         state.liveText.isNotBlank() -> OverlayVoiceLine("“${state.liveText.takeLast(MAX_LIVE_CHARS)}”", OverlayVoiceTone.LIVE)
-        recent != null && recent.label != SegmentLabel.AGENT ->
-            OverlayVoiceLine(
-                resources.getString(R.string.overlay_voice_not_a_request, recent.text.takeLast(MAX_LIVE_CHARS)),
-                OverlayVoiceTone.IGNORED,
-            )
         !request.isNullOrBlank() -> OverlayVoiceLine("“$request”", OverlayVoiceTone.SENT)
         else -> OverlayVoiceLine(resources.getString(R.string.overlay_voice_listening), OverlayVoiceTone.HINT)
     }

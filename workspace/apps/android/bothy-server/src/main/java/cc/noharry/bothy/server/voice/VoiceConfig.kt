@@ -108,6 +108,9 @@ internal fun loadVoiceConfig(
     migrateOverlayWakeDefault(context, embedded)
     seedEmbeddedVoice(context, embedded)
     val prefs = context.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
+    if (prefs.contains(LEGACY_KEEP_VOICE_HISTORY_KEY)) {
+        prefs.edit().remove(LEGACY_KEEP_VOICE_HISTORY_KEY).apply()
+    }
     val defaults = VoiceConfig()
     val t = defaults.thresholds
     return VoiceConfig(
@@ -298,6 +301,7 @@ private fun android.content.SharedPreferences.double(name: String, fallback: Dou
     getString(name, null)?.toDoubleOrNull() ?: fallback
 
 private const val VOICE_PREFS = "debug_voice"
+private const val LEGACY_KEEP_VOICE_HISTORY_KEY = "keep_voice_history"
 private const val OVERLAY_WAKE_KEY = "overlay_wake"
 private const val OVERLAY_WAKE_USER_SET = "overlay_wake_user_set"
 private const val OVERLAY_WAKE_FROM_BUILD = "overlay_wake_from_build"

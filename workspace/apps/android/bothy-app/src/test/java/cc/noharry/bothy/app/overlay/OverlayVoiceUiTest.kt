@@ -33,8 +33,9 @@ class OverlayVoiceUiTest {
         )
         assertEquals("已追加：空调调到22度", line(segment(SegmentLabel.AGENT, SegmentHandOver.APPEND)).text)
         assertEquals("换成：空调调到22度", line(segment(SegmentLabel.AGENT, SegmentHandOver.REPLACE)).text)
-        assertEquals(OverlayVoiceLine("没当成指令：空调调到22度", OverlayVoiceTone.IGNORED), line(segment(SegmentLabel.SIDE)))
-        assertEquals(OverlayVoiceTone.IGNORED, line(segment(SegmentLabel.UNCERTAIN)).tone)
+        // B2 / D5: Non-agent recognized speech is never displayed after the utterance ends.
+        assertEquals(OverlayVoiceLine("我在听，请说", OverlayVoiceTone.HINT), line(segment(SegmentLabel.SIDE)))
+        assertEquals(OverlayVoiceLine("我在听，请说", OverlayVoiceTone.HINT), line(segment(SegmentLabel.UNCERTAIN)))
     }
 
     @Test
@@ -60,7 +61,7 @@ class OverlayVoiceUiTest {
         assertEquals(OverlayVoiceLine("“讲个笑话”", OverlayVoiceTone.SENT), voiceAskedLine(resources, listening, null, "讲个笑话", NOW))
         assertEquals("我在听，请说", voiceAskedLine(resources, listening, null, null, NOW).text)
         val side = listening.copy(segments = listOf(segment(SegmentLabel.SIDE)))
-        assertEquals(OverlayVoiceLine("没当成指令：空调调到22度", OverlayVoiceTone.IGNORED), voiceAskedLine(resources, side, null, "讲个笑话", NOW))
+        assertEquals(OverlayVoiceLine("“讲个笑话”", OverlayVoiceTone.SENT), voiceAskedLine(resources, side, null, "讲个笑话", NOW))
         assertEquals(OverlayVoiceTone.WARN, voiceAskedLine(resources, VoiceView(), "需要麦克风权限", "讲个笑话", NOW).tone)
     }
 

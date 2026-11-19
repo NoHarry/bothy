@@ -28,12 +28,16 @@ class VoiceSessionTest {
         runCurrent()
 
         assertEquals(listOf("打开窗帘"), handed)
-        val segment = session.state.value.segments.single()
-        assertEquals(VoiceSegmentLabel.AGENT, segment.label)
-        assertTrue(segment.submitted)
+        assertTrue("B2: past speech segments are never retained in state", session.state.value.segments.isEmpty())
+        val outcome = session.state.value.lastOutcome!!
+        assertEquals(VoiceSegmentLabel.AGENT, outcome.label)
+        assertTrue(outcome.submitted)
         assertEquals(VoiceSessionStatus.BUSY, session.state.value.status)
         assertTrue("the recognizer hears silence while busy", engine.silentFramesAfterHandOver > 0)
         session.stop()
+        assertTrue("B2: stop clears segments", session.state.value.segments.isEmpty())
+        assertEquals("", session.state.value.liveText)
+        assertEquals(null, session.state.value.lastOutcome)
     }
 
     @Test
@@ -45,7 +49,9 @@ class VoiceSessionTest {
         runCurrent()
 
         assertTrue(handed.isEmpty())
-        assertEquals(VoiceSegmentLabel.SIDE, session.state.value.segments.single().label)
+        assertTrue("B2: side talk text is never retained in segments", session.state.value.segments.isEmpty())
+        assertEquals("", session.state.value.liveText)
+        assertEquals(VoiceSegmentLabel.SIDE, session.state.value.lastOutcome!!.label)
         assertEquals(VoiceSessionStatus.LISTENING, session.state.value.status)
         session.stop()
     }
@@ -105,7 +111,8 @@ class VoiceSessionTest {
         assertEquals(0, asked)
         assertEquals(0, interrupted)
         assertTrue(handed.isEmpty())
-        assertEquals(VoiceEndReason.ECHO, session.state.value.segments.single().reason)
+        assertTrue(session.state.value.segments.isEmpty())
+        assertEquals(VoiceEndReason.ECHO, session.state.value.lastOutcome!!.reason)
         assertEquals(VoiceSessionStatus.LISTENING, session.state.value.status)
         session.stop()
     }
@@ -180,7 +187,8 @@ class VoiceSessionTest {
         runCurrent()
 
         assertEquals(listOf("顺便打开空调"), handed)
-        assertEquals(VoiceHandOverMode.APPEND, session.state.value.segments.single().handOver)
+        assertTrue(session.state.value.segments.isEmpty())
+        assertEquals(VoiceHandOverMode.APPEND, session.state.value.lastOutcome!!.handOver)
         assertTrue("the meter moved while someone spoke", session.state.value.micLevels.isNotEmpty())
         session.stop()
     }
@@ -225,9 +233,10 @@ class VoiceSessionTest {
         runCurrent()
 
         assertTrue(handed.isEmpty())
-        val segment = session.state.value.segments.single()
-        assertEquals(VoiceEndReason.BACKCHANNEL, segment.reason)
-        assertEquals(VoiceSegmentLabel.UNCERTAIN, segment.label)
+        assertTrue(session.state.value.segments.isEmpty())
+        val outcome = session.state.value.lastOutcome!!
+        assertEquals(VoiceEndReason.BACKCHANNEL, outcome.reason)
+        assertEquals(VoiceSegmentLabel.UNCERTAIN, outcome.label)
         session.stop()
     }
 
@@ -243,9 +252,10 @@ class VoiceSessionTest {
 
         assertEquals(1, dismissed)
         assertTrue("the words never reach the agent", handed.isEmpty())
-        val segment = session.state.value.segments.single()
-        assertTrue(segment.dismissed)
-        assertTrue(!segment.submitted)
+        assertTrue(session.state.value.segments.isEmpty())
+        val outcome = session.state.value.lastOutcome!!
+        assertTrue(outcome.dismissed)
+        assertTrue(!outcome.submitted)
         session.stop()
     }
 
@@ -272,9 +282,10 @@ class VoiceSessionTest {
 
         assertEquals(1, dismissed)
         assertTrue(handed.isEmpty())
-        val segment = session.state.value.segments.single()
-        assertEquals(VoiceEndReason.DISMISSED, segment.reason)
-        assertTrue(segment.dismissed)
+        assertTrue(session.state.value.segments.isEmpty())
+        val outcome = session.state.value.lastOutcome!!
+        assertEquals(VoiceEndReason.DISMISSED, outcome.reason)
+        assertTrue(outcome.dismissed)
         session.stop()
     }
 
@@ -311,7 +322,8 @@ class VoiceSessionTest {
         runCurrent()
 
         assertTrue(handed.isEmpty())
-        assertEquals(VoiceSegmentLabel.UNCERTAIN, session.state.value.segments.single().label)
+        assertTrue(session.state.value.segments.isEmpty())
+        assertEquals(VoiceSegmentLabel.UNCERTAIN, session.state.value.lastOutcome!!.label)
         session.stop()
     }
 
@@ -358,10 +370,10 @@ class VoiceSessionTest {
         runCurrent()
 
         assertEquals(listOf("打开窗帘"), handed)
-        val (head, request) = session.state.value.segments
-        assertEquals(VoiceEndReason.WAKE_PHRASE, head.reason)
-        assertFalse(head.submitted)
+        assertTrue("B2: pre-wake words and past segments are never retained in state", session.state.value.segments.isEmpty())
+        val request = session.state.value.lastOutcome!!
         assertEquals(VoiceSegmentLabel.AGENT, request.label)
+        assertTrue(request.submitted)
         session.stop()
     }
 
@@ -408,10 +420,11 @@ class VoiceSessionTest {
         runCurrent()
 
         assertTrue(handed.isEmpty())
-        val segment = session.state.value.segments.single()
-        assertEquals(VoiceEndReason.FAR_SPEECH, segment.reason)
-        assertEquals(VoiceSegmentLabel.UNCERTAIN, segment.label)
-        assertEquals(-28.0, segment.peakDb!!, 0.1)
+        assertTrue(session.state.value.segments.isEmpty())
+        val outcome = session.state.value.lastOutcome!!
+        assertEquals(VoiceEndReason.FAR_SPEECH, outcome.reason)
+        assertEquals(VoiceSegmentLabel.UNCERTAIN, outcome.label)
+        assertEquals(-28.0, outcome.peakDb!!, 0.1)
         session.stop()
     }
 
@@ -424,7 +437,8 @@ class VoiceSessionTest {
         runCurrent()
 
         assertEquals(listOf("打开窗帘"), handed)
-        assertEquals(VoiceSegmentLabel.AGENT, session.state.value.segments.single().label)
+        assertTrue(session.state.value.segments.isEmpty())
+        assertEquals(VoiceSegmentLabel.AGENT, session.state.value.lastOutcome!!.label)
         session.stop()
     }
 
@@ -538,7 +552,8 @@ class VoiceSessionTest {
 
             assertEquals("duplex=$fullDuplex", 0, asked)
             assertTrue(handed.isEmpty())
-            assertEquals(VoiceEndReason.ECHO, session.state.value.segments.single().reason)
+            assertTrue(session.state.value.segments.isEmpty())
+            assertEquals(VoiceEndReason.ECHO, session.state.value.lastOutcome!!.reason)
             session.stop()
         }
     }
@@ -559,8 +574,36 @@ class VoiceSessionTest {
         assertEquals(0, asked)
         assertEquals(0, interrupted)
         assertTrue(handed.isEmpty())
-        assertEquals(VoiceEndReason.ECHO, session.state.value.segments.single().reason)
+        assertTrue(session.state.value.segments.isEmpty())
+        assertEquals(VoiceEndReason.ECHO, session.state.value.lastOutcome!!.reason)
         session.stop()
+    }
+
+    @Test
+    fun nonAgentRecognizedSpeechIsNeverRetainedInStateDuringOrAfterSession() = test.runTest {
+        val secretBystander = "BYSTANDER_PRIVATE_UTTERANCE_B2"
+        val session = session(ScriptedEngine(mapOf(3 to secretBystander)), addressed = 0.05)
+
+        session.start()
+        advanceTimeBy(400)
+        runCurrent()
+        // Live partial text may appear strictly while listening to the active utterance.
+        assertEquals(secretBystander, session.state.value.liveText)
+        assertTrue("segments must stay empty while listening", session.state.value.segments.isEmpty())
+
+        advanceTimeBy(3_000)
+        runCurrent()
+        // Once the utterance ends, liveText clears immediately and bystander text is retained nowhere in state.
+        assertTrue(handed.isEmpty())
+        assertEquals("", session.state.value.liveText)
+        assertTrue("B2: bystander speech must never be retained in segments", session.state.value.segments.isEmpty())
+        assertFalse("B2: bystander text must not exist anywhere in VoiceSessionState", secretBystander in session.state.value.toString())
+
+        session.stop()
+        assertEquals("", session.state.value.liveText)
+        assertTrue(session.state.value.segments.isEmpty())
+        assertEquals(null, session.state.value.lastOutcome)
+        assertFalse(secretBystander in session.state.value.toString())
     }
 
     @Test

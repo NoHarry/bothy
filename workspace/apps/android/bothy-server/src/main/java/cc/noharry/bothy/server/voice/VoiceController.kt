@@ -106,6 +106,10 @@ internal object VoiceController {
         if (message.isNotBlank()) mutableNotice.value = text(message)
     }
 
+    internal fun clearNotice() {
+        mutableNotice.value = null
+    }
+
     private val mutableActive = MutableStateFlow(false)
     /** Whether a session is listening; the overlay shows its voice bar while it is. */
     val active: StateFlow<Boolean> = mutableActive
@@ -536,15 +540,17 @@ internal object VoiceController {
     private suspend fun endWhenIdle(active: VoiceSession) {
         var lastBusy = SystemClock.elapsedRealtime()
         var lastEngaged = lastBusy
-        var lastSegment = active.state.value.segments.lastOrNull()?.id
+        var lastOutcomeId = active.state.value.lastOutcome?.id ?: 0L
         while (session === active) {
             delay(IDLE_CHECK_MILLIS)
             val state = active.state.value
             val now = SystemClock.elapsedRealtime()
-            val fresh = state.segments.filter { it.id > (lastSegment ?: 0L) }
-            if (fresh.isNotEmpty()) lastBusy = now
-            if (fresh.any(::engagesSpeaker)) lastEngaged = now
-            lastSegment = state.segments.lastOrNull()?.id ?: lastSegment
+            val outcome = state.lastOutcome
+            if (outcome != null && outcome.id > lastOutcomeId) {
+                lastBusy = now
+                if (engagesSpeaker(outcome)) lastEngaged = now
+                lastOutcomeId = outcome.id
+            }
             val working = runtimeRunning || clientRunning || TtsActivity.active.value || state.status == VoiceSessionStatus.STARTING
             if (working) lastEngaged = now
             // Speech under way counts before any word is recognized: a session that timed out as the speaker started
@@ -572,11 +578,12 @@ internal object VoiceController {
         if (before.assistantSpeaking != after.assistantSpeaking) {
             VoiceLog.i(TAG, if (after.assistantSpeaking) "assistant speaking" else "assistant quiet")
         }
-        val seen = before.segments.lastOrNull()?.id ?: 0L
-        after.segments.filter { it.id > seen }.forEach { segment ->
-            val scores = segment.judgment?.scores()
-            val peak = segment.peakDb?.let { " peak=%.1f".format(it) }.orEmpty()
-            VoiceLog.i(TAG, "segment ${segment.label} reason=${segment.reason} handOver=${segment.handOver} ${scores.orEmpty()}$peak chars=${segment.text.length}")
+        val beforeOutcome = before.lastOutcome?.id ?: 0L
+        val afterOutcome = after.lastOutcome
+        if (afterOutcome != null && afterOutcome.id > beforeOutcome) {
+            val scores = afterOutcome.judgment?.scores()
+            val peak = afterOutcome.peakDb?.let { " peak=%.1f".format(it) }.orEmpty()
+            VoiceLog.i(TAG, "segment ${afterOutcome.label} reason=${afterOutcome.reason} handOver=${afterOutcome.handOver} ${scores.orEmpty()}$peak chars=${afterOutcome.textChars}")
         }
         val gate = after.nearGate
         if (gate != null && gate.active != before.nearGate?.active) {
@@ -743,6 +750,9 @@ internal fun wokenSessionEnd(idleMillis: Long, unengagedMillis: Long): String? =
 /** A finished stretch that shows the speaker is still talking to the assistant: words for it, or its name said again. */
 internal fun engagesSpeaker(segment: VoiceSegment): Boolean =
     segment.label == VoiceSegmentLabel.AGENT || segment.reason == VoiceEndReason.WAKE_PHRASE
+
+internal fun engagesSpeaker(outcome: cc.noharry.bothy.voice.VoiceSegmentOutcome): Boolean =
+    outcome.label == VoiceSegmentLabel.AGENT || outcome.reason == VoiceEndReason.WAKE_PHRASE
 /** Jev's scores as the log shows them; `-` for a question it was not asked. */
 private fun VoiceJudgment.scores(): String = "complete=%.2f holding=%.2f addressed=%.2f taking=%s replace=%s ends=%s".format(
     turnComplete, holdingFloor, addressedToAgent,

@@ -3,6 +3,7 @@
 package cc.noharry.bothy.server.voice
 
 import android.app.Application
+import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.AgentRuntime
@@ -18,11 +19,19 @@ import cc.noharry.agent.spi.*
 import cc.noharry.agent.spi.model.ModelClient
 import cc.noharry.agent.spi.model.ModelEvent
 import cc.noharry.agent.spi.model.ModelRequest
+import cc.noharry.agent.transport.HttpEvent
+import cc.noharry.agent.transport.HttpRequest
+import cc.noharry.agent.transport.HttpResponse
+import cc.noharry.agent.transport.HttpTransport
+import cc.noharry.bothy.server.server.voiceView
+import cc.noharry.bothy.server.voice.tts.MimoTtsClient
+import cc.noharry.bothy.server.voice.tts.TtsConfig
 import cc.noharry.bothy.voice.VoiceEndReason
 import cc.noharry.bothy.voice.VoiceJudgment
-import cc.noharry.bothy.voice.VoiceSegment
 import cc.noharry.bothy.voice.VoiceSegmentLabel
+import cc.noharry.bothy.voice.VoiceSegmentOutcome
 import cc.noharry.bothy.voice.VoiceSessionState
+import okio.ByteString.Companion.encodeUtf8
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.*
@@ -80,16 +89,15 @@ class VoiceFactLimitsTest {
         val after = before.copy(
             liveText = partialPhrase,
             liveJudgment = VoiceJudgment(0.2, 0.8, 0.1, latencyMillis = 12),
-            segments = listOf(
-                VoiceSegment(
-                    id = 42L,
-                    text = bystanderPhrase,
-                    label = VoiceSegmentLabel.SIDE,
-                    judgment = VoiceJudgment(0.9, 0.1, 0.05, latencyMillis = 15),
-                    reason = VoiceEndReason.JUDGED,
-                    endedAtEpochMillis = 1_000L,
-                    submitted = false,
-                ),
+            segments = emptyList(),
+            lastOutcome = VoiceSegmentOutcome(
+                id = 42L,
+                label = VoiceSegmentLabel.SIDE,
+                judgment = VoiceJudgment(0.9, 0.1, 0.05, latencyMillis = 15),
+                reason = VoiceEndReason.JUDGED,
+                endedAtEpochMillis = 1_000L,
+                submitted = false,
+                textChars = bystanderPhrase.length,
             ),
         )
         VoiceController.logChanges(before, after)
@@ -98,6 +106,30 @@ class VoiceFactLimitsTest {
         assertTrue("bystander segment ASR text must stay out of VoiceLog", lines.none { bystanderPhrase in it })
         assertTrue("length telemetry should remain recorded", lines.any { "(${partialPhrase.length} chars)" in it })
         assertTrue("segment length telemetry should remain recorded", lines.any { "chars=${bystanderPhrase.length}" in it })
+        assertTrue("B2: protocol VoiceView never broadcasts past segments", voiceView(app).segments.isEmpty())
+    }
+
+    @Test fun legacyKeepVoiceHistoryPrefIsRemovedOnLoad() {
+        val prefs = app.getSharedPreferences("debug_voice", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("keep_voice_history", true).commit()
+        assertTrue(prefs.contains("keep_voice_history"))
+        loadVoiceConfig(app)
+        assertFalse("legacy keep_voice_history key must be deleted on upgrade", prefs.contains("keep_voice_history"))
+    }
+
+    @Test fun mimoTtsNeverLogsSpokenTextPreview() = runBlocking {
+        val secretSpoken = "SECRET_TTS_PREVIEW_SHOULD_NOT_LOG_42"
+        val body = """{"choices":[{"message":{"audio":{"data":"${"audio".encodeUtf8().base64()}"}}}]}"""
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: HttpRequest) = HttpResponse(200, emptyMap(), body.toByteArray())
+            override fun stream(request: HttpRequest) = flowOf<HttpEvent>()
+        }
+        val client = MimoTtsClient(transport)
+        client.synthesize(
+            TtsConfig(enabled = true, apiKey = "k", baseUrl = "https://example.invalid/v1", model = "mimo-v2-tts", voice = "Chloe", format = "wav", style = ""),
+            secretSpoken,
+        )
+        assertTrue("MimoTtsClient must never log spoken text preview", VoiceLog.snapshot().none { secretSpoken in it })
     }
 
     @Test fun serverTextChatWorksWithVoiceCompletelyDetached() {

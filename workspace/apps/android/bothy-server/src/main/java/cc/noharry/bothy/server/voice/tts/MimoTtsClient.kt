@@ -39,7 +39,7 @@ internal class MimoTtsClient(
     override suspend fun synthesize(config: TtsConfig, text: String): TtsAudio {
         TtsLog.info(
             "synthesize request model=${config.model} voice=${config.voice} format=${config.format} " +
-                "textChars=${text.length} textPreview=${text.ttsLogPreview()}",
+                "textChars=${text.length}",
         )
         val response = transport.execute(mimoTtsRequest(config, text, stream = false))
         TtsLog.info("synthesize response status=${response.statusCode} bodyBytes=${response.body.size}")
@@ -59,7 +59,7 @@ internal class MimoTtsClient(
         require(format == PCM16_FORMAT) { "MiMo streaming TTS requires pcm16 format" }
         TtsLog.info(
             "stream request model=${config.model} voice=${config.voice} format=$format " +
-                "textChars=${text.length} textPreview=${text.ttsLogPreview()}",
+                "textChars=${text.length}",
         )
         val parser = MimoTtsSseAudioParser(format)
         var chunks = 0
@@ -237,14 +237,3 @@ private class MimoTtsSseAudioParser(
         const val SSE_DONE_MARKER = "[DONE]"
     }
 }
-
-private fun String.ttsLogPreview(): String {
-    val normalized = trim().replace(Regex("\\s+"), " ")
-    return if (normalized.length <= TTS_LOG_PREVIEW_CHARS) {
-        normalized
-    } else {
-        normalized.take(TTS_LOG_PREVIEW_CHARS).trimEnd() + "..."
-    }
-}
-
-private const val TTS_LOG_PREVIEW_CHARS = 64
