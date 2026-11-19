@@ -129,6 +129,8 @@ interop runners) live in the runtime's repository.
 - Conversation state in plugins uses `PluginFacts`. `checkNoConversationFiles` rejects old ledger names and file I/O
   outside explicitly listed import, configuration and cache files; it runs with `checkPluginsStandAlone` during validation.
   Every file exception has a purpose in `tools/check_conversation_files.py`; changes to it require review.
+- `VoiceFeature` is optional (`required = false`); passing `-Dbothy.disableVoice=true` to Gradle forwards the property to
+  forked test JVMs and runs `BothyServer` with `ignoredPlugins = setOf("voice")` while keeping `BothyCoreFeature` active.
 
 ## Verify
 

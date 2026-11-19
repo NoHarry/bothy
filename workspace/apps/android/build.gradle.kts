@@ -38,6 +38,7 @@ subprojects {
     tasks.withType<Test>().configureEach {
         val testTmp = project.layout.buildDirectory.dir("tmp/test-tmp/$name").get().asFile
         systemProperty("java.io.tmpdir", testTmp.absolutePath)
+        System.getProperty("bothy.disableVoice")?.let { systemProperty("bothy.disableVoice", it) }
         doFirst {
             testTmp.deleteRecursively()
             testTmp.mkdirs()

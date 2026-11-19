@@ -220,8 +220,9 @@ class VoiceDetachmentParityTest {
                 client.request(ClientRequests.THREAD_START, Empty)
                 withTimeout(10_000) { while (client.state.value.activeSessionId.isBlank()) delay(10) }
                 val id = client.state.value.activeSessionId
-                assertNotNull("ServerLink must be attached via bothy-core even without voice", ServerLink.currentThread())
-                val plugins = client.request(PluginRequests.LIST, Empty).plugins
+                val plugins = ServerLink.request(PluginRequests.LIST, Empty).plugins
+                withTimeout(5_000) { while (ServerLink.currentThread() != id) delay(10) }
+                assertEquals("ServerLink must be attached via bothy-core even without voice", id, ServerLink.currentThread())
                 val voiceOn = plugins.any { it.id == "voice" && it.running }
                 val coreOn = plugins.any { it.id == "bothy-core" && it.running }
                 client.request(ClientRequests.TURN_START, TurnStartParams(prompt, threadId = id))
