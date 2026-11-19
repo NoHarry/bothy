@@ -55,6 +55,7 @@ object ProtocolMethods {
         request(VoiceRequests.RELEASE_PRESS),
         request(VoiceRequests.CANCEL_PRESS),
         request(VoiceRequests.NOTICE),
+        request(VoiceRequests.USAGE_READ),
         request(VoiceSettingsRequests.READ),
         request(VoiceSettingsRequests.SAVE_VOICE),
         request(VoiceSettingsRequests.CHOOSE_TTS),

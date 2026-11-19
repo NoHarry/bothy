@@ -8,7 +8,6 @@ import cc.noharry.agent.spi.model.ModelMessage
 import cc.noharry.agent.spi.model.ModelRequest
 import cc.noharry.agent.model.ModelVariantRegistry
 import cc.noharry.bothy.server.model.isOnDevice
-import cc.noharry.bothy.server.server.ServerLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -19,7 +18,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  * takes longer than [ACK_TIMEOUT_MILLIS]; the working agent is then asked to acknowledge instead.
  */
 internal suspend fun voiceAck(context: Context, task: String, words: String): String? = withContext(Dispatchers.IO) {
-    val thread = ServerLink.currentThread()
     val started = System.nanoTime()
     fun elapsed() = (System.nanoTime() - started) / 1_000_000
     try {
@@ -36,7 +34,7 @@ internal suspend fun voiceAck(context: Context, task: String, words: String): St
             val canSkipThinking = ModelVariantRegistry.variants(ref.providerId, ref.modelId).any { it.id == NO_THINKING }
             if (canSkipThinking) ref.copy(variant = NO_THINKING) else ref
         }
-        val usage = SideCallUsage { ServerLink.recordUsage("voice.ack", ref.modelId, it, thread) }
+        val usage = SideCallUsage { VoiceUsageStore.record(context, ref.modelId, it) }
         val finished = try { withTimeoutOrNull(ACK_TIMEOUT_MILLIS) {
             config.client(profile, stream = true).complete(
                 ModelRequest(messages = listOf(ModelMessage(role = "user", content = voiceAckPrompt(task, words))), modelRef = ref),

@@ -13,21 +13,24 @@ import cc.noharry.agent.appserver.server.PluginContext
 import cc.noharry.agent.appserver.server.Speech
 import cc.noharry.agent.appserver.server.Turns
 import cc.noharry.agent.appserver.protocol.ModelUsage
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
  * What Bothy's own code uses of the app server beyond its protocol: the conversation's turns, speech, the assistant on
- * screen and requests as a client sends them, as the server gave them to Bothy's voice plugin ([VoiceFeature]), which
- * always runs and starts with the process.
+ * screen and requests as a client sends them, as the server gave them to Bothy's required core link ([BothyCoreFeature]),
+ * decoupled from the optional voice plugin ([VoiceFeature]) per D8 / B5.
  */
 internal object ServerLink {
     @Volatile
     private var plugin: PluginContext? = null
 
     /** Where Bothy's code that does not wait (a broadcast, a port) sends its requests: the main thread, at once. */
-    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+        android.util.Log.w("BothyServerLink", "server link task failed: ${error.javaClass.simpleName}")
+    })
 
     /** Before the voice plugin started (a test without the server) nothing runs or speaks, and nothing can start. */
     val turns: Turns get() = plugin?.turns ?: NotStarted

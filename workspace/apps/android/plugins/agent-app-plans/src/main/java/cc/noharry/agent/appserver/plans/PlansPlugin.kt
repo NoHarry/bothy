@@ -23,6 +23,8 @@ import cc.noharry.agent.appserver.server.PluginContext
 class PlansPlugin : AppServerPlugin {
     override val id: String = "plans"
 
+    override val preserveHostDataOnClear: Boolean = true
+
     override fun apply(ctx: PluginContext) {
         val app = ctx.app
         PlanRunner.start(ctx)

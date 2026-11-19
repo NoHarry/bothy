@@ -271,7 +271,7 @@ internal object VoiceController {
         created = VoiceSession(
             engine = engine,
             // Without Jev every sentence the recognizer closes goes to the agent.
-            judge = if (jevKey.isNotEmpty()) createJudge(loadJevConfig(appContext), jevKey, engine.punctuates) else DirectTurnJudge(),
+            judge = if (jevKey.isNotEmpty()) createJudge(appContext, loadJevConfig(appContext), jevKey, engine.punctuates) else DirectTurnJudge(),
             audio = InjectedAudio(recording).also { injected = it },
             thresholds = config.thresholds,
             autoSubmit = config.autoSubmit,
@@ -378,7 +378,7 @@ internal object VoiceController {
     private fun sessionRecording(config: VoiceConfig, onEffects: (VoiceAudioEffects) -> Unit): VoiceAudioTee =
         VoiceAudioTee(LeasedAudioSource(WakeWord.micLease, microphone(config, onEffects)), copySource = true)
 
-    private fun createJudge(jev: JevConfig, key: String, punctuated: Boolean) = usageTrackedJudge(jev.model, "voice.judge") { onUsage -> JevTurnJudge(
+    private fun createJudge(context: Context, jev: JevConfig, key: String, punctuated: Boolean) = usageTrackedJudge(context, jev.model) { onUsage -> JevTurnJudge(
         endpoint = jev.endpoint,
         apiKey = key,
         model = jev.model,

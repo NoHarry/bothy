@@ -15,6 +15,7 @@ import cc.noharry.bothy.llm.localModel
 import cc.noharry.bothy.protocol.ON_DEVICE_PROFILE_ID
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,7 +73,9 @@ internal object OnDeviceModel {
     fun spec(id: String?): LocalModelSpec = localModel(id) ?: models.first()
 
     private lateinit var appContext: Context
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+        Log.w(TAG, "on-device model task failed: ${error.javaClass.simpleName}")
+    })
     private val starts = SupervisorJob()
     private val downloadJobs = mutableMapOf<String, Job>()
     private val mutableDownloads = MutableStateFlow<Map<String, ModelDownloader.Progress>>(emptyMap())

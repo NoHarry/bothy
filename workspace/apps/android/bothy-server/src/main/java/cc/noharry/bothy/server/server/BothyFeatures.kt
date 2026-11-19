@@ -49,29 +49,46 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * 小博's voice as a feature of the server: the voice's own services from the start, its requests, the voice section and
+ * Core Bothy server link: owns [ServerLink] so text chat, checks, plans, A2A and settings never depend on [VoiceFeature]
+ * (D8 / B5). Voice can be disabled or fail on startup without affecting the core text experience.
+ */
+internal object BothyCoreFeature : AppServerPlugin {
+    override val id: String = "bothy-core"
+
+    override val required: Boolean = true
+
+    override fun apply(ctx: PluginContext) {
+        ServerLink.attach(ctx)
+    }
+}
+
+/**
+ * 小博's voice as an optional feature of the server: the voice's own services, its requests, the voice section and
  * the speaker's level, Jev's tool search, the strip's dismissals, and the microphone service and the resting assistant
- * when the app comes to the front.
+ * when the app comes to the front. Optional ([required] = false) so core text chat stays isolated from voice failures (D8 / B5).
  */
 internal object VoiceFeature : AppServerPlugin {
     override val id: String = "voice"
 
-    // 小博 is a voice assistant: its microphone, wake word and speech are wired through the whole app.
-    override val required: Boolean = true
+    override val required: Boolean = false
 
     override fun apply(ctx: PluginContext) {
         val app = ctx.app
-        // Bothy's code reaches the conversation, speech and the assistant on screen through this plugin's context.
-        ServerLink.attach(ctx)
         VoiceCredentials.attach(ctx)
         SpeechFocus.attach(app)
         SystemTts.attach(app)
         BothyVoice.start(app)
         AsrTextServerManager.start(app)
+        WakeWord.resume()
         voiceRoutes(app).forEach(ctx::routes)
         ctx.publish { publish(app, this) }
         ctx.onAppInFront { appInFront(app, it) }
         ctx.onPresenterReady { ready -> if (ready) WakeWord.presenterReady(app) else WakeWord.refresh() }
+        ctx.onStop {
+            BothyVoice.stop()
+            VoiceController.stop(resumeWake = false)
+            WakeWord.pause("voice-plugin-stopped")
+        }
     }
 
     private fun publish(app: Context, state: PublishedState) {

@@ -18,6 +18,7 @@ import cc.noharry.agent.appserver.protocol.transport.MessageChannel
 import cc.noharry.agent.appserver.runtime.BuiltInFeatures
 import cc.noharry.agent.appserver.runtime.Persona
 import cc.noharry.agent.appserver.runtime.ProviderPresets
+import cc.noharry.agent.appserver.runtime.VoicePort
 import cc.noharry.agent.appserver.server.AppServer
 import cc.noharry.agent.appserver.server.AppServerConfig
 import cc.noharry.agent.appserver.server.AppServerPlugin
@@ -59,13 +60,21 @@ object BothyServer {
 }
 
 /** Bothy's features, in the order they start. */
-internal val bothyFeatures: List<AppServerPlugin> = listOf(PlaygroundFeature, VoiceFeature, OnDeviceFeature, ChecksFeature, BothySettingsFeature)
+internal val bothyFeatures: List<AppServerPlugin> = listOf(BothyCoreFeature, PlaygroundFeature, VoiceFeature, OnDeviceFeature, ChecksFeature, BothySettingsFeature)
 
-internal fun bothyConfig() = AppServerConfig(
+private fun defaultIgnoredPlugins(): Set<String> =
+    if (java.lang.Boolean.getBoolean("bothy.disableVoice")) setOf("voice") else emptySet()
+
+internal fun bothyConfig(
+    ignoredPlugins: Set<String> = defaultIgnoredPlugins(),
+    features: List<AppServerPlugin> = bothyFeatures,
+    simulatedBackend: Boolean = false,
+    simulatedModel: () -> cc.noharry.agent.spi.model.ModelClient = ::BothyFixtureModel,
+) = AppServerConfig(
     name = "bothy",
     // The model services (agent-app-models: DeepSeek and the others), operating the screen (agent-android-use) and the
     // device's tools (agent-device-capabilities) come from those modules' manifests, unlisted.
-    plugins = bothyFeatures +
+    plugins = features +
         cc.noharry.agent.appserver.a2ui.CardsPlugin { cc.noharry.bothy.server.cards.BothyCards(it) } +
         // The person's own agents, the local endpoint other A2A clients hand tasks to, and client mode; its tools come
         // first among the plugins' run tools, as before it was a plugin.
@@ -78,6 +87,7 @@ internal fun bothyConfig() = AppServerConfig(
         MemoryPlugin(page = BOTHY_MEMORY_PAGE) +
         // Pictures drawn with the image model set up on its settings page, shown on the overlay.
         BothyImages,
+    ignoredPlugins = ignoredPlugins,
     persona = BothyPersona,
     // The Playground's 「回到车机」 and Bothy's skills; its rules and gates read the run, so they are BothyRuns'.
     tools = ::bothyTools,
@@ -85,9 +95,10 @@ internal fun bothyConfig() = AppServerConfig(
     // A new installation allows everything, as Bothy always has; a mode the person picks on its screens is kept.
     approvals = ConfirmationMode.ALLOW_ALL_SESSION,
     // The demo car, when a screen turns the simulated backend on.
-    simulatedModel = ::BothyFixtureModel,
+    simulatedBackend = simulatedBackend,
+    simulatedModel = simulatedModel,
     presets = bothyPresets(),
-    voice = BothyVoice,
+    voice = if ("voice" in ignoredPlugins) VoicePort.NONE else BothyVoice,
     models = BothyModels,
     runs = BothyRuns,
     replayCheck = BothyReplayCheck,

@@ -17,6 +17,7 @@ import cc.noharry.bothy.server.server.ServerLink
 import cc.noharry.agent.appserver.session.UiState
 import cc.noharry.bothy.server.R
 import cc.noharry.bothy.server.voice.VoiceLog
+import cc.noharry.bothy.server.voice.VoiceUsageStore
 import cc.noharry.bothy.server.voice.tts.AndroidTtsPlayer
 import cc.noharry.bothy.server.voice.tts.TtsActivity
 import cc.noharry.bothy.server.voice.tts.TtsAudioChunk
@@ -371,8 +372,6 @@ internal class RealtimeVoice(
         }
     }
 
-    private var usageThread: String? = null
-
     private fun responseDone(event: DoubaoRealtimeEvent.ResponseDone) {
         callsInResponse.clear()
         heard = ""
@@ -387,13 +386,16 @@ internal class RealtimeVoice(
         closeSpeech()
         sayLate()
         if (event.inputTokens + event.outputTokens > 0) {
-            ServerLink.recordUsage("voice.realtime", REALTIME_USAGE_MODEL, ModelUsage(1, event.inputTokens.toLong(), outputTokens = event.outputTokens.toLong()), usageThread)
+            VoiceUsageStore.record(
+                context,
+                REALTIME_USAGE_MODEL,
+                ModelUsage(1, event.inputTokens.toLong(), outputTokens = event.outputTokens.toLong()),
+            )
         }
     }
 
     private fun hearingStarted(itemId: String?) {
         activeInputItemId = itemId
-        usageThread = ServerLink.currentThread()
         lastActivity = SystemClock.elapsedRealtime()
         hearingSince = lastActivity
         mutableState.update { it.copy(micActive = true, liveText = "") }
@@ -871,9 +873,17 @@ internal fun UiState.notTakenUp(): String =
 /** The run's reply, else its summary or status: the last assistant message in the latest logical turn. */
 internal fun UiState.latestLocalReply(): String {
     val header = items.indexOfLast { it.isTurnStart }
-    val reply = items.drop(header + 1).filterIsInstance<ConversationItem.MessageItem>()
+    val afterHeader = items.drop(header + 1).filterIsInstance<ConversationItem.MessageItem>()
         .lastOrNull { it.role == TranscriptRole.ASSISTANT }?.content
-    return reply?.takeIf(String::isNotBlank) ?: lastRun?.label() ?: runtimeStatus
+    // If a trailing steering/new-turn header appeared while the previous turn was finalizing, do not fall back to "Running".
+    val fallbackAssistant = if (afterHeader.isNullOrBlank() && header > 0) {
+        items.take(header).filterIsInstance<ConversationItem.MessageItem>()
+            .lastOrNull { it.role == TranscriptRole.ASSISTANT }?.content
+    } else null
+    return afterHeader?.takeIf(String::isNotBlank)
+        ?: fallbackAssistant?.takeIf(String::isNotBlank)
+        ?: lastRun?.label()
+        ?: runtimeStatus
 }
 
 /**

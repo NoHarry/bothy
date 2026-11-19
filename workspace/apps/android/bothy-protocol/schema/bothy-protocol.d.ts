@@ -2083,6 +2083,10 @@ export interface VoiceThresholds {
   bargeIn?: number;
 }
 
+export interface VoiceUsageData {
+  days?: Record<string, Record<string, ModelUsage>>;
+}
+
 export interface VoiceView {
   status?: VoiceStatus;
   engine?: VoiceEngine | null;
@@ -2304,6 +2308,7 @@ export interface ClientRequests {
   "voice/releasePress": { params: Empty; result: Empty };
   "voice/cancelPress": { params: Empty; result: Empty };
   "voice/notice": { params: TextParams; result: Empty };
+  "voice/usage/read": { params: Empty; result: VoiceUsageData };
   "voiceSettings/read": { params: Empty; result: VoiceSettingsView };
   "voiceSettings/saveVoice": { params: VoiceSettings; result: VoiceSettingsResult };
   "voiceSettings/chooseTts": { params: TtsChoiceParams; result: VoiceSettingsResult };

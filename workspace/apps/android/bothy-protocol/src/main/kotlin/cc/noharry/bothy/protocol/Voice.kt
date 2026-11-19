@@ -5,6 +5,7 @@ import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FlagParams
 import cc.noharry.agent.appserver.protocol.SaveResult
 import cc.noharry.agent.appserver.protocol.TextParams
+import cc.noharry.agent.appserver.protocol.UsageDays
 import cc.noharry.agent.appserver.protocol.jsonrpc.NotificationMethod
 import cc.noharry.agent.appserver.protocol.jsonrpc.RequestMethod
 import cc.noharry.agent.appserver.protocol.text
@@ -147,6 +148,10 @@ data class VoiceWakeParams(val source: WakeOrigin, val onlyIfCanListen: Boolean 
 @Serializable
 data class VoiceWakeResult(val started: Boolean, val failure: Finding? = null)
 
+/** Peripheral voice-model usage counters (D11), stored by Bothy outside the core conversation log. */
+@Serializable
+data class VoiceUsageData(val days: UsageDays = emptyMap())
+
 /** Requests for the voice session and the wake word. */
 object VoiceRequests {
     /** Stops what 小博 is doing, answers, and starts or restarts a woken session. */
@@ -185,6 +190,9 @@ object VoiceRequests {
 
     /** A line for the voice strip (a front end's own hint, such as the microphone being refused). */
     val NOTICE = RequestMethod("voice/notice", TextParams.serializer(), Empty.serializer())
+
+    /** Daily voice-model usage counters (voice.judge / voice.realtime / voice.ack), stored peripherally outside log.db (D11). */
+    val USAGE_READ = RequestMethod("voice/usage/read", Empty.serializer(), VoiceUsageData.serializer())
 }
 
 /** Notifications about voice. */

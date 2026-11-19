@@ -54,6 +54,7 @@ import cc.noharry.agent.appserver.protocol.UsageData
 import cc.noharry.agent.appserver.protocol.UsageDays
 import cc.noharry.agent.appserver.protocol.UsageRequests
 import cc.noharry.agent.appserver.protocol.costUsd
+import cc.noharry.bothy.protocol.VoiceRequests
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.console.ConsoleType
@@ -74,13 +75,17 @@ import java.util.Locale
 internal fun UsagePane() {
     val server = LocalServer.current
     var data by remember { mutableStateOf(UsageData()) }
-    // The ledger is read again whenever the server says it or the prices changed.
-    LaunchedEffect(server.state.usageRevision) { server.send(UsageRequests.READ, Empty) { data = it } }
-    val usage = data.days
+    var voiceDays by remember { mutableStateOf<UsageDays>(emptyMap()) }
+    var tab by rememberSaveable { mutableStateOf(UsageTab.STATS.name) }
+    // The ledger is read again whenever the server says it or the prices changed; peripheral voice usage (D11) is summed here.
+    LaunchedEffect(server.state.usageRevision, tab) {
+        server.send(UsageRequests.READ, Empty) { data = it }
+        server.send(VoiceRequests.USAGE_READ, Empty, onRefused = { voiceDays = emptyMap() }) { voiceDays = it.days }
+    }
+    val usage = remember(data.days, voiceDays) { mergeUsageDays(data.days, voiceDays) }
     val book = data.prices
     // A price from a service's own list names the service by its label.
     val services = rememberServices().orEmpty()
-    var tab by rememberSaveable { mutableStateOf(UsageTab.STATS.name) }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Dimens.spaceMd),
         verticalArrangement = Arrangement.spacedBy(Dimens.spaceLg),
@@ -411,6 +416,24 @@ internal fun WrappingRow(
         itemVerticalAlignment = Alignment.CenterVertically,
         content = content,
     )
+}
+
+/** Sums core agent usage and Bothy's peripheral voice usage by day and model (D11). */
+internal fun mergeUsageDays(primary: UsageDays, secondary: UsageDays): UsageDays {
+    if (secondary.isEmpty()) return primary
+    if (primary.isEmpty()) return secondary
+    val out = LinkedHashMap<String, MutableMap<String, ModelUsage>>()
+    fun addAll(source: UsageDays) {
+        source.forEach { (day, models) ->
+            val target = out.getOrPut(day) { LinkedHashMap() }
+            models.forEach { (model, usage) ->
+                target[model] = (target[model] ?: ModelUsage()) + usage
+            }
+        }
+    }
+    addAll(primary)
+    addAll(secondary)
+    return out
 }
 
 /** Yuan for [days] at the book's rate; models without a price add nothing. */

@@ -68,8 +68,10 @@ class RealtimePrivacyTest {
 
     @Test fun realAgentPathExcludesBystanderDoubaoSmallTalkAndRecentAsrFromLogDbAndModel() {
         val firstTaskGate = CompletableDeferred<Unit>()
+        val taskAGate = CompletableDeferred<Unit>()
         startServer(onModelRequest = { reqText ->
             if ("FIRST_TASK" in reqText) firstTaskGate.await()
+            if ("TASK_A" in reqText && "TASK_B" !in reqText) taskAGate.await()
         })
         val origin = ctx.currentThread()!!
         val service = MockWebServer()
@@ -124,6 +126,10 @@ class RealtimePrivacyTest {
                     """{"call_id":"call-2b","name":"$ASK_XIAOBO","arguments":"{\"request\":\"TASK_B\"}"}""" +
                     """]}""",
             )
+            waitFor { seenModelRequests.any { "TASK_A" in it } }
+            // Give call-2b time to enqueue/steer deterministically while TASK_A is active, then release TASK_A.
+            drain()
+            taskAGate.complete(Unit)
             val resA = pollIdling(toolResults)
             val resB = pollIdling(toolResults)
             assertFalse("neither ask_xiaobo call should be rejected as echo", IGNORED_CALL_RESULT in resA || IGNORED_CALL_RESULT in resB)

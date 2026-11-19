@@ -58,8 +58,27 @@ class ConversationFileRulesTest(unittest.TestCase):
         self.assertTrue(problems(path, 'fun other() {\n  val legacy = "a2a-delegations.json"\n}'))
 
     def test_virtual_comments_and_price_or_credential_settings_are_allowed(self):
-        self.assertFalse(problems(self.source("a2a", "A2aTokens"), 'fun save() {\n  file.writeText(credential)\n}'))
+        self.assertFalse(problems(self.source("a2a", "A2aTokens"), 'object A2aTokens {\n  fun save() {\n    file.writeText(credential)\n  }\n}'))
         self.assertFalse(problems(self.source("cards", "NewStore"), '/* turns.jsonl was removed. */\n// file.writeText(old)'))
+
+    def test_same_function_name_in_another_class_does_not_inherit_exemption(self):
+        path = self.source("a2a", "A2aTokens")
+        self.assertTrue(problems(path, 'object Unrelated {\n  fun save() {\n    file.writeText(conversation)\n  }\n}'))
+        self.assertTrue(problems(path, 'fun save() {\n  file.writeText(conversation)\n}'))
+
+    def test_multiline_prefs_edit_and_newly_covered_write_apis_are_detected(self):
+        path = ROOT / "bothy-server/src/main/java/cc/noharry/bothy/server/voice/ReturnedStore.kt"
+        samples = (
+            'fun leak() {\n  prefs.edit()\n    .putString("k", "v")\n    .apply()\n}',
+            'fun leak() {\n  prefs.edit {\n    putString("k", "v")\n  }\n}',
+            'fun leak() {\n  context.openOrCreateDatabase("conv.db", 0, null)\n}',
+            'fun leak() {\n  resolver.openFileDescriptor(uri, "w")\n}',
+            'fun leak() {\n  file.createNewFile()\n}',
+            'import kotlin.io.path.writeText\nfun leak() {\n  p.writeText("x")\n}',
+            'fun leak() {\n  val r = MediaRecorder()\n  r.setOutputFile(path)\n}',
+        )
+        for sample in samples:
+            self.assertTrue(problems(path, sample), f"must reject:\n{sample}")
 
     def test_reviewed_cache_does_not_allow_legacy_conversation_names(self):
         path = self.source("pages", "DrawnPages")

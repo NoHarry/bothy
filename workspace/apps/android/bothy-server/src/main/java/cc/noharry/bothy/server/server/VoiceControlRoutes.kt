@@ -9,8 +9,10 @@ import cc.noharry.agent.appserver.server.RouteModule
 import cc.noharry.agent.appserver.server.RouteTable
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.VoiceRequests
+import cc.noharry.bothy.protocol.VoiceUsageData
 import cc.noharry.bothy.protocol.VoiceWakeResult
 import cc.noharry.bothy.server.voice.VoiceController
+import cc.noharry.bothy.server.voice.VoiceUsageStore
 import cc.noharry.bothy.server.voice.WakeWord
 import cc.noharry.bothy.server.voice.clearWakeMigrationNotice
 import cc.noharry.bothy.server.voice.tts.TtsActivity
@@ -40,6 +42,7 @@ internal class VoiceControlRoutes(private val app: Context) : RouteModule {
         }
         on(VoiceRequests.CLEAR_WAKE_MIGRATION) { done { clearWakeMigration() } }
         on(VoiceRequests.INTERRUPT_SPEECH) { done { TtsActivity.interrupt() } }
+        on(VoiceRequests.USAGE_READ) { VoiceUsageData(VoiceUsageStore.read(app)) }
     }
 
     private fun clearWakeMigration() {

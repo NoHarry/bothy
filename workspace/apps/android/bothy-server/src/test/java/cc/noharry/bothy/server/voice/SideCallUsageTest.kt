@@ -2,14 +2,24 @@
 
 package cc.noharry.bothy.server.voice
 
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.appserver.protocol.ModelUsage
 import cc.noharry.agent.spi.model.ModelEvent
 import cc.noharry.bothy.voice.*
+import java.time.LocalDate
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = Application::class)
 class SideCallUsageTest {
+    private val app: Application = ApplicationProvider.getApplicationContext()
+
     @Test fun streamingUsageSnapshotsCountOneCallAndKeepTheLastSnapshotOnCancellation() {
         val written = mutableListOf<ModelUsage>()
         val usage = SideCallUsage { written += it }
@@ -29,12 +39,11 @@ class SideCallUsageTest {
         assertEquals(listOf(ModelUsage(requests = 1)), written)
     }
 
-    @Test fun concurrentJudgeCallsKeepTheirStartingConversationAcrossIoAndSelectionChanges() = runBlocking {
-        var selected = "one"
+    @Test fun judgeUsageRecordsIntoPeripheralVoiceUsageStoreAcrossConcurrentCalls() = runBlocking {
+        VoiceUsageStore.clear(app)
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val written = mutableListOf<Pair<String?, ModelUsage>>()
-        val judge = usageTrackedJudge("judge", "voice.judge", owner = { selected }, account = { id, usage -> written += id to usage }) { onUsage ->
+        val judge = usageTrackedJudge(app, "jev-judge") { onUsage ->
             VoiceTurnJudge { request ->
                 if (request.snapshot.transcript == "first") { entered.complete(Unit); release.await() }
                 withContext(Dispatchers.IO) { onUsage(if (request.snapshot.transcript == "first") 10 else 20, 1) }
@@ -44,11 +53,13 @@ class SideCallUsageTest {
         fun request(text: String) = VoiceJudgeRequest(VoiceTurnSnapshot(1, text, emptyList(), 100, 100, asrFinal = true), emptyList())
         val first = async { judge.judge(request("first")) }
         entered.await()
-        selected = "two"
         judge.judge(request("second"))
-        selected = "three"
-        release.complete(Unit); first.await()
-        assertEquals("one", written.single { it.second.inputTokens == 10L }.first)
-        assertEquals("two", written.single { it.second.inputTokens == 20L }.first)
+        release.complete(Unit)
+        first.await()
+
+        val today = LocalDate.now().toString()
+        val stored = VoiceUsageStore.read(app)[today]?.get("jev-judge")
+        assertEquals(ModelUsage(requests = 2, inputTokens = 30, outputTokens = 2), stored)
+        VoiceUsageStore.clear(app)
     }
 }

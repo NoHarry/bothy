@@ -224,7 +224,7 @@ private suspend fun checkJev(context: Context): CheckResult {
     val key = loadJevKey(context)
     if (key.isEmpty()) return off(BothyFindingCode.CHECKS_JEV_NOT_SET, CheckFix.VOICE)
     if (!loadVoiceConfig(context).jevTurns) return off(BothyFindingCode.CHECKS_JEV_OFF, CheckFix.VOICE)
-    val judge = usageTrackedJudge(jev.model, "check", owner = { null }) { onUsage ->
+    val judge = usageTrackedJudge(context, jev.model) { onUsage ->
         JevTurnJudge(jev.endpoint, key, jev.model, jev.timeoutMillis, identity = XIAOBO_VOICE_IDENTITY, onUsage = onUsage)
     }
     val started = SystemClock.elapsedRealtime()

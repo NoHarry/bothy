@@ -1109,6 +1109,14 @@
           "$ref": "#/$defs/Empty"
         }
       },
+      "voice/usage/read": {
+        "params": {
+          "$ref": "#/$defs/Empty"
+        },
+        "result": {
+          "$ref": "#/$defs/VoiceUsageData"
+        }
+      },
       "voiceSettings/read": {
         "params": {
           "$ref": "#/$defs/Empty"
@@ -9785,6 +9793,20 @@
         },
         "bargeIn": {
           "type": "number"
+        }
+      }
+    },
+    "VoiceUsageData": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/ModelUsage"
+            }
+          }
         }
       }
     },
