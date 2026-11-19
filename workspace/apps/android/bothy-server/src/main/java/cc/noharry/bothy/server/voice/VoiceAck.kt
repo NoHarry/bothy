@@ -57,7 +57,7 @@ internal suspend fun voiceAck(context: Context, task: String, words: String): St
         Log.i(
             TAG,
             "ack ${if (finished == null) "timed out" else "done"} in ${elapsed()} ms model=${ref.modelId} variant=${ref.variant} " +
-                "firstThinking=$firstThinking firstText=$firstText line=${line ?: "-"}",
+                "firstThinking=$firstThinking firstText=$firstText chars=${line?.length ?: 0}",
         )
         // A sentence that arrived before the deadline is still usable.
         line

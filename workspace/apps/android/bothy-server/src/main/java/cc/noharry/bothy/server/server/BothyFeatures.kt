@@ -28,9 +28,9 @@ import cc.noharry.bothy.server.voice.AsrTextServerManager
 import cc.noharry.bothy.server.voice.BothyVoice
 import cc.noharry.bothy.server.voice.SpeechFocus
 import cc.noharry.bothy.server.voice.VoiceController
+import cc.noharry.bothy.server.voice.VoiceCredentials
 import cc.noharry.bothy.server.voice.VoiceFeedback
 import cc.noharry.bothy.server.voice.VoiceForegroundService
-import cc.noharry.bothy.server.voice.VoiceHistory
 import cc.noharry.bothy.server.voice.WakeAck
 import cc.noharry.bothy.server.voice.WakeWord
 import cc.noharry.bothy.server.voice.loadJevConfig
@@ -40,6 +40,7 @@ import cc.noharry.bothy.server.voice.tts.SystemTts
 import cc.noharry.bothy.server.voice.tts.TtsActivity
 import cc.noharry.bothy.server.voice.tts.TtsLevels
 import cc.noharry.bothy.server.voice.view
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,7 +63,7 @@ internal object VoiceFeature : AppServerPlugin {
         val app = ctx.app
         // Bothy's code reaches the conversation, speech and the assistant on screen through this plugin's context.
         ServerLink.attach(ctx)
-        VoiceHistory.attach(ctx)
+        VoiceCredentials.attach(ctx)
         SpeechFocus.attach(app)
         SystemTts.attach(app)
         BothyVoice.start(app)
@@ -92,7 +93,9 @@ internal object VoiceFeature : AppServerPlugin {
         if (loadVoiceConfig(app).overlayWake) ServerLink.assistant.ensureRunning()
     }
 
-    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+        android.util.Log.w("DebugVoice", "voice feature loop failed: ${error.javaClass.simpleName}")
+    })
 
     /**
      * The reply's loudness at the speaker, sampled while one plays: the overlay's light follows what is heard. A

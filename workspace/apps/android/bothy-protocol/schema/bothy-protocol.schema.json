@@ -9631,9 +9631,6 @@
           "items": {
             "type": "string"
           }
-        },
-        "keepVoiceHistory": {
-          "type": "boolean"
         }
       }
     },

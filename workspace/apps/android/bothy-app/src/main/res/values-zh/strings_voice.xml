@@ -290,6 +290,4 @@
     <string name="voice_wake_low_detail">认 %1$s，发音不太准也唤醒</string>
     <string name="voice_wake_standard">中 · 默认</string>
     <string name="voice_wake_standard_detail">认 %1$s</string>
-    <string name="voice_keep_history">保留语音历史</string>
-    <string name="voice_keep_history_note">保存交给助手的话、语音判定与播报。关闭后，对话和用量仍会保留。</string>
 </resources>

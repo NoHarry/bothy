@@ -11,6 +11,7 @@ import cc.noharry.bothy.server.voice.tts.TtsAnnouncer
 import cc.noharry.bothy.server.voice.tts.TtsConfig
 import cc.noharry.bothy.server.voice.tts.deviceTtsAnnouncer
 import cc.noharry.bothy.server.voice.tts.ttsConfig
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,7 +24,9 @@ import kotlinx.coroutines.withContext
  * as [RunSpeech] decides (silenced by the card's X, told to 豆包 in 端到端), and listening again after a report.
  */
 internal object BothyVoice : VoicePort {
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+        android.util.Log.w("DebugVoice", "voice port failed: ${error.javaClass.simpleName}")
+    })
 
     /** The TTS settings, loaded off the main thread at start and again when they are saved. */
     @Volatile private var config: TtsConfig? = null
@@ -40,7 +43,6 @@ internal object BothyVoice : VoicePort {
         TtsRunAnnouncer(TtsAnnouncer(scope, textOutput = output), followsSwitch = false, textOnly = true) { TtsConfig() }
 
     override fun speak(event: ThreadEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) {
-        VoiceHistory.observe(event)
         RunSpeech.speak(event, requestId, owns, say)
     }
 

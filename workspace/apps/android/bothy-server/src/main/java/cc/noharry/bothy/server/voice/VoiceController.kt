@@ -56,6 +56,7 @@ import cc.noharry.bothy.voice.VoiceSegmentLabel
 import cc.noharry.bothy.voice.VoiceSession
 import cc.noharry.bothy.voice.VoiceSessionState
 import cc.noharry.bothy.voice.VoiceSessionStatus
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -91,13 +92,19 @@ internal enum class VoiceOrigin {
  */
 internal object VoiceController {
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+        VoiceLog.w(TAG, "voice controller failed: ${error.javaClass.simpleName}")
+    })
     private val mutableState = MutableStateFlow(VoiceSessionState())
     val state: StateFlow<VoiceSessionState> = mutableState
 
     /** Why the last wake did not start (no permission, Jev not configured, model missing); empty once it did. */
     private val mutableNotice = MutableStateFlow<Finding?>(null)
     val notice: StateFlow<Finding?> = mutableNotice
+
+    internal fun showNotice(message: String) {
+        if (message.isNotBlank()) mutableNotice.value = text(message)
+    }
 
     private val mutableActive = MutableStateFlow(false)
     /** Whether a session is listening; the overlay shows its voice bar while it is. */
@@ -220,7 +227,6 @@ internal object VoiceController {
      */
     fun closedByHand() {
         closedAt = SystemClock.elapsedRealtime()
-        VoiceHistory.cutAll("CARD_X")
         if (wakeSession) endWoken()
         TtsActivity.interrupt()
         ServerLink.speech.silence()
@@ -252,7 +258,6 @@ internal object VoiceController {
         val config = loadVoiceConfig(appContext)
         config.validationError(appContext)?.let { return it }
         val jevKey = loadJevKey(appContext).takeIf { config.jevTurns }.orEmpty()
-        val judgeModel = if (jevKey.isNotEmpty()) loadJevConfig(appContext).model else "direct"
         val engine = createEngine(appContext, config).getOrElse { return it.finding() }
         sessionEngine = config.engine
         sessionAsrModel = DashScopeAsrModel.of(config.dashscopeModel).id
@@ -268,9 +273,8 @@ internal object VoiceController {
             autoSubmit = config.autoSubmit,
             historyLimit = config.historyMessages,
             fullDuplex = fullDuplexActive(config),
-            onInterrupt = { VoiceHistory.cutAll("BARGE_IN"); main.post(TtsActivity::interrupt) },
-            onActedJudgment = { decision, judgment -> VoiceHistory.judged(decision, judgment, judgeModel) },
-            onAgentTurn = agentTurns(origin, judgeModel),
+            onInterrupt = { main.post(TtsActivity::interrupt) },
+            onAgentTurn = agentTurns(origin),
             hold = origin == VoiceOrigin.PRESS,
             // Only a hands-free session may be dismissed by voice; the console's mic is tapped off.
             onDismiss = if (origin.handsFree) ({ main.post(::dismissed) }) else null,
@@ -295,13 +299,13 @@ internal object VoiceController {
     }
 
     /** Where the session's turns go. A press-to-talk hold hands over what it heard, if anything, and closes the mic. */
-    private fun agentTurns(origin: VoiceOrigin, judgeModel: String): (VoiceHandOver) -> Unit = { turn ->
+    private fun agentTurns(origin: VoiceOrigin): (VoiceHandOver) -> Unit = { turn ->
         main.post {
             val ctx = appContext ?: return@post
             if (origin != VoiceOrigin.PRESS) {
-                handOver(ctx, turn, judgeModel)
+                handOver(ctx, turn)
             } else {
-                if (turn.text.isNotBlank()) handOver(ctx, turn, judgeModel)
+                if (turn.text.isNotBlank()) handOver(ctx, turn)
                 stop()
             }
         }
@@ -414,8 +418,8 @@ internal object VoiceController {
         detachClient?.invoke()
         detachRuntime = null
         detachClient = null
-        // Words of a turn that never ended go with the session (「退出」 right after a wake, 2026-10-20): logged to read back.
-        active.state.value.liveText.takeIf(String::isNotBlank)?.let { VoiceLog.i(TAG, "session ended mid-turn: $it") }
+        // Words of a turn that never ended go with the session; log length only (S-B5).
+        active.state.value.liveText.takeIf(String::isNotBlank)?.let { VoiceLog.i(TAG, "session ended mid-turn (${it.length} chars)") }
         active.stop()
         mutableState.value = active.state.value
         mutableActive.value = false
@@ -475,7 +479,6 @@ internal object VoiceController {
         val hearing = listening && state.value.liveText.isNotBlank()
         if (client) A2aClientConsole.cancel(app)
         if (run) ServerLink.turns.stop()
-        VoiceHistory.cutAll("WAKE")
         TtsActivity.interrupt()
         val stopped = listOfNotNull("client task".takeIf { client }, "run".takeIf { run }, "speech".takeIf { speaking }, "turn".takeIf { hearing })
         if (stopped.isNotEmpty()) VoiceLog.i(TAG, "wake interrupts: ${stopped.joinToString()}")
@@ -555,17 +558,16 @@ internal object VoiceController {
 
     /**
      * Logcat timeline for tuning echo cancellation and barge-in: speech on/off, each finished stretch with its label
-     * and reason, and interruptions. Recognized text is the user's speech; it stays on this device's log.
+     * and reason, and interruptions. Recognized text is never written to logcat or in-memory VoiceLog (S-B5 / D5).
      */
-    private fun logChanges(before: VoiceSessionState, after: VoiceSessionState) {
+    internal fun logChanges(before: VoiceSessionState, after: VoiceSessionState) {
         if (before.status != after.status) VoiceLog.i(TAG, "status ${after.status}${after.message?.let { ": $it" }.orEmpty()}")
         if (before.micActive != after.micActive) {
             val peak = after.micLevels.takeLast(MIC_PEAK_WINDOW).maxOrNull() ?: 0f
             VoiceLog.i(TAG, if (after.micActive) "speech on (meter %.2f)".format(peak) else "speech off")
         }
-        if (before.liveText.isBlank() && after.liveText.isNotBlank()) VoiceLog.i(TAG, "hearing: ${after.liveText}")
-        // Each judgment with the words it read, so a turn that never ends shows why.
-        after.liveJudgment?.takeIf { it != before.liveJudgment }?.let { VoiceLog.i(TAG, "judged ${it.scores()} in ${it.latencyMillis} ms: ${after.liveText}") }
+        if (before.liveText.isBlank() && after.liveText.isNotBlank()) VoiceLog.i(TAG, "hearing (${after.liveText.length} chars)")
+        after.liveJudgment?.takeIf { it != before.liveJudgment }?.let { VoiceLog.i(TAG, "judged ${it.scores()} in ${it.latencyMillis} ms (${after.liveText.length} chars)") }
         if (after.judgeFailures > before.judgeFailures) VoiceLog.w(TAG, "judge failed (${after.judgeFailures} so far): ${after.message}")
         if (before.assistantSpeaking != after.assistantSpeaking) {
             VoiceLog.i(TAG, if (after.assistantSpeaking) "assistant speaking" else "assistant quiet")
@@ -574,7 +576,7 @@ internal object VoiceController {
         after.segments.filter { it.id > seen }.forEach { segment ->
             val scores = segment.judgment?.scores()
             val peak = segment.peakDb?.let { " peak=%.1f".format(it) }.orEmpty()
-            VoiceLog.i(TAG, "segment ${segment.label} reason=${segment.reason} handOver=${segment.handOver} ${scores.orEmpty()}$peak text=${segment.text}")
+            VoiceLog.i(TAG, "segment ${segment.label} reason=${segment.reason} handOver=${segment.handOver} ${scores.orEmpty()}$peak chars=${segment.text.length}")
         }
         val gate = after.nearGate
         if (gate != null && gate.active != before.nearGate?.active) {
@@ -593,8 +595,7 @@ internal object VoiceController {
      * sentence (about a second), spoken ahead of the agent's queued speech, and the append then carries that sentence
      * so the agent does not repeat it.
      */
-    private fun handOver(context: Context, handOver: VoiceHandOver, judgeModel: String = "direct") {
-        VoiceHistory.heard(handOver, judgeModel)
+    private fun handOver(context: Context, handOver: VoiceHandOver) {
         if (handOver.mode != VoiceHandOverMode.APPEND) return submitVoiceText(context, handOver)
         val task = if (clientRunning) clientTask else runtimeTask
         VoiceFeedback.handedOver(handOver.mode, handOver.text, loadVoiceConfig(context).handOverChime)
@@ -606,7 +607,7 @@ internal object VoiceController {
                 ServerLink.speech.announceFirst(ack)
             }
             ack?.let(VoiceFeedback::acknowledged)
-            VoiceLog.i(TAG, "append acknowledged: ${ack ?: "-"} spoken=$spoken")
+            VoiceLog.i(TAG, "append acknowledged: chars=${ack?.length ?: 0} spoken=$spoken")
             // Only a spoken acknowledgement spares the agent its own; otherwise it is asked to answer briefly first.
             submitVoiceText(context, handOver, ack?.takeIf { spoken }, feedback = false)
         }
@@ -632,7 +633,6 @@ internal object VoiceController {
             context != null && clientWorking -> A2aClientConsole.cancel(context)
             runWorking -> ServerLink.turns.stop()
         }
-        VoiceHistory.cutAll("DISMISS")
         TtsActivity.interrupt()
         endWoken()
         mutableDismissals.tryEmit(Unit)

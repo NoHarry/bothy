@@ -2041,7 +2041,6 @@ export interface VoiceSettings {
   wakeSensitivity?: string;
   nearGateBelowDb?: number;
   hotwords?: Array<string>;
-  keepVoiceHistory?: boolean;
 }
 
 export interface VoiceSettingsResult {

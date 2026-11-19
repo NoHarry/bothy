@@ -297,6 +297,4 @@
     <string name="voice_wake_low_detail">Accepts %1$s, even when not pronounced quite right</string>
     <string name="voice_wake_standard">Medium · default</string>
     <string name="voice_wake_standard_detail">Accepts %1$s</string>
-    <string name="voice_keep_history">Keep voice history</string>
-    <string name="voice_keep_history_note">Save accepted speech, voice decisions and spoken replies. Conversations and usage are still kept when this is off.</string>
 </resources>

@@ -20,6 +20,7 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import kotlin.math.sqrt
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,7 +59,9 @@ internal data class WakeAckSet(val key: String, val clips: List<WakeClip>, val c
  */
 internal object WakeAck {
     private val main = Handler(Looper.getMainLooper())
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+        Log.w(TAG, "wake ack task failed: ${error.javaClass.simpleName}")
+    })
     @Volatile private var ready: WakeAckSet? = null
     private var preparing: Job? = null
     private var last: WakeAckLine? = null
@@ -129,6 +132,7 @@ internal object WakeAck {
 
     /** The lines for the 播报 settings now; [before] is kept when it is for the same voice and had them all. */
     private suspend fun load(app: Context, before: WakeAckSet?): WakeAckSet {
+        pruneEmptyWakeAckCache(File(app.noBackupFilesDir, WAKE_ACK_ASSETS))
         val config = ProviderConfig.load(app).ttsConfig()
         val voice = config.voice.trim()
         val key = "${config.enabled}|${config.voiceIdentity}"
@@ -155,20 +159,24 @@ internal object WakeAck {
     /** A voice without packaged lines: synthesized once, trimmed, and kept under no_backup for the next wakes. */
     private suspend fun synthesized(app: Context, config: TtsConfig, line: WakeAckLine): WakeClip? {
         val file = File(app.noBackupFilesDir, "$WAKE_ACK_ASSETS/${cacheName(config)}/${line.file}.wav")
+        if (file.isFile && !isUsableWakeAckFile(file)) file.delete()
         if (!file.isFile && config.ready) {
             val audio = runCatching {
                 val style = if (line.english) WAKE_ACK_STYLE_EN else WAKE_ACK_STYLE
                 ttsClient(transport(app)).synthesize(config.copy(format = WAV, style = style), line.text)
             }.getOrNull()
             val (samples, rate) = audio?.bytes?.let(::parseWav) ?: return null
+            val trimmed = trimSilence(samples, rate)
+            if (!isUsableWakeAck(trimmed, rate)) return null
             file.parentFile?.mkdirs()
             // Written aside and renamed, so a crash mid-write never leaves a cut-off line that is kept for good.
             val partial = File(file.parentFile, "${file.name}.partial")
-            partial.writeBytes(wavBytes(trimSilence(samples, rate), rate))
+            partial.writeBytes(wavBytes(trimmed, rate))
             if (!partial.renameTo(file)) partial.delete()
         }
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
-        return parseWav(bytes)?.let { (samples, rate) -> WakeClip(line, samples, rate) }
+        return parseWav(bytes)?.takeIf { (samples, rate) -> isUsableWakeAck(samples, rate) }
+            ?.let { (samples, rate) -> WakeClip(line, samples, rate) }
     }
 
     private fun cacheName(config: TtsConfig): String =
@@ -255,8 +263,36 @@ internal fun trimSilence(samples: ShortArray, rate: Int): ShortArray {
     return clip
 }
 
+/** Removes empty/header-only cached wake-ack WAV files (e.g. 46-byte stubs) and empty cache directories (S-B13). */
+internal fun pruneEmptyWakeAckCache(root: File) {
+    if (!root.isDirectory) return
+    root.listFiles().orEmpty().forEach { entry ->
+        if (entry.isDirectory) {
+            entry.listFiles().orEmpty().forEach { child ->
+                if (child.isFile && (child.name.endsWith(".partial") || !isUsableWakeAckFile(child))) {
+                    child.delete()
+                }
+            }
+            if (entry.listFiles().orEmpty().isEmpty()) entry.delete()
+        } else if (entry.isFile && (entry.name.endsWith(".partial") || !isUsableWakeAckFile(entry))) {
+            entry.delete()
+        }
+    }
+}
+
+internal fun isUsableWakeAck(samples: ShortArray, rate: Int): Boolean =
+    rate > 0 && samples.size >= (rate.toLong() * MIN_WAKE_ACK_MILLIS / 1000L).coerceAtLeast(1L)
+
+private fun isUsableWakeAckFile(file: File): Boolean {
+    if (!file.isFile || file.length() <= WAV_HEADER_BYTES + MIN_WAV_DATA_BYTES) return false
+    val parsed = runCatching { parseWav(file.readBytes()) }.getOrNull() ?: return false
+    return isUsableWakeAck(parsed.first, parsed.second)
+}
+
 /** Under assets/ in the APK, and under no_backup for synthesized voices. */
 internal const val WAKE_ACK_ASSETS = "voice-acks"
+private const val MIN_WAKE_ACK_MILLIS = 50L
+private const val MIN_WAV_DATA_BYTES = 16L
 /** How the lines are read, the English ones in English; tools/voice/make_wake_acks.py uses the same. */
 private const val WAKE_ACK_STYLE =
     "被叫到名字时随口答应一声：自然、轻快、亲切，短促干脆，不拖音，不要播音腔或客服腔，像反应很快的 AI 伙伴在近距离聊天。不要模仿任何特定真人声音。"

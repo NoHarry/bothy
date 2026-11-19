@@ -16,8 +16,6 @@ import cc.noharry.agent.spi.reliability.RuntimeCompletionOutcome
 import cc.noharry.agent.spi.reliability.RuntimeCompletionSummary
 import cc.noharry.agent.spi.reliability.RuntimeRunStatus
 import cc.noharry.bothy.server.voice.SpeechAudio
-import cc.noharry.bothy.server.voice.VoiceHistory
-import cc.noharry.bothy.server.voice.VoiceHistoryTarget
 import java.io.File
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
@@ -68,7 +66,6 @@ internal class TtsAnnouncer(
         config: TtsConfig,
         ownsUi: (RuntimeRunScope) -> Boolean,
     ) {
-        VoiceHistory.bind(runScope.requestId, runScope.sessionId)
         if ((textOutput == null && !config.ready) || !ownsUi(runScope)) return
         // A partial or blocked answer: only what it asks is said (a run started by voice says its short reply).
         if (event is ThreadEvent.TurnCompleted && event.result.error?.code in SHORT_ANSWER_CODES) {
@@ -84,7 +81,7 @@ internal class TtsAnnouncer(
         }
         val asyncQuestion = (event as? ThreadEvent.ItemStarted)?.item as? cc.noharry.agent.Question
         if (asyncQuestion?.async == true && announcedQuestionIds.add(asyncQuestion.id)) {
-            enqueueAnnouncement(config, asyncQuestion.text, clearPending = false, kind = TtsAnnouncementKind.PROGRESS, runId = asyncQuestion.turnId, historyKind = "QUESTION")
+            enqueueAnnouncement(config, asyncQuestion.text, clearPending = false, kind = TtsAnnouncementKind.PROGRESS, runId = asyncQuestion.turnId)
             return
         }
         event.followUpQuestion()?.let { (runId, question) ->
@@ -100,7 +97,7 @@ internal class TtsAnnouncer(
             is ThreadEvent.TurnFailed -> {
                 if (SpokenRuns.contains(event.turnId)) {
                     val message = cc.noharry.bothy.server.voice.runtimeFailureFeedback()
-                    enqueueAnnouncement(config, message, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = event.turnId, historyKind = "FAILURE")
+                    enqueueAnnouncement(config, message, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = event.turnId)
                 }
                 dropQueuedForRun(event.turnId, keepFinal = true)
                 resetProgressOf(event.turnId)
@@ -129,7 +126,7 @@ internal class TtsAnnouncer(
         val alreadySpoken = synchronized(queueLock) {
             progressRunId == runId && startedProgressTexts.any { it.normalizedProgressKey() == text.normalizedProgressKey() }
         }
-        if (!alreadySpoken) enqueueAnnouncement(config, text, clearPending = true, runId = runId, historyKind = "QUESTION")
+        if (!alreadySpoken) enqueueAnnouncement(config, text, clearPending = true, runId = runId)
         dropQueuedForRun(runId, keepFinal = true)
         resetProgress()
     }
@@ -164,7 +161,7 @@ internal class TtsAnnouncer(
         synchronized(queueLock) {
             pendingAnnouncements.removeAll { it.kind == TtsAnnouncementKind.PROGRESS && (final || it.runId != taskId) }
             pendingAnnouncements += QueuedTtsAnnouncement(
-                config, speakable, if (final) TtsAnnouncementKind.FINAL else TtsAnnouncementKind.PROGRESS, taskId, "A2A",
+                config, speakable, if (final) TtsAnnouncementKind.FINAL else TtsAnnouncementKind.PROGRESS, taskId,
             )
         }
         startWorkerIfNeeded()
@@ -176,7 +173,6 @@ internal class TtsAnnouncer(
         clearPending: Boolean,
         kind: TtsAnnouncementKind = TtsAnnouncementKind.FINAL,
         runId: String? = null,
-        historyKind: String = kind.name,
     ) {
         val speakable = text.withSpokenRecommendationNotes().replace(Regex("\\s+"), " ").trim().take(MAX_TTS_TEXT_CHARS)
         if (speakable.isBlank()) return
@@ -196,7 +192,7 @@ internal class TtsAnnouncer(
             } else if (runId != null) {
                 pendingAnnouncements.removeAll { it.runId != null && it.runId != runId && it.kind == TtsAnnouncementKind.PROGRESS }
             }
-            pendingAnnouncements += QueuedTtsAnnouncement(config, speakable, kind, runId, VoiceHistory.takeKind(runId, historyKind))
+            pendingAnnouncements += QueuedTtsAnnouncement(config, speakable, kind, runId)
         }
         startWorkerIfNeeded()
     }
@@ -327,25 +323,20 @@ internal class TtsAnnouncer(
         val client = requireNotNull(client)
         val player = requireNotNull(player)
         TtsActivity.speaking(text)
-        var spoken: String? = null
-        val started = { spoken = VoiceHistory.spoken(text, next.historyKind, next.runId, next.historyTarget); Unit }
         try {
             if (config.stream) {
                 onStatus("TTS streaming")
-                player.playStream(client.stream(config, text), started)
+                player.playStream(client.stream(config, text))
             } else {
                 onStatus("TTS synthesizing")
                 val audio = client.synthesize(config, text)
                 onStatus("TTS playing")
-                player.play(audio, started)
+                player.play(audio)
             }
         } catch (error: CancellationException) {
-            VoiceHistory.cut(spoken, "REPLACED")
             throw error
         } catch (error: Exception) {
             onStatus("TTS failed: ${error.message.orEmpty().ifBlank { "unknown error" }}")
-        } finally {
-            VoiceHistory.finished(spoken)
         }
     }
 }
@@ -355,8 +346,6 @@ private data class QueuedTtsAnnouncement(
     val text: String,
     val kind: TtsAnnouncementKind,
     val runId: String?,
-    val historyKind: String = kind.name,
-    val historyTarget: VoiceHistoryTarget = VoiceHistory.target(runId),
 )
 
 private enum class TtsAnnouncementKind {

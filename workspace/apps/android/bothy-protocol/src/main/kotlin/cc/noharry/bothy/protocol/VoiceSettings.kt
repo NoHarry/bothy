@@ -64,8 +64,6 @@ data class VoiceSettings(
     val wakeSensitivity: String = "",
     val nearGateBelowDb: Int = 0,
     val hotwords: List<String> = emptyList(),
-    /** Keeps accepted utterances, acted voice decisions and played lines in voice history. */
-    val keepVoiceHistory: Boolean = true,
 )
 
 /** 豆包语音合成 as stored; its key only as [hasKey]. */

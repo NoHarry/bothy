@@ -17,7 +17,6 @@ internal object RunSpeech {
     /** The card's X: run [requestId] goes on, silently. Request ids never repeat, so only the latest few are kept. */
     @Synchronized
     fun silence(requestId: String) {
-        VoiceHistory.silenced(requestId)
         silenced.addLast(requestId)
         if (silenced.size > MAX_SILENCED) silenced.removeFirst()
     }
@@ -29,7 +28,7 @@ internal object RunSpeech {
     fun speak(event: ThreadEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) {
         if (isSilenced(requestId)) return
         routeRunSpeech(event, owns, VoiceController.realtimeSpeaks, RealtimeWaits.waiting, { reply -> RealtimeWaits.hold(requestId, reply) },
-            { text, speak -> VoiceController.tellRealtime(text) { VoiceHistory.markLate(requestId); speak() } }, say)
+            { text, speak -> VoiceController.tellRealtime(text, speak) }, say)
     }
 
     private const val MAX_SILENCED = 8
