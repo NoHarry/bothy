@@ -106,7 +106,7 @@ internal fun SessionPane(
                 verticalArrangement = Arrangement.spacedBy(Dimens.spaceXsMd),
                 modifier = Modifier.weight(1f),
             ) {
-                items(state.sessions.filter { it.turnCount > 0 }, key = { it.sessionId }) { session ->
+                items(visibleSidebarSessions(state.sessions, state.activeSessionId), key = { it.sessionId }) { session ->
                     SessionRow(
                         session = session,
                         selected = session.sessionId == state.activeSessionId,
@@ -133,6 +133,13 @@ internal fun SessionPane(
         )
     }
 }
+
+/** D3: Keep non-empty conversations plus the active newly created 0-turn draft visible in the tablet sidebar. */
+internal fun visibleSidebarSessions(
+    sessions: List<cc.noharry.agent.appserver.protocol.SessionSummary>,
+    activeSessionId: String?,
+): List<cc.noharry.agent.appserver.protocol.SessionSummary> =
+    sessions.filter { it.turnCount > 0 || (!activeSessionId.isNullOrBlank() && it.sessionId == activeSessionId) }
 
 @Composable
 private fun PaneModeChip(label: String, selected: Boolean, onClick: () -> Unit) {

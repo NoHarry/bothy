@@ -91,8 +91,8 @@ internal fun sessionDay(updatedAtEpochMillis: Long, nowMillis: Long = System.cur
 }
 
 /**
- * Sessions matching [query], grouped by day; a session nothing was asked in yet is left out, as a new chat is until it
- * starts. [started] is the open session when something is under way in it, kept although no turn has ended there yet.
+ * Sessions matching [query], grouped by day; stale 0-turn conversations stay hidden, while [started] (the active
+ * newly created draft or running conversation, D3) appears immediately before its first turn begins.
  * Computed once per list or query change.
  */
 internal fun groupDrawerSessions(
@@ -101,7 +101,7 @@ internal fun groupDrawerSessions(
     nowMillis: Long = System.currentTimeMillis(),
     started: String? = null,
 ): List<Pair<SessionDay, List<SessionSummary>>> {
-    val begun = sessions.filter { it.turnCount > 0 || it.sessionId == started }
+    val begun = sessions.filter { it.turnCount > 0 || (started != null && it.sessionId == started) }
     val filtered = if (query.isBlank()) begun else begun.filter { it.title.contains(query, ignoreCase = true) }
     return SessionDay.entries.mapNotNull { day ->
         val rows = filtered.filter { sessionDay(it.updatedAtEpochMillis, nowMillis) == day }
@@ -123,11 +123,24 @@ internal fun playgroundInstalled(context: Context): Boolean =
  * going), A2A, the head unit and the settings; then the chats by day (the open one filled, with a dot while it runs or
  * waits); at the foot, where Bothy runs and on what model.
  */
+/** Sessions shown by [PhoneDrawer] for [state] and [query]: D3 shows the active 0-turn draft immediately even with zero items. */
+internal fun drawerSessionsForState(
+    state: ServerState,
+    query: String = "",
+    nowMillis: Long = System.currentTimeMillis(),
+): List<Pair<SessionDay, List<SessionSummary>>> =
+    groupDrawerSessions(
+        sessions = state.sessions,
+        query = query,
+        nowMillis = nowMillis,
+        started = state.activeSessionId.takeIf { it.isNotBlank() },
+    )
+
 @Composable
 internal fun PhoneDrawer(state: ServerState, open: Boolean, showA2a: Boolean, actions: ConsoleActions, onGo: (PhoneRoute) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    val underWay = state.activeSessionId.takeIf { state.items.isNotEmpty() }
-    val grouped = remember(state.sessions, query, underWay) { groupDrawerSessions(state.sessions, query, started = underWay) }
+    // D3: The active session (including a newly created 0-turn draft) appears immediately in the drawer.
+    val grouped = remember(state.sessions, state.activeSessionId, query) { drawerSessionsForState(state, query) }
     val activeDot = drawerDot(state)
     Column(Modifier.fillMaxHeight().fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp)) {
         Text(BRAND, style = PhoneType.greeting, color = ConsoleColors.text, modifier = Modifier.padding(start = 8.dp, bottom = 16.dp))
