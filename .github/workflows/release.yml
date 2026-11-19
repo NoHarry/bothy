@@ -21,6 +21,15 @@ jobs:
         with:
           # The version code counts the commits.
           fetch-depth: 0
+      - name: Check runtime dependency version
+        run: |
+          runtime_version="$(sed -n 's/^agentRuntimeVersion=//p' gradle.properties | head -n 1 | tr -d '\r')"
+          case "$runtime_version" in
+            ""|0.5.*)
+              echo "::error::Cannot release against Maven agentRuntimeVersion=${runtime_version:-unset}: this Bothy branch requires android-agent-runtime 0.6.0+ (log-as-source) to be published to Maven Central and updated in workspace/apps/android/gradle.properties before tagging a release."
+              exit 1
+              ;;
+          esac
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

@@ -277,8 +277,9 @@ its source instead, clone it beside this repository: Gradle then builds it in pl
 
 The log-source development line requires the matching **0.6.0-SNAPSHOT SDK source checkout**, through that composite
 build or `-PagentRuntimeDir=<sdk-checkout>`; its new APIs are not in Maven 0.5.0. It uses one `no_backup/app-server/log.db`
-for conversations, imports old data into it with sources archived under `legacy-0.5/`, and keeps voice history on by
-default. The small-talk companion is removed; existing companion turns import. See the
+for conversations, drops pre-0.6 conversations, plans, A2A delegations, usage, and diagnostic files on upgrade (preserving
+settings and `files/user-memory/`), and keeps transient Doubao-only small talk out of `log.db` unless `ask_xiaobo` runs.
+The small-talk companion is removed. See the
 [development migration guide](docs/design/log-as-source-migration.md). The committed release dependency changes after
 an authorized SDK publication.
 

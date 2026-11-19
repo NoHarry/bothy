@@ -351,7 +351,7 @@ entries:
       - validation
       - worktree
     evidence:
-      - trace: harness/trace/2026-11-17-log-as-source.md
+      - doc: docs/design/log-as-source-migration.md
       - file: workspace/apps/android/settings.gradle.kts
     last_validated_at: "2026-11-17"
   - id: mem-2026-11-18-001
