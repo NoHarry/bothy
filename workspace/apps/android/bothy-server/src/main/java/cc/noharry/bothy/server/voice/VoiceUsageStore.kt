@@ -56,7 +56,11 @@ internal object VoiceUsageStore {
     internal fun clear(context: Context) {
         val app = context.applicationContext
         synchronized(lock) {
-            runCatching { storeFile(app).delete() }
+            runCatching {
+                val dir = File(app.filesDir, DIR_NAME)
+                dir.listFiles()?.forEach { it.delete() }
+                dir.delete()
+            }
         }
     }
 

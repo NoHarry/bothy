@@ -69,7 +69,11 @@ class PhoneAssistantService : Service() {
     private lateinit var voice: OverlayVoice
     private val model = PhoneSheetModel()
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("PhoneAssistantService", "phone assistant coroutine failed: ${error.javaClass.simpleName}", error)
+        },
+    )
     private var using = false
     private var capturing = false
     /** The sheet was down when an answer or request wanted it (while 小博 operated the screen): it comes up after. */

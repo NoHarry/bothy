@@ -45,6 +45,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -87,7 +88,7 @@ class VoiceDetachmentParityTest {
         assertFalse("B5: VoiceFeature must be optional", VoiceFeature.required)
 
         val normal = runTextTurn(
-            config = bothyConfig(simulatedBackend = true, simulatedModel = ::fixtureModel),
+            config = bothyConfig(ignoredPlugins = emptySet(), simulatedBackend = true, simulatedModel = ::fixtureModel),
             prompt = "parity check prompt",
         )
         AppServerTesting.reset()
@@ -118,7 +119,7 @@ class VoiceDetachmentParityTest {
         }
         val features = bothyFeatures.map { if (it.id == "voice") failingVoice else it }
         val result = runTextTurn(
-            config = bothyConfig(features = features, simulatedBackend = true, simulatedModel = ::fixtureModel),
+            config = bothyConfig(ignoredPlugins = emptySet(), features = features, simulatedBackend = true, simulatedModel = ::fixtureModel),
             prompt = "hello while voice failed",
         )
 
@@ -126,13 +127,117 @@ class VoiceDetachmentParityTest {
         assertTrue("bothy-core must keep running when voice throws", result.coreRunning)
         assertEquals("text chat must still succeed when voice startup fails", "parity-reply", result.reply)
         assertEquals(1, result.runFinishedCount)
+        // D8: When VoiceFeature fails to start, the server's VoicePort must stay inert (null announcers, VoicePort.NONE semantics).
+        val checkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            val port = BothyVoice.asPluginPort()
+            assertNull("D8: textAnnouncer must be null when VoiceFeature failed to start", port.textAnnouncer(checkScope) { _, _ -> })
+            assertNull("D8: deviceAnnouncer must be null when VoiceFeature failed to start", port.deviceAnnouncer(app, checkScope))
+        } finally {
+            checkScope.cancel()
+        }
+    }
+
+    @Test
+    fun clearRuntimeDataClearsPeripheralVoiceUsageWithOrWithoutVoiceEnabled() {
+        for (ignored in listOf(emptySet<String>(), setOf("voice"))) {
+            VoiceUsageStore.clear(app)
+            val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            AppServer.install(app, bothyConfig(ignoredPlugins = ignored, simulatedBackend = true, simulatedModel = ::fixtureModel))
+            val client = ServerClient(AppServer.connect(app), ClientInfo("d15-clear-test"), scope = main)
+            try {
+                onMain(main) {
+                    client.connect()
+                    VoiceUsageStore.record(app, "voice-judge-model", ModelUsage(requests = 2, inputTokens = 300, outputTokens = 40))
+                    assertTrue("voice usage file should exist before clear", File(app.filesDir, "voice-usage/daily.json").isFile)
+                    assertFalse("voice usage map non-empty before clear", VoiceUsageStore.read(app).isEmpty())
+
+                    val clearRes = client.request(
+                        cc.noharry.agent.appserver.protocol.SettingsRequests.DATA_CLEAR,
+                        cc.noharry.agent.appserver.protocol.DataClearParams(),
+                    )
+                    assertTrue(
+                        "DATA_CLEAR must succeed (ignored=$ignored, status=${client.state.value.runtimeStatus})",
+                        clearRes.cleared,
+                    )
+                    assertTrue("D15: Clear runtime data must empty VoiceUsageStore (ignored=$ignored)", VoiceUsageStore.read(app).isEmpty())
+                    assertFalse("D15: files/voice-usage/daily.json must be deleted (ignored=$ignored)",
+                        File(app.filesDir, "voice-usage/daily.json").exists())
+                }
+            } finally {
+                onMain(main) { client.close() }
+                main.cancel()
+                AppServerTesting.reset()
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+    }
+
+    @Test
+    fun newConversationDuringFirstTurnAdmissionWindowDoesNotDeleteSubmittingThread() {
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val config = bothyConfig(
+            ignoredPlugins = setOf("voice"),
+            features = bothyFeatures + admissionGatePlugin("hold-in-admission", entered, release),
+            simulatedBackend = true,
+            simulatedModel = ::fixtureModel,
+        )
+        AppServer.install(app, config)
+        val client = ServerClient(AppServer.connect(app), ClientInfo("v3-window-test"), scope = main)
+        try {
+            onMain(main) {
+                client.connect()
+                client.request(ClientRequests.THREAD_START, Empty)
+                withTimeout(10_000) { while (client.state.value.activeSessionId.isBlank()) delay(10) }
+                val firstDraft = client.state.value.activeSessionId
+                val submitJob = main.launch {
+                    client.request(ClientRequests.TURN_START, TurnStartParams("hold-in-admission", threadId = firstDraft))
+                }
+                withTimeout(10_000) { entered.await() }
+                client.request(ClientRequests.THREAD_START, Empty)
+                withTimeout(10_000) { while (client.state.value.activeSessionId == firstDraft) delay(10) }
+                delay(100)
+                release.complete(Unit)
+                submitJob.join()
+                withTimeout(15_000) {
+                    while (client.state.value.sessions.none { it.sessionId == firstDraft && it.turnCount == 1 }) delay(25)
+                }
+                assertTrue(
+                    "V3: thread submitted during admission window must not be deleted by newSession",
+                    client.state.value.sessions.any { it.sessionId == firstDraft && it.turnCount == 1 },
+                )
+            }
+        } finally {
+            release.complete(Unit)
+            onMain(main) { client.close() }
+            main.cancel()
+        }
+    }
+
+    private fun admissionGatePlugin(
+        triggerText: String,
+        entered: kotlinx.coroutines.CompletableDeferred<Unit>,
+        release: kotlinx.coroutines.CompletableDeferred<Unit>,
+    ) = object : AppServerPlugin {
+        override val id = "v3-admission-gate"
+        override fun apply(ctx: PluginContext) {
+            ctx.prepareInput { _, text, _ ->
+                if (text == triggerText) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+                text
+            }
+        }
     }
 
     @Test
     fun voiceUsageWritesPeripherallyNeverEntersLogDbAndServesViaVoiceUsageRoute() {
         VoiceUsageStore.clear(app)
         val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        AppServer.install(app, bothyConfig(simulatedBackend = true, simulatedModel = ::fixtureModel))
+        AppServer.install(app, bothyConfig(ignoredPlugins = emptySet(), simulatedBackend = true, simulatedModel = ::fixtureModel))
         val client = ServerClient(AppServer.connect(app), ClientInfo("d11-test"), scope = main)
         try {
             val threadId = onMain(main) { exercisePeripheralVoiceUsageAndRoutes(client) }
@@ -227,10 +332,13 @@ class VoiceDetachmentParityTest {
                 val coreOn = plugins.any { it.id == "bothy-core" && it.running }
                 client.request(ClientRequests.TURN_START, TurnStartParams(prompt, threadId = id))
                 withTimeout(15_000) {
-                    while (client.state.value.isRunning || client.state.value.items.none {
-                        (it as? ConversationItem.MessageItem)?.role == TranscriptRole.ASSISTANT &&
-                            it.content.contains("parity-reply")
-                    }) delay(10)
+                    while (client.state.value.isRunning ||
+                        client.state.value.sessions.none { it.sessionId == id && it.turnCount >= 1 } ||
+                        client.state.value.items.none {
+                            (it as? ConversationItem.MessageItem)?.role == TranscriptRole.ASSISTANT &&
+                                it.content.contains("parity-reply")
+                        }
+                    ) delay(10)
                 }
                 val answer = client.state.value.items
                     .filterIsInstance<ConversationItem.MessageItem>()

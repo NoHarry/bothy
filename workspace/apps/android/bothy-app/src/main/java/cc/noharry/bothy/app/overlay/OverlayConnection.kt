@@ -50,7 +50,11 @@ internal object OverlayConnection {
         owner = context
         val opened = FrontEndClient(context, CLIENT_NAME)
         front = opened
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { follow = it }
+        val scope = CoroutineScope(
+            SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+                android.util.Log.w("OverlayConnection", "overlay follow coroutine failed: ${error.javaClass.simpleName}", error)
+            },
+        ).also { follow = it }
         scope.launch {
             opened.client.notifications.filter { it.method == VoiceNotifications.DISMISSED.name }.collect { mutableDismissals.emit(Unit) }
         }

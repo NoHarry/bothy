@@ -41,6 +41,8 @@ harness/upgrade-backups/
 harness.local.yaml
 # Harness session trace logs (never committed; keep directory docs tracked)
 harness/trace/*.md
+harness/trace/*.jsonl
+harness/trace/*.json
 !harness/trace/AGENTS.md
 !harness/trace/README.md
 

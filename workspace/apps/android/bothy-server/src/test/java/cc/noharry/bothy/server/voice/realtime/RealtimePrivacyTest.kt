@@ -6,6 +6,7 @@ import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.appserver.protocol.ClientInfo
+import cc.noharry.bothy.protocol.voice
 import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.TranscriptRole
 import cc.noharry.agent.appserver.protocol.client.ServerClient
@@ -90,14 +91,16 @@ class RealtimePrivacyTest {
             drain()
             assertTrue("B2: bystander speech must never populate segments", voice.state.value.segments.isEmpty())
 
-            // 2. Doubao-only small talk (no ask_xiaobo): transient overlay UI only, NEVER cached for ask_xiaobo (D9) and NEVER in log.db.
+            // 2. Doubao-only small talk (no ask_xiaobo): per D5 / D9 / D13 (R8), recognized speech is cleared on
+            // sentence end — NEVER retained in RealtimeShown.exchange, NEVER broadcast in voice.realtime, NEVER in log.db.
             started(socket, "d1")
             completed(socket, "DOUBAO_SMALLTALK_USER_002", "d1")
             replied(socket, "DOUBAO_SMALLTALK_REPLY_002")
             socket.send("""{"type":"response.done"}""")
             drain()
-            assertEquals("DOUBAO_SMALLTALK_USER_002", RealtimeShown.exchange.value?.heard)
-            assertEquals("DOUBAO_SMALLTALK_REPLY_002", RealtimeShown.exchange.value?.reply)
+            assertNull("D13/R8: RealtimeShown.exchange must be cleared after Doubao-only sentence end", RealtimeShown.exchange.value)
+            assertNull("D13/R8: protocol voice.realtime must not broadcast retained Doubao-only speech", client.state.value.voice.realtime)
+            assertEquals("D13/R8: liveText must be cleared after sentence end", "", voice.state.value.liveText)
             assertFalse("Doubao-only user speech must not enter log.db", "DOUBAO_SMALLTALK_USER_002" in allDbPayloadText(origin))
             assertFalse("Doubao-only reply must not enter log.db", "DOUBAO_SMALLTALK_REPLY_002" in allDbPayloadText(origin))
 

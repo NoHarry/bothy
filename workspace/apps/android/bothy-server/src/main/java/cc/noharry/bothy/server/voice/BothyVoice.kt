@@ -44,11 +44,50 @@ internal object BothyVoice : VoicePort {
         config = null
     }
 
-    override fun deviceAnnouncer(context: Context, scope: CoroutineScope, followsSwitch: Boolean, onStatus: (String) -> Unit): RunAnnouncer =
-        TtsRunAnnouncer(deviceTtsAnnouncer(context, scope, onStatus), followsSwitch) { if (activePlugin) config ?: TtsConfig() else TtsConfig() }
+    override fun deviceAnnouncer(context: Context, scope: CoroutineScope, followsSwitch: Boolean, onStatus: (String) -> Unit): RunAnnouncer? =
+        if (!activePlugin) null else TtsRunAnnouncer(deviceTtsAnnouncer(context, scope, onStatus), followsSwitch) { if (activePlugin) config ?: TtsConfig() else TtsConfig() }
 
     override fun textAnnouncer(scope: CoroutineScope, output: (text: String, final: Boolean) -> Unit): RunAnnouncer =
         TtsRunAnnouncer(TtsAnnouncer(scope, textOutput = output), followsSwitch = false, textOnly = true) { TtsConfig() }
+
+    /**
+     * [VoicePort] wired into [cc.noharry.bothy.server.server.bothyConfig]: delegates to [BothyVoice] only while
+     * [cc.noharry.bothy.server.server.VoiceFeature] is actively running, and behaves identically to [VoicePort.NONE]
+     * (including returning null announcers) if the optional voice plugin failed to start or was stopped (D8 / B5).
+     */
+    fun asPluginPort(): VoicePort = pluginPort
+
+    private val pluginPort: VoicePort = object : VoicePort {
+        override fun deviceAnnouncer(context: Context, scope: CoroutineScope, followsSwitch: Boolean, onStatus: (String) -> Unit): RunAnnouncer? =
+            if (!activePlugin) null else BothyVoice.deviceAnnouncer(context, scope, followsSwitch, onStatus)
+
+        override fun textAnnouncer(scope: CoroutineScope, output: (text: String, final: Boolean) -> Unit): RunAnnouncer? =
+            if (!activePlugin) null else BothyVoice.textAnnouncer(scope, output)
+
+        override fun speak(event: ThreadEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) {
+            if (activePlugin) BothyVoice.speak(event, requestId, owns, say)
+        }
+
+        override fun silence(requestId: String) {
+            if (activePlugin) BothyVoice.silence(requestId)
+        }
+
+        override val active: StateFlow<Boolean> get() = if (activePlugin) BothyVoice.active else VoicePort.NONE.active
+
+        override suspend fun ready(context: Context): Boolean = activePlugin && BothyVoice.ready(context)
+
+        override fun refresh(context: Context) {
+            if (activePlugin) BothyVoice.refresh(context)
+        }
+
+        override fun chime() {
+            if (activePlugin) BothyVoice.chime()
+        }
+
+        override fun listenAfterReport(context: Context, since: Long) {
+            if (activePlugin) BothyVoice.listenAfterReport(context, since)
+        }
+    }
 
     override fun speak(event: ThreadEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) {
         if (!activePlugin) return

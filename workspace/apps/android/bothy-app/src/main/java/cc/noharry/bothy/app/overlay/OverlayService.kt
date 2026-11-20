@@ -98,7 +98,11 @@ class OverlayService : Service(), OverlayBubble.Listener {
     private val results = OverlayResultMemory()
     /** Delegated tasks the device follows ([A2aDelegations]), for the card's tray. */
     private var delegations: List<DelegationView> = emptyList()
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("OverlayService", "overlay service coroutine failed: ${error.javaClass.simpleName}", error)
+        },
+    )
     /** Android Use: the card stays folded and 小博 is the pointer on [useStage] from ON until it has flown home. */
     private var useMode = UseMode.OFF
     private var pendingUse: (() -> Unit)? = null

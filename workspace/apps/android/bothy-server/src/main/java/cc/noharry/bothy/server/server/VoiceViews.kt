@@ -65,7 +65,8 @@ internal fun voiceView(context: Context): VoiceView {
         wakeStatus = wake.finding,
         wakeListening = wake.listening,
         wakeMigrated = wakeMigrationNotice(context),
-        realtime = RealtimeShown.exchange.value?.let { RealtimeExchangeView(it.heard, it.reply) },
+        // D13 / R8: Never broadcast retained recognized speech from Doubao-only turns to protocol clients.
+        realtime = null,
     )
 }
 

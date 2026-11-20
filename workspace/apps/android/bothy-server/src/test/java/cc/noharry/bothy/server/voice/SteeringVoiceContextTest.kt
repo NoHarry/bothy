@@ -24,5 +24,15 @@ class SteeringVoiceContextTest {
         ))
         assertEquals(listOf(true to "Next task", false to "Starting the next task"), next.lastLocalExchange())
         assertEquals("Starting the next task", next.latestLocalReply())
+
+        // A brand-new turn without an assistant reply yet must NEVER fall back to an earlier turn's stale answer.
+        val unansweredNewTurn = next.copy(
+            runtimeStatus = "Working",
+            items = next.items + ConversationItem.TurnHeader(6, USER_TURN_LABEL, "Brand new task", "Brand new task"),
+        )
+        assertEquals("Working", unansweredNewTurn.latestLocalReply())
+        assertEquals("Working", unansweredNewTurn.latestLocalReply(turnStartId = 6L))
+        // Conversely, a finalized turn bound to its own TurnHeader (4L) still finds its reply even if a newer TurnHeader (6L) was appended.
+        assertEquals("Starting the next task", unansweredNewTurn.latestLocalReply(turnStartId = 4L))
     }
 }

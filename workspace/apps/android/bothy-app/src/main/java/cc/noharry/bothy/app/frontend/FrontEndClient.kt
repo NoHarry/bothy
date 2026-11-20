@@ -27,8 +27,11 @@ internal class FrontEndClient(
     name: String,
     capabilities: ClientCapabilities = ClientCapabilities(),
 ) : ServerSender {
-    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val errors = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+        android.util.Log.w("FrontEndClient", "client $name coroutine failed: ${error.javaClass.simpleName}", error)
+    }
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors)
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.Default + errors)
 
     val client = ServerClient(
         channel = BothyServer.connect(context),

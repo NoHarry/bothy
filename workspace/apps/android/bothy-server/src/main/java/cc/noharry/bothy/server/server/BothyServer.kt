@@ -98,7 +98,7 @@ internal fun bothyConfig(
     simulatedBackend = simulatedBackend,
     simulatedModel = simulatedModel,
     presets = bothyPresets(),
-    voice = if ("voice" in ignoredPlugins) VoicePort.NONE else BothyVoice,
+    voice = if ("voice" in ignoredPlugins) VoicePort.NONE else BothyVoice.asPluginPort(),
     models = BothyModels,
     runs = BothyRuns,
     replayCheck = BothyReplayCheck,

@@ -59,6 +59,11 @@ internal object BothyCoreFeature : AppServerPlugin {
 
     override fun apply(ctx: PluginContext) {
         ServerLink.attach(ctx)
+        // D15: "Clear runtime data" also clears Bothy's peripheral files/voice-usage/ store (core/service remain unaware of it).
+        ctx.onClearData { clearing ->
+            if (clearing.sessionId == null) cc.noharry.bothy.server.voice.VoiceUsageStore.clear(ctx.app)
+            true
+        }
     }
 }
 
@@ -77,18 +82,39 @@ internal object VoiceFeature : AppServerPlugin {
         VoiceCredentials.attach(ctx)
         SpeechFocus.attach(app)
         SystemTts.attach(app)
-        BothyVoice.start(app)
         AsrTextServerManager.start(app)
         WakeWord.resume()
         voiceRoutes(app).forEach(ctx::routes)
         ctx.publish { publish(app, this) }
         ctx.onAppInFront { appInFront(app, it) }
         ctx.onPresenterReady { ready -> if (ready) WakeWord.presenterReady(app) else WakeWord.refresh() }
+        // D15: Clear peripheral voice usage on full runtime data clear even when invoked through VoiceFeature.
+        ctx.onClearData { clearing ->
+            if (clearing.sessionId == null) cc.noharry.bothy.server.voice.VoiceUsageStore.clear(app)
+            true
+        }
+        // D13 / R8: Clear transient realtime state on conversation switch so nothing leaks across threads.
+        var lastSessionId: String? = null
+        val detachSessionWatch = ServerLink.turns.watch { ui ->
+            if (lastSessionId != null && lastSessionId != ui.activeSessionId) {
+                RealtimeShown.exchange.value = null
+            }
+            lastSessionId = ui.activeSessionId
+        }
+        // Activate BothyVoice last so a failure earlier in apply() leaves BothyVoice inert (VoicePort.NONE behavior, D8).
+        BothyVoice.start(app)
         ctx.onStop {
+            detachSessionWatch()
+            RealtimeShown.exchange.value = null
             BothyVoice.stop()
             VoiceController.stop(resumeWake = false)
             WakeWord.pause("voice-plugin-stopped")
         }
+    }
+
+    override fun clearWhileOff(app: Application, clearing: cc.noharry.agent.appserver.server.DataClearing): Boolean {
+        if (clearing.sessionId == null) cc.noharry.bothy.server.voice.VoiceUsageStore.clear(app)
+        return true
     }
 
     private fun publish(app: Context, state: PublishedState) {

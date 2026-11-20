@@ -15,7 +15,11 @@ OLD_NAMES = (
 FILE_IO = re.compile(
     r"\b(?:FileInputStream|FileOutputStream|FileReader|FileWriter|PrintWriter|RandomAccessFile|FileChannel|Files|AtomicFile|"
     r"EncryptedSharedPreferences|getDefaultSharedPreferences|PreferenceManager|DataStore|preferencesDataStore|dataStoreFile|RoomDatabase)\b|"
-    r"\bMediaRecorder\s*\(|\bsetOutputFile\s*\(|"
+    r"\bMediaRecorder\s*\(|\bMediaMuxer\s*\(|\bsetOutputFile\s*\(|"
+    r"\bParcelFileDescriptor\s*\.\s*open\s*\((?![^)]*MODE_READ_ONLY\s*\))|"
+    r"\bopenAssetFileDescriptor\s*\((?![^)]*,\s*\"r\"\s*\))|"
+    r"\.\s*(?:redirectOutput|redirectError)\s*\(|"
+    r"\bDownloadManager\s*\.\s*Request\s*\(|\bsetDestination(?:Uri|InExternalFilesDir|InExternalPublicDir)\s*\(|"
     r"\bRoom\s*\.\s*(?:databaseBuilder|inMemoryDatabaseBuilder)\b|"
     r"java\.nio\.file\.\*|java\.sql|android\.database|androidx\.room|androidx\.datastore|kotlin\.io\.path\b|"
     r"okio\.(?:FileSystem|Okio)\b|FileSystem\.SYSTEM\b|\bOkio\s*\.\s*(?:sink|source|appendingSink)\b|"
@@ -40,7 +44,8 @@ TYPE_RE = re.compile(
     r"(?:(?:companion\s+)?object|class|interface)\s*(?:(\w+))?"
 )
 FUNC_RE = re.compile(
-    r"^\s*(?:(?:public|private|internal|protected|override|inline|suspend|operator|infix|tailrec|open|final|actual|expect|synchronized)\s+)*"
+    r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+    r"(?:(?:public|private|internal|protected|override|inline|suspend|operator|infix|tailrec|open|final|actual|expect|synchronized)\s+)*"
     r"fun\s+(?:<[^>]+>\s*)?(?:[\w.<>?]+\.)?(\w+)\s*\("
 )
 PROP_RE = re.compile(
@@ -55,6 +60,18 @@ def _normalize_match(match: str) -> str:
         return ".edit"
     if stripped.startswith("openFileDescriptor"):
         return "openFileDescriptor"
+    if stripped.startswith("openAssetFileDescriptor"):
+        return "openAssetFileDescriptor"
+    if stripped.startswith("ParcelFileDescriptor"):
+        return "ParcelFileDescriptor.open"
+    if re.fullmatch(r"\.\s*(?:redirectOutput|redirectError)\s*\(", stripped):
+        return stripped.rstrip("(").strip()
+    if stripped.startswith("MediaMuxer"):
+        return "MediaMuxer"
+    if stripped.startswith("DownloadManager"):
+        return "DownloadManager.Request"
+    if stripped.startswith("setDestination"):
+        return stripped.rstrip("(").strip()
     if re.fullmatch(r"File\s*\.\s*createTempFile\s*\(", stripped):
         return "File.createTempFile"
     if re.fullmatch(r"MediaRecorder\s*\(", stripped):

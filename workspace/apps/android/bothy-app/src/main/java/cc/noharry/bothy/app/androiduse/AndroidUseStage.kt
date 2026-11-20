@@ -89,7 +89,11 @@ internal class AndroidUseStage(
     private val unitPx = context.resources.displayMetrics.density * scale
     private val fingertip = pointerFingertip(unitPx)
     // Animatables need a frame clock; the Compose UI dispatcher carries one, a plain main scope does not.
-    private val scope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
+    private val scope = CoroutineScope(
+        SupervisorJob() + AndroidUiDispatcher.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("AndroidUseStage", "android use stage coroutine failed: ${error.javaClass.simpleName}", error)
+        },
+    )
     private val owner = OverlayComposeOwner()
     private val view = ComposeView(context)
     private val origin = IntArray(2)

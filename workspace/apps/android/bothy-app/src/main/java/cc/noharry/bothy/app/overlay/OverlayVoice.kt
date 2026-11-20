@@ -79,7 +79,11 @@ internal class OverlayVoice(
     /** The speaker dismissed a woken session by voice ("退下吧"): the card folds. */
     private val onDismissed: () -> Unit,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("OverlayVoice", "overlay voice coroutine failed: ${error.javaClass.simpleName}", error)
+        },
+    )
     /** Why the last wake could not listen; shown in the voice slot until the card closes or the next wake. */
     var failure: String? = null
         private set
@@ -233,11 +237,10 @@ internal fun overlayVoiceLine(
 internal fun OverlayVoiceAsked(request: String?, failure: String?) {
     val shown by OverlayConnection.state.collectAsState()
     val state = shown.voice
-    // 端到端演示模式: a turn 豆包 answered itself has no run behind it, so its words and reply show here.
-    val exchange = state.realtime
+    // D13 / R8: Recognized user speech from Doubao-only turns is never retained or shown as SENT after sentence end;
+    // only an active agent run request (or live recognition while speaking) shows in the voice line.
     val resources = LocalContext.current.resources
-    val heard = request ?: exchange?.heard?.takeIf(String::isNotBlank)
-    val line = voiceAskedLine(resources, state, failure, heard, System.currentTimeMillis())
+    val line = voiceAskedLine(resources, state, failure, request, System.currentTimeMillis())
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             line.text,
@@ -250,7 +253,7 @@ internal fun OverlayVoiceAsked(request: String?, failure: String?) {
             },
         )
     }
-    val reply = exchange?.reply?.takeIf { it.isNotBlank() && state.liveText.isBlank() } ?: return
+    val reply = state.realtime?.reply?.takeIf { it.isNotBlank() && state.liveText.isBlank() } ?: return
     Text(
         reply,
         color = OverlayPalette.text,

@@ -39,7 +39,11 @@ internal object HostConnection {
     private const val CLIENT_NAME = "host"
     private const val TAG = "HostConnection"
 
-    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val main = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            android.util.Log.w(TAG, "host connection coroutine failed: ${error.javaClass.simpleName}", error)
+        },
+    )
     private val reported = MutableStateFlow(PresentationState())
     private val connected = CompletableDeferred<ServerClient>()
 
