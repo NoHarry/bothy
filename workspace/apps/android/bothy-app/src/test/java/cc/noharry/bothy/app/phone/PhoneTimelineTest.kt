@@ -133,4 +133,21 @@ class PhoneTimelineTest {
         )
         assertEquals(listOf("asked-1", "fold-1", "drawn-page-2", "item-3", "foot-1"), rows.map { it.key })
     }
+
+    @Test
+    fun aSendThatCouldNotBeRecordedShowsItsErrorUnderTheLastAnswer() {
+        val rows = phoneRows(
+            listOf(
+                ConversationItem.TurnHeader(1, "You", "你好", "你好"),
+                ConversationItem.MessageItem(2, TranscriptRole.ASSISTANT, "你好呀", final = true),
+                ConversationItem.RuntimePhaseItem(3, "Runtime result COMPLETED", "你好呀"),
+                // A later send the full storage refused: no turn of its own, only what the runtime said about it.
+                ConversationItem.RuntimePhaseItem(-4, "Runtime intake", ""),
+                ConversationItem.MessageItem(-5, TranscriptRole.ERROR, "存储空间不足，请清理后重试"),
+                ConversationItem.MessageItem(-6, TranscriptRole.STATUS, "Failed after 0s"),
+            ),
+            running = false,
+        )
+        assertEquals(listOf("asked-1", "item-2", "foot-1", "item--5"), rows.map { it.key })
+    }
 }

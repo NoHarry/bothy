@@ -137,8 +137,17 @@ private fun turnRows(turn: List<ConversationItem>, live: Boolean): List<PhoneRow
         tool.toHtmlArtifactPreview()?.let { rows += PhoneRow.Made(ConversationRenderItem.HtmlArtifact(tool.id, it)) }
         tool.generatedPicture()?.let { rows += PhoneRow.Made(ConversationRenderItem.GeneratedImage(tool.id, it)) }
     }
+    if (!live && !failed && reply != null) rows += trailingErrors(body, reply)
     return rows
 }
+
+/**
+ * Errors after a finished turn's answer: a later send that could not even be recorded (the storage full) has no turn
+ * of its own, so its error lands here, and shows under the answer instead of folding away with the turn's steps.
+ */
+private fun trailingErrors(body: List<ConversationItem>, reply: ConversationItem): List<PhoneRow> =
+    body.drop(body.indexOf(reply) + 1).filterIsInstance<ConversationItem.MessageItem>().filter { it.role == TranscriptRole.ERROR }
+        .map { PhoneRow.Shown(it) }
 
 /** A step the run counts: a thought, or a tool call other than the runtime's own [FINISH_TOOL]. */
 internal fun ConversationItem.isPhoneStep(): Boolean = when (this) {
