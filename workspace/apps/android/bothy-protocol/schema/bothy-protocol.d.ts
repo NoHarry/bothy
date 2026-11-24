@@ -1483,6 +1483,7 @@ export interface SessionPolicy {
   everyWake?: boolean;
   idleMinutes?: number;
   maxSessions?: number;
+  limitSessions?: boolean;
 }
 
 export interface SessionSummary {

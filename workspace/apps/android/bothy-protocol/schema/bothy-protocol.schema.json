@@ -7305,6 +7305,9 @@
         },
         "maxSessions": {
           "type": "integer"
+        },
+        "limitSessions": {
+          "type": "boolean"
         }
       }
     },
