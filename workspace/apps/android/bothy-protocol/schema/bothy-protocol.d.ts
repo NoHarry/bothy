@@ -1479,6 +1479,10 @@ export interface SessionBoardState {
   lastAction?: SessionToolCall | null;
 }
 
+export interface SessionLimitPreview {
+  deleted?: number;
+}
+
 export interface SessionPolicy {
   everyWake?: boolean;
   idleMinutes?: number;
@@ -2218,6 +2222,7 @@ export interface ClientRequests {
   "webLookup/setSearchApi": { params: FlagParams; result: WebLookupView };
   "webLookup/setFetchFallback": { params: FlagParams; result: WebLookupView };
   "preferences/sessionPolicy": { params: SessionPolicy; result: Empty };
+  "preferences/sessionPolicy/preview": { params: SessionPolicy; result: SessionLimitPreview };
   "a2aClient/setEnabled": { params: FlagParams; result: Empty };
   "a2aClient/setSpeakExternal": { params: FlagParams; result: Empty };
   "a2aClient/send": { params: A2aClientTextParams; result: Empty };

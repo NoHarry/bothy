@@ -346,6 +346,8 @@ internal data class ConsoleActions(
     val setWakeWord: (Boolean) -> Unit = {},
     /** 设置 → 通用 → 会话. */
     val setSessionPolicy: (SessionPolicy) -> Unit = {},
+    /** How many conversations a policy deletes if set now, as the server counts them; answered on the main thread. */
+    val previewSessionLimit: (SessionPolicy, (Int) -> Unit) -> Unit = { _, _ -> },
     /** Prepend an older page to the named thread; completion is false when the person may retry. */
     val loadOlder: (String, Long, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) },
 )

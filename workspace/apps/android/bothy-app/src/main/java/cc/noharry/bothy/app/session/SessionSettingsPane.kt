@@ -35,15 +35,16 @@ import cc.noharry.bothy.app.console.switchColors
 
 /**
  * 设置 → 通用 → 会话: when a wake starts a new conversation, and whether their number is limited ([SessionPolicy]).
- * Nothing is deleted for their number until the person turns the limit on; a setting that would delete some asks first.
+ * Nothing is deleted for their number until the person turns the limit on. Turning it on or lowering it deletes those
+ * past it at once: the server counts them first, and the person confirms that number, the one deleted (N2).
  */
 @Composable
 internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
     val policy = state.preferences.sessionPolicy
-    var pending by remember { mutableStateOf<SessionPolicy?>(null) }
+    var pending by remember { mutableStateOf<Pair<SessionPolicy, Int>?>(null) }
     fun save(next: SessionPolicy) {
-        val deleted = sessionsDeletedBy(next, state)
-        if (deleted > sessionsDeletedBy(policy, state)) pending = next else actions.setSessionPolicy(next)
+        if (!tightens(policy, next)) return actions.setSessionPolicy(next)
+        actions.previewSessionLimit(next) { deleted -> if (deleted > 0) pending = next to deleted else actions.setSessionPolicy(next) }
     }
     SettingsGroup(
         title = stringResource(R.string.session_settings_title),
@@ -65,9 +66,9 @@ internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
         SessionDivider()
         SessionLimitRows(policy, sessionsDeletedBy(policy, state), ::save)
     }
-    pending?.let { next ->
+    pending?.let { (next, deleted) ->
         LimitConfirmDialog(
-            count = sessionsDeletedBy(next, state),
+            count = deleted,
             onDismiss = { pending = null },
             onConfirm = { pending = null; actions.setSessionPolicy(next) },
         )
@@ -118,13 +119,18 @@ private fun LimitConfirmDialog(count: Int, onDismiss: () -> Unit, onConfirm: () 
     )
 }
 
+/** Whether [next] can delete conversations [now] keeps: a limit turned on, or lowered. */
+internal fun tightens(now: SessionPolicy, next: SessionPolicy): Boolean =
+    next.limitSessions && (!now.limitSessions || next.maxSessions < now.maxSessions)
+
 /**
  * How many of [state]'s conversations [policy] deletes the next time one starts: those with turns past the newest
- * [SessionPolicy.maxSessions], but the selected one and those running, which the server keeps. None without the limit.
+ * [SessionPolicy.maxSessions], but those running, which the server keeps. The one open now is counted: the new
+ * conversation is the open one then. None without the limit.
  */
 internal fun sessionsDeletedBy(policy: SessionPolicy, state: ServerState): Int {
     if (!policy.limitSessions) return 0
-    val kept = setOf(state.activeSessionId) + state.runningThreads.keys
+    val kept = state.runningThreads.keys
     return state.sessions.filter { it.turnCount > 0 }.sortedByDescending { it.updatedAtEpochMillis }
         .drop(policy.bounded().maxSessions).count { it.sessionId !in kept }
 }

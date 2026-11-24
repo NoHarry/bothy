@@ -381,6 +381,14 @@
           "$ref": "#/$defs/Empty"
         }
       },
+      "preferences/sessionPolicy/preview": {
+        "params": {
+          "$ref": "#/$defs/SessionPolicy"
+        },
+        "result": {
+          "$ref": "#/$defs/SessionLimitPreview"
+        }
+      },
       "a2aClient/setEnabled": {
         "params": {
           "$ref": "#/$defs/FlagParams"
@@ -7293,6 +7301,14 @@
       "required": [
         "recentTurns"
       ]
+    },
+    "SessionLimitPreview": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "integer"
+        }
+      }
     },
     "SessionPolicy": {
       "type": "object",
