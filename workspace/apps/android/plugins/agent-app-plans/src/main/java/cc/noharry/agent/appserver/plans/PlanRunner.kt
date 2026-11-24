@@ -51,6 +51,7 @@ internal object PlanRunner {
     var zone: () -> ZoneId = ZoneId::systemDefault
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
         Log.w(TAG, "plan runner failed: ${error.javaClass.simpleName}")
+        reportFailure("plan runner", error)
     })
     private val lock = kotlinx.coroutines.sync.Mutex()
     private val effectLock = kotlinx.coroutines.sync.Mutex()
@@ -225,6 +226,17 @@ internal object PlanRunner {
         try { block() } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             Log.w(TAG, "$what failed: ${error.javaClass.simpleName}")
+            reportFailure(what, error)
+        }
+    }
+
+    /** A plan's background work failed (the storage full, say): shown on the conversation on screen, not only logged. */
+    internal fun reportFailure(what: String, error: Throwable) {
+        val target = plugin ?: return
+        try {
+            target.reportFailure("plans $what", error)
+        } catch (failure: Exception) {
+            Log.w(TAG, "could not show a failure: ${failure.javaClass.simpleName}")
         }
     }
 
@@ -257,6 +269,7 @@ class PlanAlarmReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
             Log.w(TAG, "plan alarm failed: ${error.javaClass.simpleName}")
+            PlanRunner.reportFailure("alarm", error)
         }).launch {
             try { PlanRunner.check(context) } finally { pending.finish() }
         }

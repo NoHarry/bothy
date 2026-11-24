@@ -8,6 +8,7 @@ import cc.noharry.agent.appserver.protocol.client.ServerClient
 import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
 import cc.noharry.agent.appserver.protocol.jsonrpc.RequestMethod
+import cc.noharry.bothy.app.R
 import cc.noharry.bothy.server.server.BothyServer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
@@ -27,6 +28,7 @@ internal class FrontEndClient(
     name: String,
     capabilities: ClientCapabilities = ClientCapabilities(),
 ) : ServerSender {
+    private val app = context.applicationContext
     private val errors = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
         android.util.Log.w("FrontEndClient", "client $name coroutine failed: ${error.javaClass.simpleName}", error)
     }
@@ -41,7 +43,7 @@ internal class FrontEndClient(
         onError = { error -> Log.w(TAG, "$name: ${error.message}") },
     )
 
-    val state: ServerState get() = client.state.value
+    val state: ServerState get() = StorageFailures.worded(client.state.value, app.getString(R.string.storage_full))
 
     /** Completed once the handshake is done: a request sent before waits for it, as the server would refuse it. */
     private val ready = CompletableDeferred<Unit>()
@@ -56,7 +58,8 @@ internal class FrontEndClient(
                 return@launch
             }
             ready.complete(Unit)
-            client.state.collect(onState)
+            // A storage failure's error rows are worded for the person, on every screen alike.
+            client.state.collect { onState(StorageFailures.worded(it, app.getString(R.string.storage_full))) }
         }
     }
 
@@ -72,6 +75,7 @@ internal class FrontEndClient(
                 client.request(method, params)
             } catch (refused: JsonRpcException) {
                 Log.w(TAG, "${method.name} refused: ${refused.message}")
+                if (StorageFailures.isStorageRefusal(refused)) StorageFailures.show(app)
                 onRefused(refused)
                 return@launch
             }

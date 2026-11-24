@@ -59,4 +59,35 @@ class PlanBackgroundFailureTest {
         requireNotNull(notify).invoke()
         assertTrue(PlanRunner.loadPlans().isEmpty())
     }
+
+    @Test fun aRefreshTheStorageRefusesIsReportedForTheScreenNotOnlyLogged() = runBlocking {
+        host.startAll()
+        val reported = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Throwable>>()
+        val full = java.io.IOException("write failed: ENOSPC (No space left on device)")
+        val reject = AtomicBoolean()
+        var notify: (() -> Unit)? = null
+        val facts = object : PluginFacts by ctx.facts {
+            override fun <S : Any> projection(projection: LogProjection<S>): FactView<S> {
+                val base = ctx.facts.projection(projection)
+                return object : FactView<S> by base {
+                    override suspend fun host(): S = if (reject.compareAndSet(true, false)) throw full else base.host()
+                    override fun follow(listener: (String?, S) -> Unit): AutoCloseable {
+                        notify = { listener(null, projection.initial()) }
+                        return AutoCloseable {}
+                    }
+                }
+            }
+        }
+        PlanRunner.start(object : PluginContext by ctx {
+            override val facts = facts
+            override fun reportFailure(where: String, error: Throwable) { reported += where to error }
+        })
+        PlanRunner.loadPlans()
+        withTimeout(5000) { while (reported.isEmpty()) {
+            reject.set(true)
+            requireNotNull(notify).invoke()
+            delay(10)
+        } }
+        assertEquals("plans refresh" to full, reported.first())
+    }
 }
