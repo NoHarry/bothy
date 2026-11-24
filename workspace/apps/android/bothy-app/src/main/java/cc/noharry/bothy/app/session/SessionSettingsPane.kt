@@ -11,6 +11,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -21,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import cc.noharry.agent.appserver.protocol.SessionPolicy
 import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.bothy.app.R
+import cc.noharry.bothy.app.console.BothyAlertDialog
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.console.ConsoleType
@@ -29,27 +33,27 @@ import cc.noharry.bothy.app.console.SettingsGroup
 import cc.noharry.bothy.app.console.color
 import cc.noharry.bothy.app.console.switchColors
 
-/** 设置 → 通用 → 会话: when a wake starts a new conversation, and how many are kept ([SessionPolicy]). */
+/**
+ * 设置 → 通用 → 会话: when a wake starts a new conversation, and whether their number is limited ([SessionPolicy]).
+ * Nothing is deleted for their number until the person turns the limit on; a setting that would delete some asks first.
+ */
 @Composable
 internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
     val policy = state.preferences.sessionPolicy
-    fun save(next: SessionPolicy) = actions.setSessionPolicy(next)
+    var pending by remember { mutableStateOf<SessionPolicy?>(null) }
+    fun save(next: SessionPolicy) {
+        val deleted = sessionsDeletedBy(next, state)
+        if (deleted > sessionsDeletedBy(policy, state)) pending = next else actions.setSessionPolicy(next)
+    }
     SettingsGroup(
         title = stringResource(R.string.session_settings_title),
         subtitle = stringResource(R.string.session_settings_subtitle),
     ) {
-        Row(Modifier.fillMaxWidth().padding(Dimens.spaceSm), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.session_every_wake), style = ConsoleType.body, color = ConsoleColors.text)
-                val note = if (policy.everyWake) R.string.session_every_wake_on else R.string.session_every_wake_off
-                Text(
-                    stringResource(note),
-                    style = ConsoleType.meta,
-                    color = ConsoleColors.muted,
-                )
-            }
-            Switch(checked = policy.everyWake, onCheckedChange = { save(policy.copy(everyWake = it)) }, colors = switchColors())
-        }
+        SessionSwitchRow(
+            title = stringResource(R.string.session_every_wake),
+            note = stringResource(if (policy.everyWake) R.string.session_every_wake_on else R.string.session_every_wake_off),
+            checked = policy.everyWake,
+        ) { save(policy.copy(everyWake = it)) }
         SessionDivider()
         SessionStepperRow(
             title = stringResource(R.string.session_idle_title),
@@ -59,14 +63,70 @@ internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
             onStep = { up -> save(policy.copy(idleMinutes = stepped(policy.idleMinutes, IDLE_MINUTE_STEPS, up))) },
         )
         SessionDivider()
-        SessionStepperRow(
-            title = stringResource(R.string.session_max_title),
-            note = stringResource(R.string.session_max_note),
-            value = pluralStringResource(R.plurals.session_count, policy.maxSessions, policy.maxSessions),
-            enabled = true,
-            onStep = { up -> save(policy.copy(maxSessions = stepped(policy.maxSessions, SESSION_COUNT_STEPS, up))) },
+        SessionLimitRows(policy, sessionsDeletedBy(policy, state), ::save)
+    }
+    pending?.let { next ->
+        LimitConfirmDialog(
+            count = sessionsDeletedBy(next, state),
+            onDismiss = { pending = null },
+            onConfirm = { pending = null; actions.setSessionPolicy(next) },
         )
     }
+}
+
+/** The limit's switch, then its number, with how many it deletes at the next new session while it is on. */
+@Composable
+private fun SessionLimitRows(policy: SessionPolicy, deleted: Int, save: (SessionPolicy) -> Unit) {
+    SessionSwitchRow(
+        title = stringResource(R.string.session_limit_title),
+        note = stringResource(if (policy.limitSessions) R.string.session_limit_on else R.string.session_limit_off),
+        checked = policy.limitSessions,
+    ) { save(policy.copy(limitSessions = it)) }
+    SessionDivider()
+    SessionStepperRow(
+        title = stringResource(R.string.session_max_title),
+        note = if (!policy.limitSessions) stringResource(R.string.session_max_unused)
+        else if (deleted > 0) pluralStringResource(R.plurals.session_limit_deletes, deleted, deleted)
+        else stringResource(R.string.session_max_note),
+        value = pluralStringResource(R.plurals.session_count, policy.maxSessions, policy.maxSessions),
+        enabled = policy.limitSessions,
+        onStep = { up -> save(policy.copy(maxSessions = stepped(policy.maxSessions, SESSION_COUNT_STEPS, up))) },
+    )
+}
+
+@Composable
+private fun SessionSwitchRow(title: String, note: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(Dimens.spaceSm), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = ConsoleType.body, color = ConsoleColors.text)
+            Text(note, style = ConsoleType.meta, color = ConsoleColors.muted)
+        }
+        Switch(checked = checked, onCheckedChange = onChange, colors = switchColors())
+    }
+}
+
+@Composable
+private fun LimitConfirmDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    BothyAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(pluralStringResource(R.plurals.session_limit_confirm_title, count, count)) },
+        text = { Text(pluralStringResource(R.plurals.session_limit_confirm_text, count, count)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.session_limit_confirm), color = ConsoleColors.danger) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+/**
+ * How many of [state]'s conversations [policy] deletes the next time one starts: those with turns past the newest
+ * [SessionPolicy.maxSessions], but the selected one and those running, which the server keeps. None without the limit.
+ */
+internal fun sessionsDeletedBy(policy: SessionPolicy, state: ServerState): Int {
+    if (!policy.limitSessions) return 0
+    val kept = setOf(state.activeSessionId) + state.runningThreads.keys
+    return state.sessions.filter { it.turnCount > 0 }.sortedByDescending { it.updatedAtEpochMillis }
+        .drop(policy.bounded().maxSessions).count { it.sessionId !in kept }
 }
 
 @Composable

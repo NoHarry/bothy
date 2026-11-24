@@ -11,7 +11,7 @@
     <string name="session_clear_all">Clear all</string>
     <string name="session_delete">Delete session</string>
     <string name="session_settings_title">Sessions</string>
-    <string name="session_settings_subtitle">When a wake starts a new session, and how many are kept</string>
+    <string name="session_settings_subtitle">When a wake starts a new session, and whether their number is limited</string>
     <string name="session_every_wake">New session on every wake</string>
     <string name="session_every_wake_on">On: every wake starts a new session instead of continuing the last one (except sessions whose background tasks haven\'t reported back)</string>
     <string name="session_every_wake_off">Off: a wake starts a new session only after a quiet spell; before that the conversation goes on, so \"a bit higher\" still follows on</string>
@@ -22,8 +22,25 @@
         <item quantity="one">%1$d minute</item>
         <item quantity="other">%1$d minutes</item>
     </plurals>
+    <string name="session_limit_title">Limit how many sessions are kept</string>
+    <string name="session_limit_off">Off: no session is ever deleted for how many there are</string>
+    <string name="session_limit_on">On: past the number below, starting a new session deletes the least recently used ones</string>
     <string name="session_max_title">Sessions kept at most</string>
-    <string name="session_max_note">Beyond this, starting a new session deletes the least recently used ones with their records and generated pictures; sessions running or waiting on background tasks are kept</string>
+    <string name="session_max_unused">Used only once the limit is on</string>
+    <string name="session_max_note">Beyond this, starting a new session deletes the least recently used ones with their records and generated pictures; the open session and sessions running or waiting on background tasks are kept</string>
+    <plurals name="session_limit_deletes">
+        <item quantity="one">%1$d session is past this limit: it is deleted, with its records and generated pictures, the next time a session starts</item>
+        <item quantity="other">%1$d sessions are past this limit: they are deleted, with their records and generated pictures, the next time a session starts</item>
+    </plurals>
+    <plurals name="session_limit_confirm_title">
+        <item quantity="one">Delete %1$d session?</item>
+        <item quantity="other">Delete %1$d sessions?</item>
+    </plurals>
+    <plurals name="session_limit_confirm_text">
+        <item quantity="one">With this limit, your least recently used session (%1$d) is deleted, with its records and generated pictures, the next time a session starts. It cannot be brought back.</item>
+        <item quantity="other">With this limit, your %1$d least recently used sessions are deleted, with their records and generated pictures, the next time a session starts. They cannot be brought back.</item>
+    </plurals>
+    <string name="session_limit_confirm">Set the limit</string>
     <plurals name="session_count">
         <item quantity="one">%1$d session</item>
         <item quantity="other">%1$d sessions</item>
