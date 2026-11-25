@@ -45,4 +45,5 @@
         <item quantity="one">%1$d session</item>
         <item quantity="other">%1$d sessions</item>
     </plurals>
+    <string name="sessions_loading">Loading conversations…</string>
 </resources>

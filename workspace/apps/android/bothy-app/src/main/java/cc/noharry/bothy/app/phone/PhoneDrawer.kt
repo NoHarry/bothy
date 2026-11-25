@@ -150,7 +150,7 @@ internal fun PhoneDrawer(state: ServerState, open: Boolean, showA2a: Boolean, ac
         Spacer(Modifier.height(12.dp))
         DrawerMenu(state, showA2a, onGo)
         Box(Modifier.padding(horizontal = 8.dp, vertical = 12.dp).fillMaxWidth().height(1.dp).background(ConsoleColors.borderSubtle))
-        if (grouped.isEmpty()) DrawerEmpty(Modifier.weight(1f)) else LazyColumn(Modifier.weight(1f)) {
+        if (grouped.isEmpty() && !state.sessionsLoading) DrawerEmpty(Modifier.weight(1f)) else LazyColumn(Modifier.weight(1f)) {
             grouped.forEach { (day, rows) ->
                 item(key = "day-$day") { DrawerSection(stringResource(day.label)) }
                 items(rows, key = { it.sessionId }) { session ->
@@ -161,6 +161,8 @@ internal fun PhoneDrawer(state: ServerState, open: Boolean, showA2a: Boolean, ac
                     }
                 }
             }
+            // The server reads the conversations newest first after a start; the rest are on their way.
+            if (state.sessionsLoading) item(key = "loading") { DrawerLoading() }
         }
         DrawerFoot(state)
     }
@@ -268,6 +270,14 @@ private fun SessionRow(session: SessionSummary, selected: Boolean, dot: Color?, 
 }
 
 /** No session has started yet. */
+@Composable
+private fun DrawerLoading() {
+    Text(
+        stringResource(R.string.sessions_loading), style = PhoneType.small, color = ConsoleColors.muted,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+    )
+}
+
 @Composable
 private fun DrawerEmpty(modifier: Modifier) {
     val colors = ConsoleColors

@@ -117,6 +117,10 @@ internal fun SessionPane(
                         onDelete = { actions.deleteSession(session.sessionId) },
                     )
                 }
+                // The server reads the conversations newest first after a start; the rest are on their way.
+                if (state.sessionsLoading) item(key = "loading") {
+                    Text(stringResource(R.string.sessions_loading), style = ConsoleType.meta, color = ConsoleColors.muted)
+                }
             }
         }
         Spacer(Modifier.height(Dimens.spaceSm))

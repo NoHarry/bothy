@@ -40,4 +40,5 @@
     <plurals name="session_count">
         <item quantity="other">%1$d 个</item>
     </plurals>
+    <string name="sessions_loading">正在载入对话…</string>
 </resources>
