@@ -60,6 +60,28 @@ class PlanBackgroundFailureTest {
         assertTrue(PlanRunner.loadPlans().isEmpty())
     }
 
+    @Test fun aPlanTheStorageRefusesIsAnsweredAsAStorageFailureNotAsNotSaved() = runBlocking {
+        host.startAll()
+        val full = IllegalStateException("STORAGE_FAILED: the log could not be written or read. The log could not be committed.")
+        val facts = object : PluginFacts by ctx.facts {
+            override suspend fun append(threadId: String?, kind: String, body: kotlinx.serialization.json.JsonObject, key: String?): Long = throw full
+        }
+        PlanRunner.start(object : PluginContext by ctx { override val facts = facts })
+        val routes = HashMap<String, suspend (Any?) -> Any?>()
+        val table = object : RouteTable {
+            @Suppress("UNCHECKED_CAST")
+            override fun <P, R> on(method: cc.noharry.agent.appserver.protocol.jsonrpc.RequestMethod<P, R>, block: suspend (P) -> R) {
+                routes[method.name] = { params -> block(params as P) }
+            }
+        }
+        with(planRoutes(app)) { table.install() }
+        val draft = cc.noharry.agent.appserver.protocol.PlanDraft(
+            "tea", "tea time", trigger = cc.noharry.agent.appserver.protocol.PlanTrigger.Once(System.currentTimeMillis() + 3_600_000),
+        )
+        val answer = runCatching { routes.getValue(cc.noharry.agent.appserver.protocol.FeatureRequests.PLAN_CREATE.name).invoke(draft) }
+        assertTrue("answered as a storage failure, not ${answer.getOrNull()}", answer.exceptionOrNull()?.let(::isStorageFailure) == true)
+    }
+
     @Test fun aRefreshTheStorageRefusesIsReportedForTheScreenNotOnlyLogged() = runBlocking {
         host.startAll()
         val reported = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Throwable>>()

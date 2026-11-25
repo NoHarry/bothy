@@ -7,6 +7,7 @@ import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FindingCode
 import cc.noharry.agent.appserver.protocol.SaveResult
 import cc.noharry.agent.appserver.server.RouteModule
+import cc.noharry.agent.appserver.server.isStorageFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -20,6 +21,8 @@ fun planRoutes(context: Context): RouteModule {
         on(FeatureRequests.PLAN_DELETE) { params -> withContext(Dispatchers.IO) { PlanRunner.delete(app, params.id); Empty } }
         on(FeatureRequests.PLAN_CREATE) { draft ->
             val refused = withContext(Dispatchers.IO) { PlanRunner.create(app, draft).exceptionOrNull() }
+            // A plan the full storage refused says so: answered STORAGE_FAILED, which the app words, not "not saved" (N5).
+            if (refused != null && isStorageFailure(refused)) throw refused
             SaveResult(refused?.let { Finding(FindingCode.PLANS_PROBLEM_NOT_SAVED.name) })
         }
     }
