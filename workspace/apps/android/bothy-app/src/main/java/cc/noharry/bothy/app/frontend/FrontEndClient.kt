@@ -43,7 +43,7 @@ internal class FrontEndClient(
         onError = { error -> Log.w(TAG, "$name: ${error.message}") },
     )
 
-    val state: ServerState get() = StorageFailures.worded(client.state.value, app.getString(R.string.storage_full))
+    val state: ServerState get() = StorageFailures.worded(client.state.value, StorageFailures.words(app))
 
     /** Completed once the handshake is done: a request sent before waits for it, as the server would refuse it. */
     private val ready = CompletableDeferred<Unit>()
@@ -59,7 +59,7 @@ internal class FrontEndClient(
             }
             ready.complete(Unit)
             // A storage failure's error rows are worded for the person, on every screen alike.
-            client.state.collect { onState(StorageFailures.worded(it, app.getString(R.string.storage_full))) }
+            client.state.collect { onState(StorageFailures.worded(it, StorageFailures.words(app))) }
         }
     }
 

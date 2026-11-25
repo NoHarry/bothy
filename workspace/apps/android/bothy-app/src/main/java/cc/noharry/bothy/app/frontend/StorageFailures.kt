@@ -19,31 +19,56 @@ internal object StorageFailures {
     /** An error row's text starting with the code, after its title at most ("Runtime: STORAGE_FAILED: …"). */
     private val CODED_ROW = Regex("""^(?:[^:\n]{1,80}: )?STORAGE_FAILED\b""")
 
-    fun isStorageRow(item: ConversationItem): Boolean =
-        item is ConversationItem.MessageItem && item.role == TranscriptRole.ERROR && CODED_ROW.containsMatchIn(item.content)
+    /** The log's own note on a turn whose end it never got ("PROCESS_ENDED: The app stopped before the turn ended."). */
+    private val PROCESS_ENDED_ROW = Regex("""^(?:[^:\n]{1,80}: )?PROCESS_ENDED\b""")
+
+    /** What a client says for the rows it words: the storage, and a turn the app did not see end. */
+    class Words(val storage: String, val processEnded: String)
+
+    fun isStorageRow(item: ConversationItem): Boolean = isError(item, CODED_ROW)
+
+    private fun isProcessEndedRow(item: ConversationItem): Boolean = isError(item, PROCESS_ENDED_ROW)
+
+    private fun isError(item: ConversationItem, code: Regex): Boolean =
+        item is ConversationItem.MessageItem && item.role == TranscriptRole.ERROR && code.containsMatchIn(item.content)
 
     fun isStorageRefusal(refused: JsonRpcException): Boolean = refused.code == JsonRpcErrorCodes.STORAGE_FAILED
 
-    /** [state] with its storage rows, the selected thread's and the followed ones', worded as [words]. */
-    fun worded(state: ServerState, words: String): ServerState {
-        val threads = state.threads.takeIf { all -> all.values.any { items -> items.any(::isStorageRow) } }
-        if (threads == null && state.items.none(::isStorageRow)) return state
+    /** [state] with its storage and ended-turn rows, the selected thread's and the followed ones', worded as [words]. */
+    fun worded(state: ServerState, words: Words): ServerState {
+        val threads = state.threads.takeIf { all -> all.values.any(::needsWords) }
+        if (threads == null && !needsWords(state.items)) return state
         return state.copy(
             items = wordedItems(state.items, words),
             threads = threads?.mapValues { (_, items) -> wordedItems(items, words) } ?: state.threads,
         )
     }
 
-    /** [items] turn by turn, each turn's storage rows shown once: a full disk puts the turn's own there and each plugin's (N4). */
-    internal fun wordedItems(items: List<ConversationItem>, words: String): List<ConversationItem> {
+    private fun needsWords(items: List<ConversationItem>): Boolean = items.any { isStorageRow(it) || isProcessEndedRow(it) }
+
+    /**
+     * [items] turn by turn. A turn's storage rows show once (a full disk puts the turn's own there and each plugin's,
+     * N4). Its "PROCESS_ENDED" row says the storage words when the turn had a storage failure, as the app did not stop
+     * (N3); otherwise [Words.processEnded], in the person's language, not the log's English and code.
+     */
+    internal fun wordedItems(items: List<ConversationItem>, words: Words): List<ConversationItem> {
         val out = ArrayList<ConversationItem>(items.size)
-        var said = false
-        items.forEach { item ->
-            if (item.isTurnStart) said = false
-            when {
-                !isStorageRow(item) -> out += item
-                !said -> out += (item as ConversationItem.MessageItem).copy(content = words).also { said = true }
+        var start = 0
+        while (start < items.size) {
+            var end = start + 1
+            while (end < items.size && !items[end].isTurnStart) end++
+            val turn = items.subList(start, end)
+            val storage = turn.any(::isStorageRow)
+            var said = false
+            turn.forEach { item ->
+                when {
+                    isStorageRow(item) || storage && isProcessEndedRow(item) ->
+                        if (!said) out += (item as ConversationItem.MessageItem).copy(content = words.storage).also { said = true }
+                    isProcessEndedRow(item) -> out += (item as ConversationItem.MessageItem).copy(content = words.processEnded)
+                    else -> out += item
+                }
             }
+            start = end
         }
         return out
     }
@@ -52,4 +77,7 @@ internal object StorageFailures {
     fun show(context: Context) {
         Toast.makeText(context, context.getString(R.string.storage_full), Toast.LENGTH_LONG).show()
     }
+
+    /** The words [context]'s language gives. */
+    fun words(context: Context): Words = Words(context.getString(R.string.storage_full), context.getString(R.string.turn_process_ended))
 }
