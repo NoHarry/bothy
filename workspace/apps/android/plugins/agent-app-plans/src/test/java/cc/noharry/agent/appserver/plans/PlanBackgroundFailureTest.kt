@@ -41,8 +41,9 @@ class PlanBackgroundFailureTest {
                         if (reject.compareAndSet(true, false)) throw java.io.IOException("fixture store closing")
                         return base.host()
                     }
-                    override fun follow(listener: (String?, S) -> Unit): AutoCloseable {
-                        notify = { listener(null, projection.initial()) }
+                    // The plans follow the host stream alone.
+                    override fun followHost(listener: (S) -> Unit): AutoCloseable {
+                        notify = { listener(projection.initial()) }
                         return AutoCloseable {}
                     }
                 }
@@ -95,8 +96,9 @@ class PlanBackgroundFailureTest {
                 val base = ctx.facts.projection(projection)
                 return object : FactView<S> by base {
                     override suspend fun host(): S = if (reject.compareAndSet(true, false)) throw full else base.host()
-                    override fun follow(listener: (String?, S) -> Unit): AutoCloseable {
-                        notify = { listener(null, projection.initial()) }
+                    // The plans follow the host stream alone.
+                    override fun followHost(listener: (S) -> Unit): AutoCloseable {
+                        notify = { listener(projection.initial()) }
                         return AutoCloseable {}
                     }
                 }

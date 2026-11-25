@@ -151,7 +151,8 @@ internal object A2aDelegations : A2aDelegationSink {
     private suspend fun initialize(owned: Host) {
         while (owned.scope.isActive && host === owned) {
             try {
-                if (owned.following == null) owned.following = owned.journal.view.follow { thread, _ -> if (thread == null) owned.updates.trySend(Unit) }
+                // The journal is on the host stream alone: no conversation is read for it.
+                if (owned.following == null) owned.following = owned.journal.view.followHost { owned.updates.trySend(Unit) }
                 refreshView(owned)
                 owned.ready.complete(Unit)
                 resume(owned)

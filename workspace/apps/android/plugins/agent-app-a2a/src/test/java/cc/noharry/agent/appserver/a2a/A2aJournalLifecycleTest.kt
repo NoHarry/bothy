@@ -117,6 +117,25 @@ class A2aJournalLifecycleTest {
         withTimeout(8000) { track.await(); polled.await() }
         assertTrue("A stale startup recovery must not close the newly tracked round", journal.read().entries.getValue(task.taskId).open)
     }
+    @Test fun theJournalFollowsTheHostStreamAloneSoNoConversationIsReadForIt() = runBlocking {
+        // Q9: the journal is on the host stream; following every log read each conversation at a start and a turn.
+        capture()
+        val everyLog = AtomicInteger()
+        val hostAlone = CompletableDeferred<Unit>()
+        val facts = object : PluginFacts by ctx.facts {
+            override fun <S : Any> projection(projection: LogProjection<S>): FactView<S> {
+                val base = ctx.facts.projection(projection)
+                return object : FactView<S> by base {
+                    override fun follow(listener: (String?, S) -> Unit): AutoCloseable { everyLog.incrementAndGet(); return base.follow(listener) }
+                    override fun followHost(listener: (S) -> Unit): AutoCloseable { hostAlone.complete(Unit); return base.followHost(listener) }
+                }
+            }
+        }
+        A2aDelegations.start(object : PluginContext by ctx { override val facts = facts })
+        withTimeout(5000) { hostAlone.await() }
+        assertEquals("no follower of every log", 0, everyLog.get())
+    }
+
     @Test fun cancellationDuringInitialJournalCommitCannotLeaveANewPollerBehind() = runBlocking {
         capture()
         val entered = CompletableDeferred<Unit>()

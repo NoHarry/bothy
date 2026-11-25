@@ -65,8 +65,9 @@ internal object PlanRunner {
         val target = PlanLedger(ctx.facts, File(ctx.app.filesDir, PLAN_FILE))
         ledger = target
         plugin = ctx
-        val subscription = target.view.follow { thread, _ ->
-            if (thread == null) scope.launch { backgroundFailure("refresh") {
+        // The plans are on the host stream alone: no conversation is read for them.
+        val subscription = target.view.followHost {
+            scope.launch { backgroundFailure("refresh") {
                 lock.withLock {
                     if (plugin === ctx) settle(ctx.app, target.load(), target)
                 }
