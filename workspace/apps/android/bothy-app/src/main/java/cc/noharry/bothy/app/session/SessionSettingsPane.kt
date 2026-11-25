@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cc.noharry.agent.appserver.protocol.SessionLimitPreview
 import cc.noharry.agent.appserver.protocol.SessionPolicy
 import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.bothy.app.R
@@ -41,11 +42,12 @@ import cc.noharry.bothy.app.console.switchColors
 @Composable
 internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
     val policy = state.preferences.sessionPolicy
-    var pending by remember { mutableStateOf<Pair<SessionPolicy, List<String>>?>(null) }
+    var pending by remember { mutableStateOf<Pair<SessionPolicy, SessionLimitPreview>?>(null) }
     fun save(next: SessionPolicy) {
         if (!tightens(policy, next)) return actions.setSessionPolicy(next)
-        // The dialog counts what the server listed, and the confirmation deletes exactly those (P2).
-        actions.previewSessionLimit(next) { ids -> if (ids.isNotEmpty()) pending = next to ids else actions.setSessionPolicy(next) }
+        // The dialog counts what the server listed, and the confirmation deletes exactly those (P2). A limit turned on
+        // or lowered is only ever confirmed, even with nothing to delete now (a plain save of it is refused, Q2).
+        actions.previewSessionLimit(next) { preview -> if (preview.ids.isNotEmpty()) pending = next to preview else actions.confirmSessionLimit(next, preview) }
     }
     SettingsGroup(
         title = stringResource(R.string.session_settings_title),
@@ -67,12 +69,12 @@ internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
         SessionDivider()
         SessionLimitRows(policy, sessionsDeletedBy(policy, state), ::save)
     }
-    pending?.let { (next, ids) ->
+    pending?.let { (next, preview) ->
         LimitConfirmDialog(
-            count = ids.size,
+            count = preview.ids.size,
             limit = next.bounded().maxSessions,
             onDismiss = { pending = null },
-            onConfirm = { pending = null; actions.confirmSessionLimit(next, ids) },
+            onConfirm = { pending = null; actions.confirmSessionLimit(next, preview) },
         )
     }
 }

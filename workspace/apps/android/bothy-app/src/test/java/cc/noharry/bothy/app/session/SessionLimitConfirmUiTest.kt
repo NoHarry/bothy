@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.appserver.protocol.Preferences
+import cc.noharry.agent.appserver.protocol.SessionLimitPreview
 import cc.noharry.agent.appserver.protocol.SessionPolicy
 import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.bothy.app.R
@@ -33,14 +34,15 @@ class SessionLimitConfirmUiTest {
     val compose = createComposeRule()
     private val app: Application = ApplicationProvider.getApplicationContext()
     private val saved = mutableListOf<SessionPolicy>()
-    private val confirmed = mutableListOf<Pair<SessionPolicy, List<String>>>()
+    private val confirmed = mutableListOf<Pair<SessionPolicy, SessionLimitPreview>>()
     private val listed = listOf("limit-1", "limit-2")
+    private var preview = SessionLimitPreview(listed.size, listed, token = "preview-token")
 
     private fun show(policy: SessionPolicy) {
         val actions = RecordedActions().actions.copy(
             setSessionPolicy = { saved += it },
-            previewSessionLimit = { _, answer -> answer(listed) },
-            confirmSessionLimit = { next, ids -> confirmed += next to ids },
+            previewSessionLimit = { _, answer -> answer(preview) },
+            confirmSessionLimit = { next, previewed -> confirmed += next to previewed },
         )
         val state = ServerState(connected = true, preferences = Preferences(sessionPolicy = policy))
         compose.setContent {
@@ -60,7 +62,7 @@ class SessionLimitConfirmUiTest {
         compose.onNodeWithText(app.resources.getQuantityString(R.plurals.session_limit_confirm_title, 2, 2)).assertExists()
         compose.onNodeWithText(app.getString(R.string.session_limit_confirm)).performClick()
         compose.waitForIdle()
-        assertEquals(listOf(SessionPolicy(maxSessions = 20, limitSessions = true) to listed), confirmed.toList())
+        assertEquals(listOf(SessionPolicy(maxSessions = 20, limitSessions = true) to preview), confirmed.toList())
         assertEquals("confirmed through the confirmation, not a plain save", emptyList<SessionPolicy>(), saved.toList())
     }
 
@@ -79,6 +81,17 @@ class SessionLimitConfirmUiTest {
         compose.onAllNodes(isToggleable())[0].performClick()
         compose.waitForIdle()
         assertEquals(listOf(SessionPolicy(everyWake = true, maxSessions = 20, limitSessions = true)), saved.toList())
-        assertEquals(emptyList<Pair<SessionPolicy, List<String>>>(), confirmed.toList())
+        assertEquals(emptyList<Pair<SessionPolicy, SessionLimitPreview>>(), confirmed.toList())
+    }
+
+    @Test
+    fun aLimitWithNothingToDeleteNowIsStillConfirmedNotSaved() {
+        // Q2: a plain save of a limit turned on is refused by the server, so even an empty preview is confirmed.
+        preview = SessionLimitPreview(token = "empty-preview")
+        show(SessionPolicy(maxSessions = 20))
+        compose.onAllNodes(isToggleable())[1].performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(SessionPolicy(maxSessions = 20, limitSessions = true) to preview), confirmed.toList())
+        assertEquals(emptyList<SessionPolicy>(), saved.toList())
     }
 }

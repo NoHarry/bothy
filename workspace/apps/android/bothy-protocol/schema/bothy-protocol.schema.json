@@ -7324,6 +7324,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "token": {
+          "type": "string"
         }
       },
       "required": [
@@ -7341,6 +7344,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "token": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "integer"
         }
       }
     },

@@ -1483,11 +1483,14 @@ export interface SessionBoardState {
 export interface SessionLimitConfirm {
   policy: SessionPolicy;
   ids?: Array<string>;
+  token?: string;
 }
 
 export interface SessionLimitPreview {
   deleted?: number;
   ids?: Array<string>;
+  token?: string;
+  skipped?: number;
 }
 
 export interface SessionPolicy {

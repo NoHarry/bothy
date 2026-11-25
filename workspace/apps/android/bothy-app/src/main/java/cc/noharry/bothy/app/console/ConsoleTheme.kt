@@ -38,6 +38,7 @@ import cc.noharry.agent.appserver.protocol.ModelProvider
 import cc.noharry.agent.appserver.protocol.ProviderCreateParams
 import cc.noharry.agent.appserver.protocol.ProviderEditState
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
+import cc.noharry.agent.appserver.protocol.SessionLimitPreview
 import cc.noharry.agent.appserver.protocol.SessionPolicy
 import cc.noharry.agent.appserver.protocol.UserQuestion
 import cc.noharry.agent.appserver.protocol.foldedByDefault
@@ -347,9 +348,9 @@ internal data class ConsoleActions(
     /** 设置 → 通用 → 会话. */
     val setSessionPolicy: (SessionPolicy) -> Unit = {},
     /** The conversations a limit deletes if confirmed now, as the server lists them; answered on the main thread. */
-    val previewSessionLimit: (SessionPolicy, (List<String>) -> Unit) -> Unit = { _, _ -> },
-    /** Saves a confirmed limit and deletes what its preview listed, and nothing else. */
-    val confirmSessionLimit: (SessionPolicy, List<String>) -> Unit = { _, _ -> },
+    val previewSessionLimit: (SessionPolicy, (SessionLimitPreview) -> Unit) -> Unit = { _, _ -> },
+    /** Saves a confirmed limit and deletes what its preview listed, and nothing else; the preview's token goes with it. */
+    val confirmSessionLimit: (SessionPolicy, SessionLimitPreview) -> Unit = { _, _ -> },
     /** Prepend an older page to the named thread; completion is false when the person may retry. */
     val loadOlder: (String, Long, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) },
 )
