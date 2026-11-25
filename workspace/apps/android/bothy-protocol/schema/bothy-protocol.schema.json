@@ -7042,6 +7042,9 @@
           "items": {
             "$ref": "#/$defs/StateSection"
           }
+        },
+        "threadsLoading": {
+          "type": "boolean"
         }
       }
     },
@@ -8413,6 +8416,9 @@
         },
         "activeThreadId": {
           "type": "string"
+        },
+        "loading": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -8431,6 +8437,9 @@
         },
         "activeThreadId": {
           "type": "string"
+        },
+        "loading": {
+          "type": "boolean"
         }
       },
       "required": [

@@ -1415,6 +1415,7 @@ export interface ServerSnapshot {
   activeThreadId?: string;
   thread?: ThreadSnapshot;
   sections?: Array<StateSection>;
+  threadsLoading?: boolean;
 }
 
 export interface ServiceBalanceParams {
@@ -1746,11 +1747,13 @@ export interface ThreadIdParams {
 export interface ThreadListChanged {
   threads: Array<SessionSummary>;
   activeThreadId: string;
+  loading?: boolean;
 }
 
 export interface ThreadListResult {
   threads: Array<SessionSummary>;
   activeThreadId: string;
+  loading?: boolean;
 }
 
 export interface ThreadReadOlderParams {
