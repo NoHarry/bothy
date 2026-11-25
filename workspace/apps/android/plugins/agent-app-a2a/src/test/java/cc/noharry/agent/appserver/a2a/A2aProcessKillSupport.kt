@@ -17,6 +17,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -203,11 +204,15 @@ class A2aProcessWorkload {
             onMain { client.close() }
             A2aDelegations.stop(); scope.cancel(); AppServerTesting.reset()
         }
-        File(root, "ready").writeText("recover")
+        val marker = File(root, "ready.tmp")
+        marker.writeText("recover")
+        Files.move(marker.toPath(), File(root, "ready").toPath(), ATOMIC_MOVE)
     }
 
     private suspend fun boundary(): Nothing {
-        FileOutputStream(File(root, "ready")).use { it.write("produce".toByteArray()); it.fd.sync() }
+        val marker = File(root, "ready.tmp")
+        FileOutputStream(marker).use { it.write("produce".toByteArray()); it.fd.sync() }
+        Files.move(marker.toPath(), File(root, "ready").toPath(), ATOMIC_MOVE)
         awaitCancellation()
     }
     private suspend fun events() = withStore { it.hostLog.events() }
