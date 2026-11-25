@@ -15,6 +15,8 @@ import org.junit.Test
 class StorageFailuresTest {
     private val words = "存储空间不足，请清理后重试"
     private fun error(id: Long, text: String) = ConversationItem.MessageItem(id, TranscriptRole.ERROR, text)
+    private fun asked(id: Long) = ConversationItem.TurnHeader(id, "You", "q$id", "q$id")
+    private fun shown(items: List<ConversationItem>) = items.map { (it as? ConversationItem.MessageItem)?.content ?: (it as ConversationItem.TurnHeader).fullText }
 
     @Test fun errorRowsCarryingTheCodeAreWordedAndOthersStayAsTheyAre() {
         val coded = listOf(
@@ -29,9 +31,22 @@ class StorageFailuresTest {
         )
         val state = ServerState(items = coded + others, threads = mapOf("other" to listOf(error(7, "STORAGE_FAILED: x"), others[0])))
         val shown = StorageFailures.worded(state, words)
-        assertEquals(List(3) { words }, shown.items.take(3).map { (it as ConversationItem.MessageItem).content })
-        assertEquals(others, shown.items.drop(3))
+        // One storage failure shows once in its turn: the three coded rows read as one (N4).
+        assertEquals(listOf(words), shown.items.take(1).map { (it as ConversationItem.MessageItem).content })
+        assertEquals(others, shown.items.drop(1))
         assertEquals(listOf(words, others[0].content), shown.threads.getValue("other").map { (it as ConversationItem.MessageItem).content })
+    }
+
+    @Test fun eachTurnSaysItsStorageFailureOnce() {
+        val items = listOf(
+            asked(1),
+            error(2, "STORAGE_FAILED: Plugin cards: the device's storage would not take the write."),
+            error(3, "STORAGE_FAILED: The turn could not be logged."),
+            error(4, "STORAGE_FAILED: Plugin plans: the device's storage would not take the write."),
+            asked(6),
+            error(7, "STORAGE_FAILED: The turn could not be logged."),
+        )
+        assertEquals(listOf("q1", words, "q6", words), shown(StorageFailures.wordedItems(items, words)))
     }
 
     @Test fun aStateWithoutStorageRowsIsHandedOnAsItIs() {

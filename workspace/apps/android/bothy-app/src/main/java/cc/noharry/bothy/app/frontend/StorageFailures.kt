@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.TranscriptRole
+import cc.noharry.agent.appserver.protocol.isTurnStart
 import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcErrorCodes
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
@@ -28,16 +29,27 @@ internal object StorageFailures {
         val threads = state.threads.takeIf { all -> all.values.any { items -> items.any(::isStorageRow) } }
         if (threads == null && state.items.none(::isStorageRow)) return state
         return state.copy(
-            items = state.items.map { word(it, words) },
-            threads = threads?.mapValues { (_, items) -> items.map { word(it, words) } } ?: state.threads,
+            items = wordedItems(state.items, words),
+            threads = threads?.mapValues { (_, items) -> wordedItems(items, words) } ?: state.threads,
         )
+    }
+
+    /** [items] turn by turn, each turn's storage rows shown once: a full disk puts the turn's own there and each plugin's (N4). */
+    internal fun wordedItems(items: List<ConversationItem>, words: String): List<ConversationItem> {
+        val out = ArrayList<ConversationItem>(items.size)
+        var said = false
+        items.forEach { item ->
+            if (item.isTurnStart) said = false
+            when {
+                !isStorageRow(item) -> out += item
+                !said -> out += (item as ConversationItem.MessageItem).copy(content = words).also { said = true }
+            }
+        }
+        return out
     }
 
     /** Says so where the person is, for a request the storage refused. */
     fun show(context: Context) {
         Toast.makeText(context, context.getString(R.string.storage_full), Toast.LENGTH_LONG).show()
     }
-
-    private fun word(item: ConversationItem, words: String): ConversationItem =
-        if (isStorageRow(item)) (item as ConversationItem.MessageItem).copy(content = words) else item
 }
