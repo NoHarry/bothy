@@ -62,7 +62,9 @@ class PlanBackgroundFailureTest {
 
     @Test fun aPlanTheStorageRefusesIsAnsweredAsAStorageFailureNotAsNotSaved() = runBlocking {
         host.startAll()
-        val full = IllegalStateException("STORAGE_FAILED: the log could not be written or read. The log could not be committed.")
+        // The device's own failure underneath, as a full disk gives it (the SDK knows storage by type, not by text).
+        val full = IllegalStateException("STORAGE_FAILED: the log could not be written or read. The log could not be committed.",
+            java.io.IOException("write failed: ENOSPC (No space left on device)"))
         val facts = object : PluginFacts by ctx.facts {
             override suspend fun append(threadId: String?, kind: String, body: kotlinx.serialization.json.JsonObject, key: String?): Long = throw full
         }
