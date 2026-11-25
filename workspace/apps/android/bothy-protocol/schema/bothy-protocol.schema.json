@@ -389,6 +389,14 @@
           "$ref": "#/$defs/SessionLimitPreview"
         }
       },
+      "preferences/sessionPolicy/confirm": {
+        "params": {
+          "$ref": "#/$defs/SessionLimitConfirm"
+        },
+        "result": {
+          "$ref": "#/$defs/SessionLimitPreview"
+        }
+      },
       "a2aClient/setEnabled": {
         "params": {
           "$ref": "#/$defs/FlagParams"
@@ -7305,11 +7313,34 @@
         "recentTurns"
       ]
     },
+    "SessionLimitConfirm": {
+      "type": "object",
+      "properties": {
+        "policy": {
+          "$ref": "#/$defs/SessionPolicy"
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "policy"
+      ]
+    },
     "SessionLimitPreview": {
       "type": "object",
       "properties": {
         "deleted": {
           "type": "integer"
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

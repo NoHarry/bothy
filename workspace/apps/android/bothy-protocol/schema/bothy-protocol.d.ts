@@ -1480,8 +1480,14 @@ export interface SessionBoardState {
   lastAction?: SessionToolCall | null;
 }
 
+export interface SessionLimitConfirm {
+  policy: SessionPolicy;
+  ids?: Array<string>;
+}
+
 export interface SessionLimitPreview {
   deleted?: number;
+  ids?: Array<string>;
 }
 
 export interface SessionPolicy {
@@ -2226,6 +2232,7 @@ export interface ClientRequests {
   "webLookup/setFetchFallback": { params: FlagParams; result: WebLookupView };
   "preferences/sessionPolicy": { params: SessionPolicy; result: Empty };
   "preferences/sessionPolicy/preview": { params: SessionPolicy; result: SessionLimitPreview };
+  "preferences/sessionPolicy/confirm": { params: SessionLimitConfirm; result: SessionLimitPreview };
   "a2aClient/setEnabled": { params: FlagParams; result: Empty };
   "a2aClient/setSpeakExternal": { params: FlagParams; result: Empty };
   "a2aClient/send": { params: A2aClientTextParams; result: Empty };

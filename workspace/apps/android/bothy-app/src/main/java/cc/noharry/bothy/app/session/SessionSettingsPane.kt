@@ -41,10 +41,11 @@ import cc.noharry.bothy.app.console.switchColors
 @Composable
 internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
     val policy = state.preferences.sessionPolicy
-    var pending by remember { mutableStateOf<Pair<SessionPolicy, Int>?>(null) }
+    var pending by remember { mutableStateOf<Pair<SessionPolicy, List<String>>?>(null) }
     fun save(next: SessionPolicy) {
         if (!tightens(policy, next)) return actions.setSessionPolicy(next)
-        actions.previewSessionLimit(next) { deleted -> if (deleted > 0) pending = next to deleted else actions.setSessionPolicy(next) }
+        // The dialog counts what the server listed, and the confirmation deletes exactly those (P2).
+        actions.previewSessionLimit(next) { ids -> if (ids.isNotEmpty()) pending = next to ids else actions.setSessionPolicy(next) }
     }
     SettingsGroup(
         title = stringResource(R.string.session_settings_title),
@@ -66,11 +67,11 @@ internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
         SessionDivider()
         SessionLimitRows(policy, sessionsDeletedBy(policy, state), ::save)
     }
-    pending?.let { (next, deleted) ->
+    pending?.let { (next, ids) ->
         LimitConfirmDialog(
-            count = deleted,
+            count = ids.size,
             onDismiss = { pending = null },
-            onConfirm = { pending = null; actions.setSessionPolicy(next) },
+            onConfirm = { pending = null; actions.confirmSessionLimit(next, ids) },
         )
     }
 }
