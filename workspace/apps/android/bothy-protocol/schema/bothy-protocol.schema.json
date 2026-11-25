@@ -381,22 +381,6 @@
           "$ref": "#/$defs/Empty"
         }
       },
-      "preferences/sessionPolicy/preview": {
-        "params": {
-          "$ref": "#/$defs/SessionPolicy"
-        },
-        "result": {
-          "$ref": "#/$defs/SessionLimitPreview"
-        }
-      },
-      "preferences/sessionPolicy/confirm": {
-        "params": {
-          "$ref": "#/$defs/SessionLimitConfirm"
-        },
-        "result": {
-          "$ref": "#/$defs/SessionLimitPreview"
-        }
-      },
       "a2aClient/setEnabled": {
         "params": {
           "$ref": "#/$defs/FlagParams"
@@ -7313,46 +7297,6 @@
         "recentTurns"
       ]
     },
-    "SessionLimitConfirm": {
-      "type": "object",
-      "properties": {
-        "policy": {
-          "$ref": "#/$defs/SessionPolicy"
-        },
-        "ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "token": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "policy"
-      ]
-    },
-    "SessionLimitPreview": {
-      "type": "object",
-      "properties": {
-        "deleted": {
-          "type": "integer"
-        },
-        "ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "token": {
-          "type": "string"
-        },
-        "skipped": {
-          "type": "integer"
-        }
-      }
-    },
     "SessionPolicy": {
       "type": "object",
       "properties": {
@@ -7361,12 +7305,6 @@
         },
         "idleMinutes": {
           "type": "integer"
-        },
-        "maxSessions": {
-          "type": "integer"
-        },
-        "limitSessions": {
-          "type": "boolean"
         }
       }
     },

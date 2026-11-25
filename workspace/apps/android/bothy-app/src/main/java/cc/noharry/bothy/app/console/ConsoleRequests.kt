@@ -10,7 +10,6 @@ import cc.noharry.agent.appserver.protocol.ClientRequests
 import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.DataClearParams
 import cc.noharry.agent.appserver.protocol.Empty
-import cc.noharry.agent.appserver.protocol.SessionLimitConfirm
 import cc.noharry.agent.appserver.protocol.EnabledParams
 import cc.noharry.agent.appserver.protocol.FeatureRequests
 import cc.noharry.agent.appserver.protocol.FlagParams
@@ -101,10 +100,6 @@ internal fun consoleActions(
     deletePlan = { id -> server.send(FeatureRequests.PLAN_DELETE, IdParams(id)) },
     setWakeWord = { on -> server.send(VoiceRequests.SET_WAKE_WORD, FlagParams(on)) },
     setSessionPolicy = { policy -> server.send(PreferenceRequests.SET_SESSION_POLICY, policy) },
-    previewSessionLimit = { policy, answer -> server.send(PreferenceRequests.SESSION_LIMIT_PREVIEW, policy) { answer(it) } },
-    confirmSessionLimit = { policy, preview ->
-        server.send(PreferenceRequests.SESSION_LIMIT_CONFIRM, SessionLimitConfirm(policy, preview.ids, preview.token))
-    },
     loadOlder = server::readOlder,
     trajectory = TrajectoryActions(
         refresh = { server.send(SettingsRequests.TRAJECTORY_REFRESH, Empty) },

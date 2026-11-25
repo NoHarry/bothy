@@ -11,7 +11,7 @@
     <string name="session_clear_all">全部清除</string>
     <string name="session_delete">删除会话</string>
     <string name="session_settings_title">会话</string>
-    <string name="session_settings_subtitle">唤醒时什么时候开新会话，要不要限制会话数量</string>
+    <string name="session_settings_subtitle">唤醒时什么时候开新会话</string>
     <string name="session_every_wake">每次唤醒都开新会话</string>
     <string name="session_every_wake_on">开：每次唤醒都从新会话开始，不接上一轮（后台任务还没回报的会话除外）</string>
     <string name="session_every_wake_off">关：隔一段时间没说话再唤醒才开新会话，之内接着聊，「再高一点」还能接上</string>
@@ -20,25 +20,6 @@
     <string name="session_idle_note">离上一轮超过这么久，唤醒就开新会话</string>
     <plurals name="session_minutes">
         <item quantity="other">%1$d 分钟</item>
-    </plurals>
-    <string name="session_limit_title">限制保留的会话数量</string>
-    <string name="session_limit_off">关：不会因为会话多而自动删除任何会话</string>
-    <string name="session_limit_on">开：打开或调低数量时，先问你，再删掉超出的；从那以后每开一个新会话，就删掉超出上限的最久没用的，包括当时打开的那个。这里的其他改动不会删除任何会话</string>
-    <string name="session_max_title">最多保留会话</string>
-    <string name="session_max_unused">打开限制后才生效</string>
-    <string name="session_max_note">超过时，每开一个新会话就删掉最久没用的，连同记录和生成的图片；正在运行或后台任务没回报的保留</string>
-    <plurals name="session_limit_deletes">
-        <item quantity="other">现在有 %1$d 个会话超出上限：下次开新会话时会被删除，连同记录和生成的图片</item>
-    </plurals>
-    <plurals name="session_limit_confirm_title">
-        <item quantity="other">要删除 %1$d 个会话吗？</item>
-    </plurals>
-    <plurals name="session_limit_confirm_text">
-        <item quantity="other">按这个上限，现在就会删掉最久没用的 %1$d 个会话，连同记录和生成的图片；当前打开的和正在运行的暂时保留。从现在起，每开一个新会话，就删掉超出 %2$d 个的最久没用的，包括现在打开的这个。删除后无法恢复。</item>
-    </plurals>
-    <string name="session_limit_confirm">设定上限</string>
-    <plurals name="session_count">
-        <item quantity="other">%1$d 个</item>
     </plurals>
     <string name="sessions_loading">正在载入对话…</string>
 </resources>
