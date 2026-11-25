@@ -23,7 +23,7 @@
     </plurals>
     <string name="session_limit_title">限制保留的会话数量</string>
     <string name="session_limit_off">关：不会因为会话多而自动删除任何会话</string>
-    <string name="session_limit_on">开：打开或调低数量时，先问你，再立刻删掉超出的；之后每开一个新会话，删掉超出的最久没用的</string>
+    <string name="session_limit_on">开：打开或调低数量时，先问你，再删掉超出的；从那以后每开一个新会话，就删掉超出上限的最久没用的，包括当时打开的那个。这里的其他改动不会删除任何会话</string>
     <string name="session_max_title">最多保留会话</string>
     <string name="session_max_unused">打开限制后才生效</string>
     <string name="session_max_note">超过时，每开一个新会话就删掉最久没用的，连同记录和生成的图片；正在运行或后台任务没回报的保留</string>
@@ -34,7 +34,7 @@
         <item quantity="other">要删除 %1$d 个会话吗？</item>
     </plurals>
     <plurals name="session_limit_confirm_text">
-        <item quantity="other">按这个上限，现在就会删掉最久没用的 %1$d 个会话，连同记录和生成的图片；当前打开的和正在运行的暂时保留。删除后无法恢复。</item>
+        <item quantity="other">按这个上限，现在就会删掉最久没用的 %1$d 个会话，连同记录和生成的图片；当前打开的和正在运行的暂时保留。从现在起，每开一个新会话，就删掉超出 %2$d 个的最久没用的，包括现在打开的这个。删除后无法恢复。</item>
     </plurals>
     <string name="session_limit_confirm">设定上限</string>
     <plurals name="session_count">

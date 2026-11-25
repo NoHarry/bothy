@@ -70,6 +70,7 @@ internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
     pending?.let { (next, ids) ->
         LimitConfirmDialog(
             count = ids.size,
+            limit = next.bounded().maxSessions,
             onDismiss = { pending = null },
             onConfirm = { pending = null; actions.confirmSessionLimit(next, ids) },
         )
@@ -108,11 +109,12 @@ private fun SessionSwitchRow(title: String, note: String, checked: Boolean, onCh
 }
 
 @Composable
-private fun LimitConfirmDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun LimitConfirmDialog(count: Int, limit: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     BothyAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(pluralStringResource(R.plurals.session_limit_confirm_title, count, count)) },
-        text = { Text(pluralStringResource(R.plurals.session_limit_confirm_text, count, count)) },
+        // What it deletes now, and what the limit does from now on (P3): the count shown is the count deleted.
+        text = { Text(pluralStringResource(R.plurals.session_limit_confirm_text, count, count, limit)) },
         confirmButton = {
             TextButton(onClick = onConfirm) { Text(stringResource(R.string.session_limit_confirm), color = ConsoleColors.danger) }
         },

@@ -63,4 +63,22 @@ class SessionLimitConfirmUiTest {
         assertEquals(listOf(SessionPolicy(maxSessions = 20, limitSessions = true) to listed), confirmed.toList())
         assertEquals("confirmed through the confirmation, not a plain save", emptyList<SessionPolicy>(), saved.toList())
     }
+
+    @Test
+    fun theDialogSaysWhatTheLimitDoesFromNowOnAndOtherChangesNeverAsk() {
+        show(SessionPolicy(maxSessions = 20))
+        compose.onAllNodes(isToggleable())[1].performClick()
+        compose.onNodeWithText(app.resources.getQuantityString(R.plurals.session_limit_confirm_text, 2, 2, 20)).assertExists()
+        compose.onNodeWithText("From now on, each new session deletes the least recently used beyond 20", substring = true).assertExists()
+    }
+
+    @Test
+    fun aChangeThatDoesNotTightenTheLimitIsSavedWithoutAsking() {
+        show(SessionPolicy(maxSessions = 20, limitSessions = true))
+        // "Every wake" on: it changes no limit, so it is saved as it is, with no preview and no deletion.
+        compose.onAllNodes(isToggleable())[0].performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(SessionPolicy(everyWake = true, maxSessions = 20, limitSessions = true)), saved.toList())
+        assertEquals(emptyList<Pair<SessionPolicy, List<String>>>(), confirmed.toList())
+    }
 }

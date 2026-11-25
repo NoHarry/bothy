@@ -24,7 +24,7 @@
     </plurals>
     <string name="session_limit_title">Limit how many sessions are kept</string>
     <string name="session_limit_off">Off: no session is ever deleted for how many there are</string>
-    <string name="session_limit_on">On: turning it on or lowering the number deletes those past it at once, after asking; then each new session deletes the least recently used past it</string>
+    <string name="session_limit_on">On: turning it on or lowering the number deletes those past it, after asking; from then on, each new session deletes the least recently used past it, the one open then included. Other changes here delete nothing</string>
     <string name="session_max_title">Sessions kept at most</string>
     <string name="session_max_unused">Used only once the limit is on</string>
     <string name="session_max_note">Beyond this, each new session deletes the least recently used ones, with their records and generated pictures; sessions running or waiting on background tasks are kept</string>
@@ -37,8 +37,8 @@
         <item quantity="other">Delete %1$d sessions?</item>
     </plurals>
     <plurals name="session_limit_confirm_text">
-        <item quantity="one">With this limit, your least recently used session is deleted now, with its records and generated pictures. The open session and those still running are kept for now. It cannot be brought back.</item>
-        <item quantity="other">With this limit, your %1$d least recently used sessions are deleted now, with their records and generated pictures. The open session and those still running are kept for now. They cannot be brought back.</item>
+        <item quantity="one">With this limit, your least recently used session is deleted now, with its records and generated pictures. The open session and those still running are kept for now. From now on, each new session deletes the least recently used beyond %2$d, the one open now included. Deleted sessions cannot be brought back.</item>
+        <item quantity="other">With this limit, your %1$d least recently used sessions are deleted now, with their records and generated pictures. The open session and those still running are kept for now. From now on, each new session deletes the least recently used beyond %2$d, the one open now included. Deleted sessions cannot be brought back.</item>
     </plurals>
     <string name="session_limit_confirm">Set the limit</string>
     <plurals name="session_count">
