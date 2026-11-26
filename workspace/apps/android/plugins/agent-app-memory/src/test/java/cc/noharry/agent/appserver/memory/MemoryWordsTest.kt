@@ -1,5 +1,6 @@
 package cc.noharry.agent.appserver.memory
 
+import android.app.Application
 import cc.noharry.agent.appserver.protocol.MAX_MEMORIES
 import cc.noharry.agent.appserver.protocol.MemoryCategory
 import cc.noharry.agent.appserver.protocol.MemorySource
@@ -14,11 +15,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The memory tool names the host's memory page ([MemoryPlugin]'s `page`) only when it has one; here in the generic
  * persona's English (UserMemoryTest has the Chinese).
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = Application::class)
 class MemoryWordsTest {
     private val dir: File = Files.createTempDirectory("memory-words").toFile()
 
