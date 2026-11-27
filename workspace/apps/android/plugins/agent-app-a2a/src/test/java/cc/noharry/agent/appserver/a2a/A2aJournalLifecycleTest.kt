@@ -359,7 +359,7 @@ class A2aJournalLifecycleTest {
 
     @Test fun aDuplicateTrackWaitingForOldCleanupCannotWriteIntoTheClearedStore() = runBlocking {
         capture()
-        A2aDelegations.start(ctx)
+        A2aDelegations.start(contextWithoutJournalFollower())
         val polled = CompletableDeferred<Unit>()
         val cleanup = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -389,6 +389,20 @@ class A2aJournalLifecycleTest {
             assertFalse(failure is CancellationException)
             assertTrue("The old operation must not resurrect its delegation", A2aJournal(ctx.facts).read().entries.isEmpty())
         } finally { release.complete(Unit); replacing.cancel() }
+    }
+
+    private fun contextWithoutJournalFollower(): PluginContext {
+        // The standalone fixture resets the store before it deletes the root. Keep its passive reader
+        // idle through that reset while the test still exercises real journal reads and writes.
+        val facts = object : PluginFacts by ctx.facts {
+            override fun <S : Any> projection(projection: LogProjection<S>): FactView<S> {
+                val view = ctx.facts.projection(projection)
+                return object : FactView<S> by view {
+                    override fun followHost(listener: (S) -> Unit): AutoCloseable = AutoCloseable {}
+                }
+            }
+        }
+        return object : PluginContext by ctx { override val facts = facts }
     }
 }
 
