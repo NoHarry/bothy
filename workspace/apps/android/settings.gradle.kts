@@ -41,12 +41,12 @@ include(":bothy-voice")
 include(":bothy-llm")
 include(":bothy-playground")
 
-// The app server's first-party plugins: source modules compiled into Bothy and not published (operating the screen and
-// the device's tools come with the runtime's agent-android-use and agent-device-capabilities). They depend on the
-// runtime's artifacts and on each other only, and name nothing of Bothy (harness.yaml's isolation rules,
+// The app server's first-party plugins are source modules compiled into Bothy. They depend on the runtime's
+// artifacts and on each other only, and name nothing of Bothy (harness.yaml's isolation rules,
 // checkPluginsStandAlone), so plugins/ can be a repository of its own as it is.
 listOf(
     "agent-app-cards", "agent-app-pages", "agent-app-memory", "agent-app-images", "agent-app-plans", "agent-app-a2a",
+    "agent-device-capabilities",
 ).forEach { plugin ->
     include(":$plugin")
     project(":$plugin").projectDir = file("plugins/$plugin")

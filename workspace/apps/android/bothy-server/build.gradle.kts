@@ -178,9 +178,8 @@ dependencies {
     api(project(":bothy-protocol"))
     implementation(project(":bothy-voice"))
     implementation(project(":bothy-llm"))
-    // The app server at the runtime's version (agent-bom) with its model services (agent-app-models), operating the
-    // screen (agent-android-use) and the device's tools (agent-device-capabilities), whose plugins the server loads from
-    // those modules' manifests, and the plugins Bothy lists, built here from plugins/.
+    // The app server at the runtime's version (agent-bom), with its model services and screen operation, and the
+    // source plugins under plugins/. The server discovers the model services, screen and device tools by manifest.
     val plugins = listOf(
         "agent-app-cards", "agent-app-pages", "agent-app-memory", "agent-app-images", "agent-app-plans", "agent-app-a2a",
     )
@@ -189,7 +188,7 @@ dependencies {
         add(scope, "cc.noharry:agent-app-models")
         plugins.forEach { add(scope, project(":$it")) }
         add(scope, "cc.noharry:agent-exec-js")
-        add(scope, "cc.noharry:agent-device-capabilities")
+        add(scope, project(":agent-device-capabilities"))
         add(scope, "cc.noharry:agent-android-use")
         add(scope, "cc.noharry:agent-a2a")
     }

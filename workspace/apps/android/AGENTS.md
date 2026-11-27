@@ -25,7 +25,7 @@ compiler option.
 ## The first-party plugins (`plugins/`)
 
 The app server's own plugins, each a Gradle module of its own (project `:<module>`, directory `plugins/<module>`), in
-the runtime's packages (`cc.noharry.agent.appserver.*`), with its tests and its public API in `api/<module>.api`
+their existing packages (`cc.noharry.agent.appserver.*` and `cc.noharry.agent.device.*`), with their tests and public API in `api/<module>.api`
 (`apiCheck`, `apiDump`; the root build file sets them up, with the runtime's compile settings). Bothy's server lists
 all of them.
 
@@ -37,6 +37,7 @@ all of them.
 | `agent-app-images` | `ImagesPlugin` | Generated pictures in thread blobs (`image_generate`); legacy files remain readable |
 | `agent-app-plans` | `PlansPlugin` | Timed and watched plans, their alarm (`PlanAlarmReceiver`) and watches |
 | `agent-app-a2a` | `A2aPlugin` | The person's own agents over A2A, through the runtime's `agent-a2a` (its direct client, and its official one on the official A2A Java SDK, which this module adds) |
+| `agent-device-capabilities` | `DeviceToolsPlugin` | Calendar, notifications and media tools. The server discovers the plugin through its manifest. |
 
 They stand on their own, so `plugins/` can become a repository of its own as it is: they depend on the runtime's
 artifacts (`cc.noharry:agent-app-server` and the rest at `agentRuntimeVersion`) and on each other only
@@ -44,11 +45,8 @@ artifacts (`cc.noharry:agent-app-server` and the rest at `agentRuntimeVersion`) 
 plugin names another's package. What they still take from the runtime's `agent-app-protocol` is listed in the
 runtime's `docs/design/app-server-split.md` (section 8).
 
-Operating the screen and the device's tools are not among them either: their plugins (`android-use`, `device-tools`)
-are in the runtime's `agent-android-use` and `agent-device-capabilities` themselves (packages
-`cc.noharry.agent.androiduse.appserver`, `cc.noharry.agent.device.appserver`), which `bothy-server` depends on, and the
-server loads them from those modules' manifests, unlisted, under the same ids, so the switches kept on the devices
-read as before. Bothy names their public parts only for its checks and skills (`loadAndroidUseEnabled`,
+Screen operation comes from the runtime's `agent-android-use`. The server discovers its `android-use` plugin and the
+source module's `device-tools` plugin through their manifests. Bothy uses their public parts for its checks and skills (`loadAndroidUseEnabled`,
 `repairAndroidUse`, `androidUseRoutes`, `ANDROID_USE_TOOL_SERVER`, `DEVICE_*_TOOL_SERVER`).
 
 The model services are not among them: DeepSeek's extras (search and fetch, native history updates, balance, the
@@ -110,7 +108,8 @@ interop runners) live in the runtime's repository.
   `bothy-server` opts in to by compiler option; `@InternalAppServerApi` for other modules' tests, which `bothy-server`
   opts in to for its test compiles only, never in main code). Bothy's tests put the server into a state through its one
   test entry point, `AppServerTesting`, and run Bothy's plugins on the kernel's `PluginHost`; they check only what is
-  Bothy's. A test of the server's or a first-party plugin's own logic lives in the runtime's repository.
+  Bothy's. A test of the server's own logic lives in the runtime's repository. First-party plugin tests live with
+  their source modules.
 - Every protocol method has one line in `AppServerMethods` (the app server's, in the runtime's repository) or `ProtocolMethods` (Bothy's); after changing the protocol's types or methods, run
   `./gradlew :bothy-protocol:generateSchema` and commit `bothy-protocol/schema/` (`SchemaFilesTest` fails otherwise).
 - Nothing from the sample flows back into the runtime: concrete MCP servers, connection pools, keys, 小博's persona and

@@ -105,11 +105,11 @@ A build of your own can also carry the key as `AMAP_ANDROID_KEY` in `local.prope
 The server depends on the runtime's artifacts (`cc.noharry:agent-*`), its app server among them: the generic server
 (`agent-app-server`, sessions, models, MCP and a plugin kernel for any agent app to build on) and its protocol
 (`agent-app-protocol`, in the style of Codex's app-server: threads, turns, items), experimental, with apps on it that
-have no Bothy in them, are in the runtime's repository. The model services (DeepSeek among them), screen operation
-and the device tools are plugins of the runtime's own published modules (`agent-app-models`, `agent-android-use`,
-`agent-device-capabilities`), loaded from their manifests. The server's other first-party plugins (cards, pages,
-memory, pictures, plans, A2A) are source modules here, in `workspace/apps/android/plugins/`, not published and free of
-Bothy, so another app can take them as they are. The playground depends on nothing: Bothy reaches it like any other MCP
+have no Bothy in them, are in the runtime's repository. The model services (DeepSeek among them) and screen operation
+come from the runtime's published `agent-app-models` and `agent-android-use`. The server's other first-party plugins
+(device tools, cards, pages, memory, pictures, plans, A2A) are source modules in `workspace/apps/android/plugins/`.
+Another app can use them directly from source. The server discovers the model services, screen operation and device
+tools plugins through their manifests. The playground depends on nothing: Bothy reaches it like any other MCP
 server.
 
 ## What the demo shows

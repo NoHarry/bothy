@@ -73,7 +73,7 @@ internal fun bothyConfig(
 ) = AppServerConfig(
     name = "bothy",
     // The model services (agent-app-models: DeepSeek and the others), operating the screen (agent-android-use) and the
-    // device's tools (agent-device-capabilities) come from those modules' manifests, unlisted.
+    // device's tools (plugins/agent-device-capabilities) come from those modules' manifests, unlisted.
     plugins = features +
         cc.noharry.agent.appserver.a2ui.CardsPlugin { cc.noharry.bothy.server.cards.BothyCards(it) } +
         // The person's own agents, the local endpoint other A2A clients hand tasks to, and client mode; its tools come
@@ -122,9 +122,9 @@ internal const val BOTHY_SCENE = "debug-console"
 /**
  * Everything the server offers of its own: writing the workspace, the web, scripts (exec_js, still off on the basic
  * tools page until switched on) and subagents. Operating the screen and the device's tools are the plugins of the
- * runtime's agent-android-use and agent-device-capabilities, loaded from their manifests; drawn pages, plans, memory and
- * pictures are plugins Bothy lists ([PagesPlugin], [PlansPlugin], [MemoryPlugin], [ImagesPlugin]); starting after boot
- * is its settings plugin's ([BothySettingsFeature]).
+ * runtime's agent-android-use and the source module plugins/agent-device-capabilities, loaded from their manifests.
+ * Bothy lists its drawn pages, plans, memory and picture plugins ([PagesPlugin], [PlansPlugin], [MemoryPlugin],
+ * [ImagesPlugin]). Its settings plugin ([BothySettingsFeature]) starts it after boot.
  */
 internal val BothyBuiltIns = BuiltInFeatures(fileWriting = true, web = true, scripts = true, subagents = true)
 

@@ -29,7 +29,7 @@ platforms:
   android:
     path: "workspace/apps/android"
     build: "./gradlew assembleDebug :bothy-app:assembleRelease :bothy-app:lintDebug :bothy-app:lintRelease :bothy-server:lintDebug compileDebugAndroidTestKotlin"
-    test: "./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest :agent-app-cards:testDebugUnitTest :agent-app-pages:testDebugUnitTest :agent-app-memory:testDebugUnitTest :agent-app-images:testDebugUnitTest :agent-app-plans:testDebugUnitTest :agent-app-a2a:testDebugUnitTest :agent-app-cards:apiCheck :agent-app-pages:apiCheck :agent-app-memory:apiCheck :agent-app-images:apiCheck :agent-app-plans:apiCheck :agent-app-a2a:apiCheck checkPluginsStandAlone"
+    test: "./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest :agent-app-cards:testDebugUnitTest :agent-app-pages:testDebugUnitTest :agent-app-memory:testDebugUnitTest :agent-app-images:testDebugUnitTest :agent-app-plans:testDebugUnitTest :agent-app-a2a:testDebugUnitTest :agent-device-capabilities:testDebugUnitTest :agent-device-capabilities:testWithoutAppServer :agent-app-cards:apiCheck :agent-app-pages:apiCheck :agent-app-memory:apiCheck :agent-app-images:apiCheck :agent-app-plans:apiCheck :agent-app-a2a:apiCheck :agent-device-capabilities:apiCheck checkPluginsStandAlone"
     gradle_modules:
       - ":bothy-protocol"
       - ":bothy-server"
@@ -137,16 +137,16 @@ architecture:
         - "workspace/apps/android/plugins/agent-app-cards/**"
         - "workspace/apps/android/bothy-*/**"
       note: "Cards and offers come with CardsPlugin."
-    # Operating the screen and the device's tools, their plugins included, are the runtime's agent-android-use and
-    # agent-device-capabilities, loaded from their manifests: no plugin here names them.
+    # The server discovers both AndroidUsePlugin and DeviceToolsPlugin through their manifests.
     - import_prefix: "cc.noharry.agent.androiduse"
       allowed_paths:
         - "workspace/apps/android/bothy-*/**"
       note: "Operating the screen comes with the runtime's agent-android-use (AndroidUsePlugin, loaded from its manifest)."
     - import_prefix: "cc.noharry.agent.device"
       allowed_paths:
+        - "workspace/apps/android/plugins/agent-device-capabilities/**"
         - "workspace/apps/android/bothy-*/**"
-      note: "The device's tools come with the runtime's agent-device-capabilities (DeviceToolsPlugin, loaded from its manifest)."
+      note: "DeviceToolsPlugin and its providers live in plugins/agent-device-capabilities."
     - import_prefix: "cc.noharry.agent.appserver.pages"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-pages/**"
