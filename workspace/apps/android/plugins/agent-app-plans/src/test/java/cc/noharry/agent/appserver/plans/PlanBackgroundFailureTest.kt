@@ -89,13 +89,18 @@ class PlanBackgroundFailureTest {
         host.startAll()
         val reported = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Throwable>>()
         val full = java.io.IOException("write failed: ENOSPC (No space left on device)")
+        val startupCheck = CompletableDeferred<Job>()
         val reject = AtomicBoolean()
         var notify: (() -> Unit)? = null
         val facts = object : PluginFacts by ctx.facts {
             override fun <S : Any> projection(projection: LogProjection<S>): FactView<S> {
                 val base = ctx.facts.projection(projection)
                 return object : FactView<S> by base {
-                    override suspend fun host(): S = if (reject.compareAndSet(true, false)) throw full else base.host()
+                    override suspend fun host(): S {
+                        startupCheck.complete(currentCoroutineContext().job)
+                        if (reject.compareAndSet(true, false)) throw full
+                        return base.host()
+                    }
                     // The plans follow the host stream alone.
                     override fun followHost(listener: (S) -> Unit): AutoCloseable {
                         notify = { listener(projection.initial()) }
@@ -108,6 +113,8 @@ class PlanBackgroundFailureTest {
             override val facts = facts
             override fun reportFailure(where: String, error: Throwable) { reported += where to error }
         })
+        // The fake subscription emits only when notified, so the first read belongs to the startup check.
+        withTimeout(5000) { startupCheck.await().join() }
         PlanRunner.loadPlans()
         withTimeout(5000) { while (reported.isEmpty()) {
             reject.set(true)
