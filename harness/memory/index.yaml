@@ -338,3 +338,35 @@ entries:
       - "scripts/sync_skills.py registry.project.yaml merge"
       - "duplicate skill name rejection"
     last_validated_at: "2026-06-16"
+  - id: mem-2026-11-17-001
+    file: tool-environment-lessons.md
+    title: "Isolate SDK output during composite validation"
+    type: procedural
+    scope: project
+    status: active
+    confidence: high
+    tags:
+      - gradle
+      - include-build
+      - validation
+      - worktree
+    evidence:
+      - doc: docs/design/log-as-source-migration.md
+      - file: workspace/apps/android/settings.gradle.kts
+    last_validated_at: "2026-11-17"
+  - id: mem-2026-11-18-001
+    file: domain-api-gotchas.md
+    title: "Bind background writes to owner lifetime and preserve rejected legacy input"
+    type: procedural
+    scope: project
+    status: active
+    confidence: high
+    tags:
+      - coroutine
+      - lifecycle
+      - storage
+      - migration
+    evidence:
+      - file: workspace/apps/android/plugins/agent-app-a2a/src/test/java/cc/noharry/agent/appserver/a2a/A2aJournalLifecycleTest.kt
+      - file: workspace/apps/android/plugins/agent-app-plans/src/test/java/cc/noharry/agent/appserver/plans/PlanLogRecoveryTest.kt
+    last_validated_at: "2026-11-18"

@@ -7,6 +7,10 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import cc.noharry.bothy.app.frontend.LocalServer
+import cc.noharry.bothy.app.frontend.ServerAccess
+import cc.noharry.agent.appserver.protocol.PictureRequests
+import cc.noharry.agent.appserver.protocol.PictureReadParams
 import cc.noharry.agent.appserver.protocol.view.GENERATED_IMAGES_DIR
 import cc.noharry.agent.appserver.protocol.view.SAVED_PICTURE
 import com.bumptech.glide.Glide
@@ -45,14 +49,28 @@ import okio.buffer
 @Composable
 internal fun rememberPicture(reference: String, maxDimension: Int): State<ImageBitmap?> {
     val context = LocalContext.current
+    val server = LocalServer.current
     return produceState<ImageBitmap?>(null, reference, maxDimension) {
-        val model = pictureModel(context, reference)
+        val model = pictureModel(context, reference) ?: readLoggedPicture(server, reference)
         if (model == null) {
             Log.w(TAG, "Picture $reference is neither saved on the device nor a public https URL")
             return@produceState
         }
         value = loadPicture(context, model, maxDimension)
         if (value == null) Log.w(TAG, "Picture $reference could not be shown")
+    }
+}
+
+/** The server also serves images whose bytes are held by a conversation log instead of a local file. */
+private suspend fun readLoggedPicture(server: ServerAccess, reference: String): ByteArray? {
+    if (!SAVED_PICTURE.matches(reference) || !server.state.connected) return null
+    return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+        server.send(PictureRequests.READ, PictureReadParams(reference), onRefused = {
+            if (continuation.isActive) continuation.resumeWith(Result.success(null))
+        }) { result ->
+            val bytes = result.base64?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }.getOrNull() }
+            if (continuation.isActive) continuation.resumeWith(Result.success(bytes))
+        }
     }
 }
 

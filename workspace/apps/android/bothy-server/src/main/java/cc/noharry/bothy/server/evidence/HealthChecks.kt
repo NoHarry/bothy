@@ -30,7 +30,6 @@ import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.parts
 import cc.noharry.agent.appserver.protocol.text
-import cc.noharry.agent.appserver.usage.UsageStore
 import cc.noharry.agent.transport.HttpRequest
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.CheckGroup
@@ -38,7 +37,7 @@ import cc.noharry.bothy.protocol.CheckId
 import cc.noharry.bothy.protocol.VoiceEngine
 import cc.noharry.bothy.server.server.BothyImages
 import cc.noharry.bothy.server.server.ServerLink
-import cc.noharry.bothy.server.companion.checkCompanion
+import cc.noharry.bothy.server.voice.usageTrackedJudge
 import cc.noharry.bothy.server.tools.checkToolCatalog
 import cc.noharry.bothy.server.voice.WakeWord
 import cc.noharry.bothy.server.voice.XIAOBO_VOICE_IDENTITY
@@ -101,7 +100,6 @@ internal val DEBUG_CHECKS: List<HealthCheck> = listOf(
     HealthCheck(CheckId.TTS, CheckGroup.VOICE, ::checkTts),
     HealthCheck(CheckId.WAKE, CheckGroup.VOICE, ::checkWake),
     HealthCheck(CheckId.MIC, CheckGroup.VOICE, ::checkRecording),
-    HealthCheck(CheckId.COMPANION, CheckGroup.VOICE, ::checkCompanion),
     HealthCheck(CheckId.REALTIME, CheckGroup.VOICE, ::checkRealtime),
     HealthCheck(CheckId.RECORD_PERMISSION, CheckGroup.PERMISSIONS, ::checkRecordPermission),
     HealthCheck(CheckId.OVERLAY, CheckGroup.PERMISSIONS, ::checkOverlay),
@@ -226,9 +224,9 @@ private suspend fun checkJev(context: Context): CheckResult {
     val key = loadJevKey(context)
     if (key.isEmpty()) return off(BothyFindingCode.CHECKS_JEV_NOT_SET, CheckFix.VOICE)
     if (!loadVoiceConfig(context).jevTurns) return off(BothyFindingCode.CHECKS_JEV_OFF, CheckFix.VOICE)
-    val judge = JevTurnJudge(jev.endpoint, key, jev.model, jev.timeoutMillis, identity = XIAOBO_VOICE_IDENTITY, onUsage = { input, output ->
-        UsageStore.record(jev.model, ModelUsage(1, input.toLong(), outputTokens = output.toLong()))
-    })
+    val judge = usageTrackedJudge(context, jev.model) { onUsage ->
+        JevTurnJudge(jev.endpoint, key, jev.model, jev.timeoutMillis, identity = XIAOBO_VOICE_IDENTITY, onUsage = onUsage)
+    }
     val started = SystemClock.elapsedRealtime()
     return runCatching {
         judge.judge(VoiceJudgeRequest(VoiceTurnSnapshot(1, JEV_CHECK_TEXT, emptyList(), 2_000, 800, asrFinal = true), emptyList()))

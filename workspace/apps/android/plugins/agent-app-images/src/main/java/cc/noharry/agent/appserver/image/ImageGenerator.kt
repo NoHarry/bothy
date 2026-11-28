@@ -46,10 +46,8 @@ internal sealed interface ImagePayload {
 }
 
 /**
- * Calls an OpenAI-compatible `images/generations` endpoint and saves the first image in the session's folder of the
- * server's picture store (`filesDir/generated-images/<session>/`), so deleting a session (or clearing runtime data)
- * deletes its pictures, whether or not the plugin still runs. Only the saved file's reference leaves this class: image bytes never enter tool results or
- * the model context.
+ * Calls an OpenAI-compatible image endpoint. A run hands its bytes to the log writer; settings and debug calls
+ * keep their existing small file cache. Only the resulting reference reaches tool results and model input.
  */
 internal class ImageGenerator(private val context: Context) {
     suspend fun generate(
@@ -57,6 +55,7 @@ internal class ImageGenerator(private val context: Context) {
         prompt: String,
         sessionId: String,
         keep: Int = MAX_KEPT_IMAGES,
+        save: (suspend (ByteArray) -> GeneratedImageResult)? = null,
     ): ImageResult = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         fun failure(message: String) = ImageResult.Failure(message, System.currentTimeMillis() - started)
@@ -88,7 +87,7 @@ internal class ImageGenerator(private val context: Context) {
                 }
                 null -> return@withContext failure("The response carried no image: ${raw.take(ERROR_BODY_CHARS)}")
             }
-            val saved = saveGeneratedImage(sessionPicturesDir(context, sessionId), bytes, keep)
+            val saved = save?.invoke(bytes) ?: saveGeneratedImage(sessionPicturesDir(context, sessionId), bytes, keep)
             ImageResult.Success(saved.copy(revisedPrompt = revisedPrompt(response), elapsedMillis = System.currentTimeMillis() - started))
         } catch (error: IOException) {
             failure("Network error: ${error.message ?: error.javaClass.simpleName}")

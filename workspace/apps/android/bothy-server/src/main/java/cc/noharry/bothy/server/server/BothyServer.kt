@@ -18,6 +18,7 @@ import cc.noharry.agent.appserver.protocol.transport.MessageChannel
 import cc.noharry.agent.appserver.runtime.BuiltInFeatures
 import cc.noharry.agent.appserver.runtime.Persona
 import cc.noharry.agent.appserver.runtime.ProviderPresets
+import cc.noharry.agent.appserver.runtime.VoicePort
 import cc.noharry.agent.appserver.server.AppServer
 import cc.noharry.agent.appserver.server.AppServerConfig
 import cc.noharry.agent.appserver.server.AppServerPlugin
@@ -59,13 +60,21 @@ object BothyServer {
 }
 
 /** Bothy's features, in the order they start. */
-internal val bothyFeatures: List<AppServerPlugin> = listOf(PlaygroundFeature, VoiceFeature, OnDeviceFeature, ChecksFeature, BothySettingsFeature)
+internal val bothyFeatures: List<AppServerPlugin> = listOf(BothyCoreFeature, PlaygroundFeature, VoiceFeature, OnDeviceFeature, ChecksFeature, BothySettingsFeature)
 
-internal fun bothyConfig() = AppServerConfig(
+private fun defaultIgnoredPlugins(): Set<String> =
+    if (java.lang.Boolean.getBoolean("bothy.disableVoice")) setOf("voice") else emptySet()
+
+internal fun bothyConfig(
+    ignoredPlugins: Set<String> = defaultIgnoredPlugins(),
+    features: List<AppServerPlugin> = bothyFeatures,
+    simulatedBackend: Boolean = false,
+    simulatedModel: () -> cc.noharry.agent.spi.model.ModelClient = ::BothyFixtureModel,
+) = AppServerConfig(
     name = "bothy",
     // The model services (agent-app-models: DeepSeek and the others), operating the screen (agent-android-use) and the
-    // device's tools (agent-device-capabilities) come from those modules' manifests, unlisted.
-    plugins = bothyFeatures +
+    // device's tools (plugins/agent-device-capabilities) come from those modules' manifests, unlisted.
+    plugins = features +
         cc.noharry.agent.appserver.a2ui.CardsPlugin { cc.noharry.bothy.server.cards.BothyCards(it) } +
         // The person's own agents, the local endpoint other A2A clients hand tasks to, and client mode; its tools come
         // first among the plugins' run tools, as before it was a plugin.
@@ -78,6 +87,7 @@ internal fun bothyConfig() = AppServerConfig(
         MemoryPlugin(page = BOTHY_MEMORY_PAGE) +
         // Pictures drawn with the image model set up on its settings page, shown on the overlay.
         BothyImages,
+    ignoredPlugins = ignoredPlugins,
     persona = BothyPersona,
     // The Playground's 「回到车机」 and Bothy's skills; its rules and gates read the run, so they are BothyRuns'.
     tools = ::bothyTools,
@@ -85,9 +95,10 @@ internal fun bothyConfig() = AppServerConfig(
     // A new installation allows everything, as Bothy always has; a mode the person picks on its screens is kept.
     approvals = ConfirmationMode.ALLOW_ALL_SESSION,
     // The demo car, when a screen turns the simulated backend on.
-    simulatedModel = ::BothyFixtureModel,
+    simulatedBackend = simulatedBackend,
+    simulatedModel = simulatedModel,
     presets = bothyPresets(),
-    voice = BothyVoice,
+    voice = if ("voice" in ignoredPlugins) VoicePort.NONE else BothyVoice.asPluginPort(),
     models = BothyModels,
     runs = BothyRuns,
     replayCheck = BothyReplayCheck,
@@ -102,7 +113,7 @@ internal fun bothyConfig() = AppServerConfig(
     allowUnsignedPackages = BuildConfig.DEBUG,
     // A debug build also listens on localabstract:bothy (tools/bothy-protocol) and localabstract:bothy-acp (editors).
     debugSockets = BuildConfig.DEBUG,
-    // Each run's model calls, events and replay check kept as files, as Bothy always has (debug and release alike).
+    // Each run's model calls, events and replay check kept in the conversation log (debug and release alike).
     diagnostics = true,
 )
 
@@ -111,9 +122,9 @@ internal const val BOTHY_SCENE = "debug-console"
 /**
  * Everything the server offers of its own: writing the workspace, the web, scripts (exec_js, still off on the basic
  * tools page until switched on) and subagents. Operating the screen and the device's tools are the plugins of the
- * runtime's agent-android-use and agent-device-capabilities, loaded from their manifests; drawn pages, plans, memory and
- * pictures are plugins Bothy lists ([PagesPlugin], [PlansPlugin], [MemoryPlugin], [ImagesPlugin]); starting after boot
- * is its settings plugin's ([BothySettingsFeature]).
+ * runtime's agent-android-use and the source module plugins/agent-device-capabilities, loaded from their manifests.
+ * Bothy lists its drawn pages, plans, memory and picture plugins ([PagesPlugin], [PlansPlugin], [MemoryPlugin],
+ * [ImagesPlugin]). Its settings plugin ([BothySettingsFeature]) starts it after boot.
  */
 internal val BothyBuiltIns = BuiltInFeatures(fileWriting = true, web = true, scripts = true, subagents = true)
 

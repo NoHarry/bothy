@@ -1,7 +1,4 @@
 package cc.noharry.agent.appserver.plans
-import android.util.Log
-import cc.noharry.agent.appserver.console.saveFileAtomically
-import cc.noharry.agent.appserver.console.setAsideUnreadable
 import cc.noharry.agent.appserver.console.singleLine
 import cc.noharry.agent.appserver.protocol.DEFAULT_WATCH_POLL_MS
 import cc.noharry.agent.appserver.tools.sensitiveIn
@@ -15,7 +12,6 @@ import cc.noharry.agent.appserver.protocol.WatchOp
 import cc.noharry.agent.appserver.protocol.repeatAt
 import cc.noharry.agent.appserver.protocol.view.valueText
 import cc.noharry.agent.appserver.runtime.modelText
-import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -251,27 +247,14 @@ internal fun planTextError(title: String, message: String, instruction: String?,
     else -> null
 }
 
-/**
- * The plans and the latest firings in one file, written whole on each change. At most [MAX_PLANS]: a new plan makes
- * room by dropping the oldest ended one, and is refused when every plan is still going.
- */
+/** A candidate book. Only [PlanLedger] can publish its changes, after their facts are durable. */
 internal class PlanBook(
-    private val file: File,
+    initialPlans: List<Plan> = emptyList(),
+    initialHistory: List<PlanFiring> = emptyList(),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private var plans: List<Plan>
-    private var history: List<PlanFiring>
-
-    init {
-        val loaded = runCatching { if (file.isFile) decodePlanFile(file.readText()) else null }
-            .onFailure {
-                Log.w(TAG, "plans unreadable, set aside: ${it.javaClass.simpleName}")
-                setAsideUnreadable(file)
-            }
-            .getOrNull()
-        plans = loaded?.first.orEmpty()
-        history = loaded?.second.orEmpty()
-    }
+    private var plans: List<Plan> = initialPlans
+    private var history: List<PlanFiring> = initialHistory
 
     @Synchronized fun plans(): List<Plan> = plans
 
@@ -325,9 +308,8 @@ internal class PlanBook(
     @Synchronized
     fun record(firing: PlanFiring) = save(plans, (listOf(firing) + history).take(MAX_HISTORY))
 
-    /** Throws IOException when the disk takes nothing; the plans in memory then stay as they were. */
+    /** Changes only this candidate; never writes a file or publishes state. */
     private fun save(nextPlans: List<Plan>, nextHistory: List<PlanFiring>) {
-        saveFileAtomically(file, encodePlanFile(nextPlans, nextHistory))
         plans = nextPlans
         history = nextHistory
     }
@@ -359,7 +341,7 @@ private const val MILLIS_PER_SECOND = 1_000L
  * (a floor of 1 would ask for -1, which a rain level never reads).
  */
 private const val MARGIN_SHARE = 0.05
-private const val MAX_HISTORY = 20
+internal const val MAX_HISTORY = 20
 private const val MAX_SAID_CHARS = 200
 private const val MAX_DAYS_AHEAD = 366L
 private const val ID_HEX_CHARS = 8

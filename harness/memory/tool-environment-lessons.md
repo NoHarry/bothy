@@ -23,3 +23,14 @@
 - **变通方法**：设置 NODE_OPTIONS=--openssl-legacy-provider 或升级认证库
 
 -->
+### [2026-11-17] Isolate SDK output during composite validation
+
+- **ID**: mem-2026-11-17-001
+- **Type**: procedural
+- **Scope**: project
+- **Status**: active
+- **Confidence**: high
+- **Evidence**: `docs/design/log-as-source-migration.md`; `workspace/apps/android/settings.gradle.kts`.
+- **工具/环境**：Gradle SDK gates and host includeBuild validation.
+- **经验**：Two builds that reference the same physical SDK tree also share its classes, jars, generated API and test output. Parallel tasks can consume or replace each other's outputs, producing misleading failures even when their host trees differ.
+- **变通方法**：Run them sequentially, or point each host validation at its own SDK worktree fixed to the reviewed commit. Keep each measured source tree unchanged until its build exits; separate independent review probes from author gates.

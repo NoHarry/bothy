@@ -28,7 +28,7 @@ internal object RunSpeech {
     fun speak(event: ThreadEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) {
         if (isSilenced(requestId)) return
         routeRunSpeech(event, owns, VoiceController.realtimeSpeaks, RealtimeWaits.waiting, { reply -> RealtimeWaits.hold(requestId, reply) },
-            VoiceController::tellRealtime, say)
+            { text, speak -> VoiceController.tellRealtime(text, speak) }, say)
     }
 
     private const val MAX_SILENCED = 8

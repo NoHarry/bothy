@@ -4,7 +4,6 @@
     <string name="settings_section_models">Models and services</string>
     <string name="settings_section_image_model">Image model</string>
     <string name="settings_section_voice">Voice</string>
-    <string name="settings_section_companion">Companion</string>
     <string name="settings_section_realtime">End-to-end voice</string>
     <string name="settings_section_usage">Usage and cost</string>
     <string name="settings_section_memory">Memory</string>

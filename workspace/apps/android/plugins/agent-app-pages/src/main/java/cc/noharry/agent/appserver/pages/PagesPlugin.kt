@@ -14,8 +14,8 @@ import cc.noharry.agent.appserver.server.PluginContext
  * say when they are in front (`app/inFront`). Every main run with a service's model has the tool (a session that took it
  * up still finds it), but only a run that started while the app's screens were in front may draw: such a run reads
  * [whenToDraw], the host's words on when a page beats words, and any other is told to answer in words. The host's own
- * models (on-device ones) write no page that works, and a subagent shows nothing, so neither gets it. The pages are kept
- * under the conversation's folder (`files/drawn-pages/`), read back with `pages/read`, and deleted with the conversation
+ * models (on-device ones) write no page that works, and a subagent shows nothing, so neither gets it. The page source is its logged tool call; `files/drawn-pages/` is a rebuildable cache,
+ * read back with `pages/read` and deleted with the conversation
  * or with the runtime data, whether the plugin runs or not. Drawing never asks: it only shows something.
  */
 @ExperimentalAppServerApi
@@ -24,7 +24,7 @@ class PagesPlugin(private val whenToDraw: List<String> = emptyList()) : AppServe
 
     override fun apply(ctx: PluginContext) {
         val app = ctx.app
-        ctx.routes(pageRoutes(app))
+        ctx.routes(pageRoutes(app, PageLog(app, ctx.facts)))
         ctx.ownToolServer(PAGE_TOOL_SERVER_ID) { _, _ -> false }
         ctx.runTools { facts ->
             if (!offered(facts)) emptyList() else listOf(PageToolProvider(facts.context, facts.appInFront == true) { ctx.offers(ServerFeatures.CARDS) })

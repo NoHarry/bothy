@@ -28,8 +28,8 @@ evals:
 platforms:
   android:
     path: "workspace/apps/android"
-    build: "./gradlew assembleDebug"
-    test: "./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest :agent-app-cards:testDebugUnitTest :agent-app-pages:testDebugUnitTest :agent-app-memory:testDebugUnitTest :agent-app-images:testDebugUnitTest :agent-app-plans:testDebugUnitTest :agent-app-a2a:testDebugUnitTest :agent-app-cards:apiCheck :agent-app-pages:apiCheck :agent-app-memory:apiCheck :agent-app-images:apiCheck :agent-app-plans:apiCheck :agent-app-a2a:apiCheck checkPluginsStandAlone"
+    build: "./gradlew assembleDebug :bothy-app:assembleRelease :bothy-app:lintDebug :bothy-app:lintRelease :bothy-server:lintDebug compileDebugAndroidTestKotlin"
+    test: "./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest :agent-app-cards:testDebugUnitTest :agent-app-pages:testDebugUnitTest :agent-app-memory:testDebugUnitTest :agent-app-images:testDebugUnitTest :agent-app-plans:testDebugUnitTest :agent-app-a2a:testDebugUnitTest :agent-device-capabilities:testDebugUnitTest :agent-device-capabilities:testWithoutAppServer :agent-app-cards:apiCheck :agent-app-pages:apiCheck :agent-app-memory:apiCheck :agent-app-images:apiCheck :agent-app-plans:apiCheck :agent-app-a2a:apiCheck :agent-device-capabilities:apiCheck checkPluginsStandAlone"
     gradle_modules:
       - ":bothy-protocol"
       - ":bothy-server"
@@ -104,13 +104,13 @@ architecture:
       path: "workspace/apps/android/bothy-app/src/main/**"
       level: 0
       import_prefix: "cc.noharry.bothy.app"
-    # Bothy's server: the runtime's app server (cc.noharry:agent-app-server, in the runtime's repository) with Bothy's
-    # features (voice, on-device model, checks, Playground, its settings); imports nothing of the front ends.
+    # Bothy's server uses cc.noharry:agent-app-server and agent-app-protocol 0.6.0 from Maven Central by default.
+    # It adds voice, the on-device model, checks, Playground and settings, and imports nothing from the front ends.
     - name: "bothy_server"
       path: "workspace/apps/android/bothy-server/src/main/**"
       level: 1
       import_prefix: "cc.noharry.bothy.server"
-    # Bothy's part of the protocol (voice, checks, on-device model, companion, connectors), on the app server's protocol:
+    # Bothy's part of the protocol (voice, checks, on-device model, connectors), on the app server's protocol:
     # imports neither side.
     - name: "bothy_protocol"
       path: "workspace/apps/android/bothy-protocol/src/main/**"
@@ -137,16 +137,16 @@ architecture:
         - "workspace/apps/android/plugins/agent-app-cards/**"
         - "workspace/apps/android/bothy-*/**"
       note: "Cards and offers come with CardsPlugin."
-    # Operating the screen and the device's tools, their plugins included, are the runtime's agent-android-use and
-    # agent-device-capabilities, loaded from their manifests: no plugin here names them.
+    # The server discovers both AndroidUsePlugin and DeviceToolsPlugin through their manifests.
     - import_prefix: "cc.noharry.agent.androiduse"
       allowed_paths:
         - "workspace/apps/android/bothy-*/**"
       note: "Operating the screen comes with the runtime's agent-android-use (AndroidUsePlugin, loaded from its manifest)."
     - import_prefix: "cc.noharry.agent.device"
       allowed_paths:
+        - "workspace/apps/android/plugins/agent-device-capabilities/**"
         - "workspace/apps/android/bothy-*/**"
-      note: "The device's tools come with the runtime's agent-device-capabilities (DeviceToolsPlugin, loaded from its manifest)."
+      note: "DeviceToolsPlugin and its providers live in plugins/agent-device-capabilities."
     - import_prefix: "cc.noharry.agent.appserver.pages"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-pages/**"

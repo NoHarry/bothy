@@ -106,7 +106,7 @@ internal fun SessionPane(
                 verticalArrangement = Arrangement.spacedBy(Dimens.spaceXsMd),
                 modifier = Modifier.weight(1f),
             ) {
-                items(state.sessions, key = { it.sessionId }) { session ->
+                items(visibleSidebarSessions(state.sessions, state.activeSessionId), key = { it.sessionId }) { session ->
                     SessionRow(
                         session = session,
                         selected = session.sessionId == state.activeSessionId,
@@ -116,6 +116,10 @@ internal fun SessionPane(
                         },
                         onDelete = { actions.deleteSession(session.sessionId) },
                     )
+                }
+                // The server reads the conversations newest first after a start; the rest are on their way.
+                if (state.sessionsLoading) item(key = "loading") {
+                    Text(stringResource(R.string.sessions_loading), style = ConsoleType.meta, color = ConsoleColors.muted)
                 }
             }
         }
@@ -133,6 +137,13 @@ internal fun SessionPane(
         )
     }
 }
+
+/** D3: Keep non-empty conversations plus the active newly created 0-turn draft visible in the tablet sidebar. */
+internal fun visibleSidebarSessions(
+    sessions: List<cc.noharry.agent.appserver.protocol.SessionSummary>,
+    activeSessionId: String?,
+): List<cc.noharry.agent.appserver.protocol.SessionSummary> =
+    sessions.filter { it.turnCount > 0 || (!activeSessionId.isNullOrBlank() && it.sessionId == activeSessionId) }
 
 @Composable
 private fun PaneModeChip(label: String, selected: Boolean, onClick: () -> Unit) {

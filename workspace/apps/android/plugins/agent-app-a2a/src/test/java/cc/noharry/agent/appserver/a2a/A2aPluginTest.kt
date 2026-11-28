@@ -45,6 +45,38 @@ class A2aPluginTest {
         AppServerTesting.reset()
     }
 
+    @Test fun anUnreadableArchiveReportsIncompleteCleanupAndPreservesTheSource() {
+        val archive = java.io.File(app.noBackupFilesDir, "legacy-0.5").apply { mkdirs() }
+        val copy = java.io.File(archive, "a2a-delegations.json").apply { writeText("[]") }
+        val source = java.io.File(app.noBackupFilesDir, "a2a-delegations.json").apply { writeText("[]") }
+        assertFalse(clearA2aLegacyFiles(app, listArchive = { null }))
+        assertTrue(copy.isFile)
+        assertTrue(source.isFile)
+    }
+
+    @Test fun clearingHistoryRemovesLegacyAndQuarantinedCopiesWhileRunningOrOffAndKeepsConfiguration() {
+        host.startAll()
+        A2aTokens.save(app, "fixture-retained", "fixture-retained-access-token")
+        val directory = java.io.File(app.noBackupFilesDir, "legacy-0.5").apply { mkdirs() }
+        val unrelated = java.io.File(directory, "another-plugin.json").apply { writeText("unrelated configuration") }
+        for (running in listOf(true, false)) {
+            if (!running) host.setEnabled("a2a", false)
+            directory.mkdirs()
+            val copies = listOf(java.io.File(app.noBackupFilesDir, "a2a-delegations.json"),
+                java.io.File(directory, "a2a-delegations.json"),
+                java.io.File(directory, "a2a-delegations-${"b".repeat(64)}.json"),
+                java.io.File(directory, "a2a-delegations-corrupt-${"a".repeat(64)}.json"))
+            copies.forEach { it.writeText("[]") }
+            assertTrue(host.additions.clearData(cc.noharry.agent.appserver.server.DataClearing("another-thread")))
+            assertTrue(copies.drop(1).all { it.isFile })
+            assertTrue(host.additions.clearData(cc.noharry.agent.appserver.server.DataClearing(sessionId = null)))
+            assertTrue(copies.none { it.exists() })
+            assertTrue(directory.listFiles().orEmpty().none { it.name.startsWith("a2a-delegations") })
+            assertEquals("unrelated configuration", unrelated.readText())
+            assertEquals("fixture-retained-access-token", A2aTokens.read(app, "fixture-retained"))
+        }
+    }
+
     @Test
     fun withoutThePluginNothingOfA2aRuns() {
         connectAgent()

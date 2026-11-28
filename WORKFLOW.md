@@ -113,6 +113,8 @@ When working in this repository:
 13. For plan, research, review, partial implementation, or interrupted work, update local handoff with `agent_runtime.py handoff` or `agent_runtime.py pause` before stopping.
 14. Treat completion bar warnings as advisory; do not bypass validation, but do not block checkpoint/WIP commits solely because local completion bar has pending items.
 15. Run the selected validation profile unless the task is explicitly documentation-only and the profile allows a narrower check.
+    The Android build step also assembles the release app, runs app debug/release and server debug lint, and compiles
+    instrumented tests. Connected-device execution is separate and must name the device serial in its evidence.
 16. Treat `WORKFLOW.md` as a repository execution contract, not as a replacement for `AGENTS.md`, feature `goal-contract.md`, `CONSTRAINTS.md`, or `harness.yaml`.
 17. Do not bypass validation, local hooks, project review rules, or owner-required human gates.
 18. If required information is missing, produce a Human Action Required note instead of guessing project policy.

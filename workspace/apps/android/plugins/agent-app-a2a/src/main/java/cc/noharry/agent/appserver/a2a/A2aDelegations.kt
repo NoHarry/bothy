@@ -17,6 +17,7 @@ import cc.noharry.agent.appserver.protocol.FindingCode
 import cc.noharry.agent.appserver.protocol.USER_TURN_LABEL
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.runtime.modelText
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +27,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -45,6 +52,8 @@ data class A2aDelegation(
     val startedAtEpochMillis: Long,
     /** The A2A profile it went through, so following can resume after the app restarts; empty when unknown. */
     val profileId: String = "",
+    val threadId: String? = null,
+    val contextId: String? = null,
 )
 
 /** How following ended: the settled task, or why the device stopped following without one. */
@@ -69,11 +78,13 @@ data class A2aPendingQuestion(
  * A settled delegation as one turn: [display] is what the transcript and the screens show, [model] what the agent reads
  * (what was asked, the card, the saved pictures, a question's task id).
  */
-data class A2aReport(val display: String, val model: String, val taskId: String = "")
+data class A2aReport(val display: String, val model: String, val taskId: String = "", val deliveryKey: String = "", val threadId: String? = null)
 
 interface A2aDelegationSink {
     @OptIn(ExperimentalA2aClientApi::class)
-    fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef)
+    suspend fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef)
+
+    suspend fun answered(taskId: String) = Unit
 
     fun pendingQuestions(agentLabel: String): List<A2aPendingQuestion> = emptyList()
 
@@ -85,210 +96,297 @@ interface A2aDelegationSink {
  * Follows delegated tasks in the background, outside any run, while the A2A plugin runs. A settled one becomes a
  * [A2aReport] after its pictures are saved, which the plugin hands the conversation as a spoken turn
  * ([cc.noharry.agent.appserver.server.PluginContext.deliver]). Only polls: the user's agent cannot reach the device.
- * [views] is what the screens show; tasks still being followed are kept in a no-backup file and followed again after
- * the app restarts, or the plugin is turned on again ([stop] is to them what a restart is).
+ * [views] is rebuilt from host facts; open tasks and undelivered reports resume after a restart or plugin restart.
  */
 internal object A2aDelegations : A2aDelegationSink {
-    private class Host(val context: Context, val deliver: (A2aReport) -> Unit)
-
     @OptIn(ExperimentalA2aClientApi::class)
-    private class Follower(val client: A2aClient, val remote: RemoteAgentRef)
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val jobs = ConcurrentHashMap<String, Job>()
-    private val followers = ConcurrentHashMap<String, Follower>()
-
-    /** The first request of each task still open, so an answered question reports against what was asked. */
-    private val requests = ConcurrentHashMap<String, String>()
-    private val questions = ConcurrentHashMap<String, A2aPendingQuestion>()
-    private val mutableViews = MutableStateFlow<List<DelegationView>>(emptyList())
-    val views: StateFlow<List<DelegationView>> = mutableViews
-
-    @Volatile
-    private var host: Host? = null
-
-    fun start(context: Context, deliver: (A2aReport) -> Unit) {
-        host = Host(context.applicationContext, deliver)
-        scope.launch { resume(context.applicationContext) }
+    private class Host(val ctx: cc.noharry.agent.appserver.server.PluginContext) {
+        val context = ctx.app
+        val scope = CoroutineScope(SupervisorJob(ctx.scope.coroutineContext[Job]) + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            Log.w(TAG, "A2A background work failed (${error.javaClass.simpleName}).")
+        })
+        val journal = A2aJournal(ctx.facts)
+        val lifecycle = Mutex()
+        val presentation = Mutex()
+        val updates = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val jobs = ConcurrentHashMap<String, Job>()
+        val followers = ConcurrentHashMap<String, Pair<A2aClient, RemoteAgentRef>>()
+        private val clients = LinkedHashSet<A2aClient>()
+        @Volatile var following: AutoCloseable? = null
+        @Volatile var state = A2aLogState()
+        init { scope.coroutineContext[Job]!!.invokeOnCompletion {
+            updates.close()
+            following?.close()
+            val closing = synchronized(clients) { clients.toList().also { clients.clear() } }
+            closing.forEach { runCatching { it.close() } }
+        }; scope.launch { for (signal in updates) {
+            try { A2aDelegations.refreshView(this@Host) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (failure: Exception) { Log.w(TAG, "A2A view will retry (${failure.javaClass.simpleName})."); delay(1_000); updates.trySend(Unit) }
+        } } }
+        fun own(client: A2aClient): Boolean = synchronized(clients) {
+            if (!scope.isActive) return@synchronized false
+            clients += client
+            true
+        }
+        fun release(client: A2aClient) { if (synchronized(clients) { clients.remove(client) }) runCatching { client.close() } }
+        fun take(client: A2aClient): Boolean = synchronized(clients) { clients.remove(client) }
     }
 
-    /**
-     * The plugin stopped: following stops, as when the app stops. What is still open stays in the no-backup file
-     * (nothing is written now) and is followed again when it starts; the views and unanswered questions are let go.
-     */
+    private val mutableViews = MutableStateFlow<List<DelegationView>>(emptyList())
+    val views: StateFlow<List<DelegationView>> = mutableViews
+    @Volatile private var host: Host? = null
+    @Volatile private var activeContext: cc.noharry.agent.appserver.server.PluginContext? = null
+
+    @Synchronized
+    fun start(ctx: cc.noharry.agent.appserver.server.PluginContext) {
+        stop()
+        activeContext = ctx
+        val owned = Host(ctx)
+        host = owned
+        owned.scope.launch { initialize(owned) }
+    }
+
+    private suspend fun initialize(owned: Host) {
+        while (owned.scope.isActive && host === owned) {
+            try {
+                // The journal is on the host stream alone: no conversation is read for it.
+                if (owned.following == null) owned.following = owned.journal.view.followHost { owned.updates.trySend(Unit) }
+                refreshView(owned)
+                owned.ready.complete(Unit)
+                resume(owned)
+                return
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                owned.ready.cancel(cancelled)
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "A2A journal initialization will retry (${failure.javaClass.simpleName}).")
+                delay(1_000)
+            }
+        }
+    }
+
+    /** Stop releases every task/closure; facts and P12 retain any report not yet delivered. */
+    @Synchronized
     fun stop() {
+        val previous = host
         host = null
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
-        followers.clear()
-        requests.clear()
-        questions.clear()
-        settledStatus.clear()
+        activeContext = null
+        previous?.scope?.coroutineContext?.get(Job)?.cancel()
         mutableViews.value = emptyList()
     }
 
-    override fun pendingQuestions(agentLabel: String): List<A2aPendingQuestion> {
-        val cutoff = System.currentTimeMillis() - QUESTION_TTL_MS
-        questions.values.removeIf { it.askedAtEpochMillis < cutoff }
-        return questions.values.filter { it.agentLabel == agentLabel }.sortedBy { it.askedAtEpochMillis }
+    @Synchronized
+    fun clear() {
+        val previous = host
+        host = null
+        previous?.scope?.coroutineContext?.get(Job)?.cancel()
+        mutableViews.value = emptyList()
     }
 
-    override fun inFlight(agentLabel: String): List<DelegationView> =
-        views.value.filter { it.agentLabel == agentLabel && !it.stage.settled }.sortedBy { it.startedAtEpochMillis }
+    override fun pendingQuestions(agentLabel: String): List<A2aPendingQuestion> =
+        host?.state?.questions(agentLabel, System.currentTimeMillis()).orEmpty()
+
+    override fun inFlight(agentLabel: String): List<DelegationView> = host?.state?.entries?.values.orEmpty()
+        .filter { it.open && it.delegation.agentLabel == agentLabel }.map { it.view }.sortedBy { it.startedAtEpochMillis }
 
     @OptIn(ExperimentalA2aClientApi::class)
-    override fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
-        questions.remove(delegation.taskId)
-        val followed = delegation.copy(instruction = requests.getOrPut(delegation.taskId) { delegation.instruction })
-        jobs.remove(followed.taskId)?.cancel()
-        followers[followed.taskId] = Follower(client, remote)
-        show(followed, DelegationStage.DELIVERED)
-        jobs[followed.taskId] = scope.launch { settle(followed, client, remote) }
+    override suspend fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
+        val owned = synchronized(this) {
+            host ?: run { start(checkNotNull(activeContext) { "The A2A plugin is stopped." }); checkNotNull(host) }
+        }
+        inLifetime(owned) {
+        awaitDelegationStartup(owned.ready)
+        owned.lifecycle.withLock {
+        check(host === owned && owned.scope.isActive) { "The A2A plugin is stopped." }
+        owned.jobs.remove(delegation.taskId)?.cancelAndJoin()
+        val entry = owned.journal.delegated(delegation)
+        owned.journal.answered(delegation.taskId)
+        val followed = delegation.copy(instruction = entry.delegation.instruction,
+            threadId = entry.delegation.threadId, contextId = entry.delegation.contextId)
+        val view = entry.view.copy(stage = DelegationStage.DELIVERED, startedAtEpochMillis = followed.startedAtEpochMillis,
+            statusText = "", outcome = null, said = "", steps = emptyList(), ended = null)
+        owned.journal.state(delegation.taskId, view, open = true)
+        refreshView(owned)
+        launchFollower(owned, followed, client, remote)
+        }
+        }
     }
 
-    /** Stops following and asks the remote agent's relay to stop waiting (Grok itself cannot be stopped). */
+    override suspend fun answered(taskId: String) {
+        val owned = host ?: return
+        inLifetime(owned) {
+            awaitDelegationStartup(owned.ready)
+            owned.journal.answered(taskId)
+            refreshView(owned)
+        }
+    }
+
+    /** Clear/stop cancel the operation as well as its followers; when the caller is still active, plugin stop reports a normal error rather than aborting the turn. */
+    private suspend fun <T> inLifetime(owned: Host, block: suspend () -> T): T {
+        val caller = kotlinx.coroutines.currentCoroutineContext()
+        caller.ensureActive()
+        val operation = owned.scope.async(caller.minusKey(Job)) {
+            check(host === owned && owned.scope.isActive) { "The A2A plugin is stopped." }
+            block()
+        }
+        try {
+            return operation.await()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            caller.ensureActive()
+            throw IllegalStateException("The A2A plugin is stopped.", cancelled)
+        } finally {
+            operation.cancel()
+        }
+    }
+
     @OptIn(ExperimentalA2aClientApi::class)
     fun cancel(taskId: String) {
-        jobs.remove(taskId)?.cancel()
-        val follower = followers.remove(taskId)
-        requests.remove(taskId)
-        update(taskId) {
-            it.copy(stage = DelegationStage.CANCELLED, outcome = modelText("已停止跟踪", "No longer followed"), ended = finding(FindingCode.A2A_STOPPED), updatedAtEpochMillis = System.currentTimeMillis())
+        val owned = host ?: return
+        owned.scope.launch {
+            try {
+            awaitDelegationStartup(owned.ready)
+            owned.lifecycle.withLock {
+            val follower = owned.followers.remove(taskId)
+            val closeAfter = follower?.let { owned.take(it.first) } == true
+            try {
+            owned.jobs.remove(taskId)?.cancelAndJoin()
+            follower?.let { (client, remote) -> runCatching { client.cancelTask(remote, taskId) } }
+            } finally { if (closeAfter) follower?.first?.let { runCatching { it.close() } } }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (host !== owned) return@withLock
+            val entry = owned.journal.read().entries[taskId] ?: return@withLock
+            owned.journal.state(taskId, entry.view.copy(stage = DelegationStage.CANCELLED,
+                outcome = modelText("已停止跟踪", "No longer followed"), ended = finding(FindingCode.A2A_STOPPED),
+                updatedAtEpochMillis = System.currentTimeMillis()), open = false)
+            refreshView(owned)
+            }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (failure: Exception) { Log.w(TAG, "A2A cancellation failed (${failure.javaClass.simpleName}).") }
         }
-        if (follower != null) scope.launch { runCatching { follower.client.cancelTask(follower.remote, taskId) } }
     }
 
-    /** The settled task's report was spoken as a turn: its stage becomes the outcome's. */
+    /** P12's done record, rather than a process callback, owns the final stage after a restart too. */
     fun markDelivered(taskId: String) {
-        update(taskId) { view -> if (view.stage == DelegationStage.REPORTING) view.copy(stage = reportedStage(view)) else view }
+        val owned = host ?: return
+        owned.updates.trySend(Unit)
     }
 
     @OptIn(ExperimentalA2aClientApi::class)
-    private suspend fun settle(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
-        val followed = followDelegation(delegation, onPoll = { task -> polled(delegation.taskId, task) }) {
-            client.getTask(remote, delegation.taskId)
+    private fun launchFollower(owned: Host, delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
+        if (host !== owned || !owned.scope.isActive) return
+        val job = owned.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                var result: A2aFollowed? = null
+                while (isActive) {
+                    try {
+                        if (result == null) result = followDelegation(delegation, onPoll = { polled(owned, delegation.taskId, it) }) {
+                            client.getTask(remote, delegation.taskId)
+                        }
+                        settle(owned, delegation, requireNotNull(result), remote)
+                        break
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.w(TAG, "A2A report will retry (${failure.javaClass.simpleName}).")
+                        delay(1_000)
+                    }
+                }
+            } finally {
+                owned.jobs.remove(delegation.taskId, kotlinx.coroutines.currentCoroutineContext()[Job])
+                owned.followers.remove(delegation.taskId, client to remote)
+                owned.release(client)
+            }
         }
-        jobs.remove(delegation.taskId)
-        followers.remove(delegation.taskId)
+        val previous = owned.jobs.putIfAbsent(delegation.taskId, job)
+        if (previous != null && (!previous.isCompleted || !owned.jobs.replace(delegation.taskId, previous, job))) {
+            job.cancel(); owned.release(client); return
+        }
+        owned.followers[delegation.taskId] = client to remote
+        job.start()
+    }
+
+    @OptIn(ExperimentalA2aClientApi::class)
+    private suspend fun settle(owned: Host, delegation: A2aDelegation, followed: A2aFollowed, remote: RemoteAgentRef?) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (host !== owned) return
         val parts = followed.task?.let(::reportParts)
-        val pictures = host?.let { fetchReportPictures(it.context, remote, delegation.taskId, parts?.pictures.orEmpty()) }.orEmpty()
+        val pictures = if (remote == null) emptyList() else fetchReportPictures(owned.context, remote,
+            parts?.pictures.orEmpty(), facts = owned.ctx.facts)
         val report = delegationReport(delegation, followed, pictures)
-        if (followed.task?.status == A2aTask.Status.INPUT_REQUIRED) {
-            questions[delegation.taskId] = A2aPendingQuestion(
-                delegation.agentLabel, delegation.taskId, parts?.text.orEmpty(), System.currentTimeMillis(),
-            )
-        } else {
-            requests.remove(delegation.taskId)
-        }
-        val stage = if (followed.task == null) DelegationStage.LOST else DelegationStage.REPORTING
-        val completed = followed.task?.status == A2aTask.Status.COMPLETED
-        update(delegation.taskId) { view ->
-            view.copy(
-                stage = stage, outcome = report.display, statusText = parts?.text.orEmpty(), updatedAtEpochMillis = System.currentTimeMillis(),
-                said = parts?.text.orEmpty(),
-                ended = followed.why,
-                // The last progress report was before the final steps; a completed task finished them all.
-                steps = if (completed) view.steps.map { it.copy(status = "done") } else view.steps,
-            )
-        }
-        settledStatus[delegation.taskId] = followed.task?.status
-        Log.i(TAG, "delegation ${delegation.taskId} settled: ${report.display.substringBefore('】')}】 pictures=${pictures.size}")
-        host?.deliver?.invoke(report)
-    }
-
-    /** The status each settled task ended with, for the stage its view takes once its report is spoken. */
-    @OptIn(ExperimentalA2aClientApi::class)
-    private val settledStatus = ConcurrentHashMap<String, A2aTask.Status?>()
-
-    @OptIn(ExperimentalA2aClientApi::class)
-    private fun reportedStage(view: DelegationView): DelegationStage = when (settledStatus.remove(view.taskId)) {
-        A2aTask.Status.COMPLETED -> DelegationStage.DONE
-        A2aTask.Status.INPUT_REQUIRED -> DelegationStage.ASKING
-        A2aTask.Status.CANCELLED -> DelegationStage.CANCELLED
-        A2aTask.Status.REJECTED -> DelegationStage.REJECTED
-        else -> DelegationStage.FAILED
+        val entry = owned.journal.read().entries[delegation.taskId] ?: return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (host !== owned) return
+        val stage = followed.task?.status.reportedStage()
+        val kind = when (stage) { DelegationStage.DONE -> "DONE"; DelegationStage.ASKING -> "ASKING"; DelegationStage.LOST -> "LOST"; else -> "FAILED" }
+        val view = entry.view.copy(stage = DelegationStage.REPORTING, outcome = report.display,
+            statusText = parts?.text.orEmpty(), said = parts?.text.orEmpty(), ended = followed.why,
+            updatedAtEpochMillis = System.currentTimeMillis(),
+            steps = if (stage == DelegationStage.DONE) entry.view.steps.map { it.copy(status = "done") } else entry.view.steps)
+        val logged = owned.journal.report(delegation.taskId, kind, report, view, stage, parts?.text.orEmpty(), pictures.mapNotNull { it.sha256 })
+        refreshView(owned)
+        if (host === owned && owned.scope.isActive) owned.ctx.deliver(logged.report.toDelivery(owned.context))
     }
 
     @OptIn(ExperimentalA2aClientApi::class)
-    private fun polled(taskId: String, task: A2aTask) {
-        if (task.status in SETTLED) return
+    private suspend fun polled(owned: Host, taskId: String, task: A2aTask) {
+        if (task.status in SETTLED || host !== owned) return
+        val previous = owned.journal.read().entries[taskId]?.view ?: return
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        if (host !== owned) return
         val progress = relayProgress(task)
-        update(taskId) { view ->
-            view.copy(
-                stage = progress.stage,
-                statusText = task.statusMessage?.parts.orEmpty().text().ifBlank { view.statusText },
-                steps = progress.steps.ifEmpty { view.steps },
-                updatedAtEpochMillis = System.currentTimeMillis(),
-            )
-        }
+        owned.journal.state(taskId, previous.copy(stage = progress.stage,
+            statusText = task.statusMessage?.parts.orEmpty().text().ifBlank { previous.statusText },
+            steps = progress.steps.ifEmpty { previous.steps }, updatedAtEpochMillis = System.currentTimeMillis()), open = true)
+        refreshView(owned)
     }
 
-    private fun show(delegation: A2aDelegation, stage: DelegationStage) {
-        val view = DelegationView(
-            delegation.profileId, delegation.agentLabel, delegation.taskId, delegation.instruction.shortened(),
-            delegation.startedAtEpochMillis, stage,
-        )
-        mutableViews.update { views -> (views.filterNot { it.taskId == delegation.taskId } + view).kept() }
-        persist()
-    }
-
-    private fun update(taskId: String, change: (DelegationView) -> DelegationView) {
-        mutableViews.update { views -> views.map { if (it.taskId == taskId) change(it) else it }.kept() }
-        persist()
-    }
-
-    /** In-flight delegations, and settled ones from the last half hour, at most [MAX_VIEWS]. */
-    private fun List<DelegationView>.kept(): List<DelegationView> {
+    private fun publish(owned: Host, state: A2aLogState) {
+        if (host !== owned) return
+        owned.state = state
         val cutoff = System.currentTimeMillis() - SETTLED_KEPT_MS
-        return filter { !it.stage.settled || it.updatedAtEpochMillis >= cutoff }.sortedBy { it.startedAtEpochMillis }.takeLast(MAX_VIEWS)
+        mutableViews.value = state.entries.values.map { it.view }.filter { !it.stage.settled || it.updatedAtEpochMillis >= cutoff }
+            .sortedBy { it.startedAtEpochMillis }.takeLast(MAX_VIEWS)
     }
 
-    /** Tasks still being followed, so following resumes after a restart; written on every change. */
-    private fun persist() {
-        val context = host?.context ?: return
-        val open = mutableViews.value.filterNot { it.stage.settled }
-        runCatching {
-            val json = JsonArray(open.map { view ->
-                JsonObject(mapOf(
-                    "profileId" to JsonPrimitive(view.profileId), "agentLabel" to JsonPrimitive(view.agentLabel),
-                    "taskId" to JsonPrimitive(view.taskId), "request" to JsonPrimitive(requests[view.taskId] ?: view.request),
-                    "startedAt" to JsonPrimitive(view.startedAtEpochMillis),
-                ))
-            })
-            File(context.noBackupFilesDir, PERSIST_FILE).writeText(json.toString())
-        }.onFailure { Log.w(TAG, "delegations not saved: ${it.message}") }
-    }
+    private suspend fun refreshView(owned: Host) = owned.presentation.withLock { publish(owned, owned.journal.read()) }
 
-    /** Follows again what was being followed when the app stopped; a profile that is gone ends as [DelegationStage.LOST]. */
     @OptIn(ExperimentalA2aClientApi::class)
-    private fun resume(context: Context) {
-        val saved = runCatching { File(context.noBackupFilesDir, PERSIST_FILE).takeIf { it.exists() }?.readText() }.getOrNull() ?: return
-        val entries = runCatching { Json.parseToJsonElement(saved) as? JsonArray }.getOrNull().orEmpty()
-        val config = runCatching { A2aModuleConfig.load(context) }.getOrNull()
-        for (entry in entries.mapNotNull { it as? JsonObject }) {
-            val delegation = A2aDelegation(
-                agentLabel = entry.string("agentLabel"), taskId = entry.string("taskId"), instruction = entry.string("request"),
-                startedAtEpochMillis = (entry["startedAt"] as? JsonPrimitive)?.longOrNull ?: 0L, profileId = entry.string("profileId"),
-            )
-            if (delegation.taskId.isEmpty() || jobs.containsKey(delegation.taskId)) continue
-            val profile = config?.state?.profiles?.firstOrNull { it.id == delegation.profileId }
+    private suspend fun resume(owned: Host) {
+        val state = owned.journal.read()
+        state.reports.values.forEach { if (host === owned) owned.ctx.deliver(it.report.toDelivery(owned.context)) }
+        val config = A2aModuleConfig.load(owned.context)
+        state.entries.values.filter { it.open }.forEach { saved -> owned.lifecycle.withLock {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (host !== owned) return
+            val entry = owned.journal.read().entries[saved.delegation.taskId] ?: return@withLock
+            if (!entry.open || owned.jobs[entry.delegation.taskId]?.isActive == true) return@withLock
+            val d = entry.delegation.copy(startedAtEpochMillis = entry.view.startedAtEpochMillis)
+            val profile = config.state.profiles.firstOrNull { it.id == d.profileId }
             val client = profile?.let { runCatching { config.createClient(it.id) }.getOrNull() }
             if (profile == null || client == null) {
-                show(delegation, DelegationStage.LOST)
-                update(delegation.taskId) {
-                    it.copy(
-                        outcome = modelText(
-                            "App 重启后没能接着跟踪（${delegation.agentLabel} 的配置不在了）",
-                            "Not followed after the app restarted (${delegation.agentLabel}'s settings are gone)",
-                        ),
-                        ended = finding(FindingCode.A2A_LOST_SETTINGS, delegation.agentLabel))
-                }
-                continue
-            }
-            Log.i(TAG, "delegation ${delegation.taskId} followed again after a restart")
-            track(delegation, client, RemoteAgentRef(id = profile.id, endpoint = profile.endpoint))
-        }
+                settle(owned, d, A2aFollowed(null, "The agent's settings are gone.", finding(FindingCode.A2A_LOST_SETTINGS, d.agentLabel)), null)
+            } else if (owned.own(client)) launchFollower(owned, d, client, RemoteAgentRef(id = profile.id, endpoint = profile.endpoint))
+            else client.close()
+        } }
     }
+}
+
+/** A damaged store cannot hold a foreground tool indefinitely while initialization retries; timeout surfaces as a normal error, not a turn cancellation. */
+internal suspend fun awaitDelegationStartup(ready: kotlinx.coroutines.Deferred<Unit>, timeoutMillis: Long = 30_000) {
+    kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) { ready.await() }
+        ?: throw IllegalStateException("The A2A journal did not start within ${timeoutMillis}ms.")
+}
+
+@OptIn(ExperimentalA2aClientApi::class)
+private fun A2aTask.Status?.reportedStage(): DelegationStage = when (this) {
+    A2aTask.Status.COMPLETED -> DelegationStage.DONE
+    A2aTask.Status.INPUT_REQUIRED -> DelegationStage.ASKING
+    A2aTask.Status.CANCELLED -> DelegationStage.CANCELLED
+    A2aTask.Status.REJECTED -> DelegationStage.REJECTED
+    null -> DelegationStage.LOST
+    else -> DelegationStage.FAILED
 }
 
 /** Where the relay says the open round stands, and the bot's step list, from the status message's data part. */
@@ -324,7 +422,7 @@ internal suspend fun followDelegation(
     now: () -> Long = System::currentTimeMillis,
     pause: suspend (Long) -> Unit = { delay(it) },
     /** Each answer while the task is still open, for its progress. */
-    onPoll: (A2aTask) -> Unit = {},
+    onPoll: suspend (A2aTask) -> Unit = {},
     getTask: suspend () -> A2aResult<A2aTask>,
 ): A2aFollowed {
     var failures = 0
@@ -481,6 +579,5 @@ private const val DATA_CARD = "card"
 private const val DATA_IMAGES = "images"
 private val STRUCTURED_KEYS = setOf(DATA_CARD, DATA_IMAGES, "images_failed")
 private const val TAG = "DebugA2aDelegation"
-private const val PERSIST_FILE = "a2a-delegations.json"
 private const val SETTLED_KEPT_MS = 30 * 60_000L
 private const val MAX_VIEWS = 12

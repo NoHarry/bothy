@@ -43,13 +43,13 @@ class DoubaoRealtimeTest {
             DoubaoRealtimeEvent.SessionCreated("a1ff"),
             parseDoubaoRealtimeEvent("""{"type":"session.created","event_id":"event_1","session":{"id":"a1ff"}}"""),
         )
-        assertEquals(DoubaoRealtimeEvent.HearingStarted, parseDoubaoRealtimeEvent("""{"item_id":"1","type":"conversation.item.input_audio_transcription.started"}"""))
+        assertEquals(DoubaoRealtimeEvent.HearingStarted("1"), parseDoubaoRealtimeEvent("""{"item_id":"1","type":"conversation.item.input_audio_transcription.started"}"""))
         assertEquals(
-            DoubaoRealtimeEvent.Hearing("今天"),
+            DoubaoRealtimeEvent.Hearing("今天", "1"),
             parseDoubaoRealtimeEvent("""{"content_index":0,"delta":"今天","type":"conversation.item.input_audio_transcription.delta","item_id":"1"}"""),
         )
         assertEquals(
-            DoubaoRealtimeEvent.Heard("今天有点累，陪我聊会天吧。"),
+            DoubaoRealtimeEvent.Heard("今天有点累，陪我聊会天吧。", "1"),
             parseDoubaoRealtimeEvent("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"1","text":"今天有点累，陪我聊会天吧。"}"""),
         )
         assertEquals(DoubaoRealtimeEvent.ReplyText("累了就慢慢聊。"), parseDoubaoRealtimeEvent("""{"type":"response.output_text.done","text":"累了就慢慢聊。"}"""))
@@ -218,11 +218,10 @@ class DoubaoRealtimeTest {
 
     @Test
     fun aNewConversationIsToldTheSessionsLatestExchanges() {
-        val request = "规划接机再吃素的路线（用户原话：「先去机场接她，再去吃素」）"
+        val request = "规划接机再吃素的路线"
         val result = "导航已经在走了：先去宝安机场 T3 接人，再开去若蘭慈素食馆。" + "路上".repeat(100)
         val told = realtimeInstructions("你是小博。", "- 称呼与身份：叫我老王", remembers = true, recent = listOf(request to result))
         assertTrue(told.contains("\n用户：规划接机再吃素的路线\n回答：导航已经在走了：先去宝安机场 T3 接人，再开去若蘭慈素食馆。"))
-        assertFalse(told.contains("先去机场接她"))
         val answer = told.lines().first { it.startsWith("回答：") }.removePrefix("回答：")
         assertTrue(answer.endsWith("…") && answer.length == 161)
         // What 小博 remembers stays last; with nothing said before, nothing is added.

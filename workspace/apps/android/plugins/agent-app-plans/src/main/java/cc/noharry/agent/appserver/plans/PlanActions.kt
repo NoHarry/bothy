@@ -16,10 +16,6 @@ import cc.noharry.agent.appserver.tools.validateInputSchema
 import cc.noharry.agent.spi.ToolDescriptor
 import cc.noharry.agent.mcp.McpRpcResponse
 import java.io.File
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -158,29 +154,10 @@ internal fun planActionProblem(response: McpRpcResponse): Finding? {
     return if (failed) status?.text("message")?.let(::text) ?: finding(FindingCode.PLANS_PROBLEM_REFUSED) else null
 }
 
-/** Runs plans' actions on their servers, off the alarm's and the watcher's threads. */
-internal object PlanActionRunner {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    /** [plan]'s actions in the approval [mode] of the moment, then [done] with what came of each, for 最近触发. */
-    fun run(context: Context, plan: Plan, mode: ConfirmationMode, done: (List<Finding>) -> Unit) {
-        val app = context.applicationContext
-        scope.launch {
-            val policy = AutomationPolicy.load(app)
-            val lines = runPlanActions(
-                plan.actions,
-                policy,
-                mode,
-                call = call@{ action ->
-                    val client = mcpResourceClient(app, action.server)
-                        ?: return@call finding(FindingCode.PLANS_PROBLEM_OFFLINE, action.server)
-                    planActionProblem(client.sendRequest(TOOLS_CALL, buildJsonObject { put("name", action.tool); put("arguments", action.arguments) }))
-                },
-            )
-            Log.i(PLAN_LOG_TAG, "ran ${plan.actions.size} actions for ${plan.id}")
-            done(lines)
-        }
-    }
+/** One direct call; the durable claim and result are owned by [PlanEffects]. */
+internal suspend fun callPlanAction(app: Context, action: PlanAction): Finding? {
+    val client = mcpResourceClient(app, action.server) ?: return finding(FindingCode.PLANS_PROBLEM_OFFLINE, action.server)
+    return planActionProblem(client.sendRequest(TOOLS_CALL, buildJsonObject { put("name", action.tool); put("arguments", action.arguments) }))
 }
 
 private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull

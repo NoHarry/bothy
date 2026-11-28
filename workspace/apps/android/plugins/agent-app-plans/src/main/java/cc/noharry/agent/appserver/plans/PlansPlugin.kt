@@ -9,7 +9,7 @@ import cc.noharry.agent.appserver.server.PluginContext
  * Timed and watched plans, for a host that lists it among its plugins: the `plan_manage` tool (the main agent's alone;
  * making, changing or deleting a plan asks in the asking modes, listing does not) with the host's words on it
  * ([PluginContext.describeTool]), today's date and the plans going before every round, the plans page's requests
- * (`plans/setEnabled`, `plans/delete`, `plans/create`) and sections, the book in `files/plans/plans.json`, the alarm
+ * (`plans/setEnabled`, `plans/delete`, `plans/create`) and sections, the host-log book (with a rebuildable, seq-stamped `files/plans/plans.json` cache), the alarm
  * for the next due plan ([PlanAlarmReceiver], in this module's manifest), the watches on MCP servers ([PlanWatcher]), and
  * the app's start after a reboot or an update, with the plans checked again when the clock or the zone is set. A plan
  * coming due chimes in the host's voice, shows in the popup of the assistant on screen, and is spoken as written or run
@@ -22,6 +22,8 @@ import cc.noharry.agent.appserver.server.PluginContext
 @ExperimentalAppServerApi
 class PlansPlugin : AppServerPlugin {
     override val id: String = "plans"
+
+    override val preserveHostDataOnClear: Boolean = true
 
     override fun apply(ctx: PluginContext) {
         val app = ctx.app

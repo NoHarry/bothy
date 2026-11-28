@@ -262,7 +262,6 @@ private val CheckId.title: Int
         CheckId.TTS -> R.string.checks_tts
         CheckId.WAKE -> R.string.checks_wake
         CheckId.MIC -> R.string.checks_mic
-        CheckId.COMPANION -> R.string.checks_companion
         CheckId.REALTIME -> R.string.checks_realtime
         CheckId.RECORD_PERMISSION -> R.string.checks_record_permission
         CheckId.OVERLAY -> R.string.checks_overlay

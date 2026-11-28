@@ -81,7 +81,9 @@ internal class AppA2aRequestHandler(context: Context, private val host: A2aHost,
     fun stopAll() {
         val stopping = running.toMap()
         if (stopping.isEmpty()) return
-        CoroutineScope(Dispatchers.IO).launch { stopping.forEach { (taskId, sessionId) -> turns.cancel(sessionId, taskId) } }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            Log.w(TAG, "stopAll failed (${error.javaClass.simpleName})")
+        }).launch { stopping.forEach { (taskId, sessionId) -> turns.cancel(sessionId, taskId) } }
     }
 
     /** The host's own doing must not keep the task from running, nor its mirror and subscription from closing. */

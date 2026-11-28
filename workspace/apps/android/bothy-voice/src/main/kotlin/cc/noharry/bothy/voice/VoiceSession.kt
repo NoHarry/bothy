@@ -51,8 +51,29 @@ enum class VoiceHandOverMode {
     REPLACE,
 }
 
-/** An agent turn for the host; [smallTalk] is Jev's small-talk score when the host asked for one. */
-data class VoiceHandOver(val text: String, val mode: VoiceHandOverMode, val smallTalk: Double? = null)
+/** An accepted agent turn for the host. */
+data class VoiceHandOver(
+    val text: String,
+    val mode: VoiceHandOverMode,
+    val judgment: VoiceJudgment? = null,
+    val startMs: Long? = null,
+    val endMs: Long? = null,
+    val engine: String? = null,
+)
+
+/** Text-free metadata for the most recently closed utterance (B2 / D5: never retains non-agent recognized speech). */
+data class VoiceSegmentOutcome(
+    val id: Long,
+    val label: VoiceSegmentLabel,
+    val judgment: VoiceJudgment?,
+    val reason: VoiceEndReason,
+    val endedAtEpochMillis: Long,
+    val submitted: Boolean,
+    val handOver: VoiceHandOverMode? = null,
+    val dismissed: Boolean = false,
+    val peakDb: Double? = null,
+    val textChars: Int = 0,
+)
 
 data class VoiceSessionState(
     val status: VoiceSessionStatus = VoiceSessionStatus.IDLE,
@@ -62,7 +83,10 @@ data class VoiceSessionState(
     val micActive: Boolean = false,
     /** Recent loudness, oldest first, 0..1 each, 50 per second: the level meter. */
     val micLevels: List<Float> = emptyList(),
+    /** Always empty (B2 / D5): non-agent recognized speech is never retained in memory or sent to clients. */
     val segments: List<VoiceSegment> = emptyList(),
+    /** Text-free classification outcome of the latest ended stretch for idle detection and length-only telemetry. */
+    val lastOutcome: VoiceSegmentOutcome? = null,
     val judgeCount: Int = 0,
     val judgeFailures: Int = 0,
     val lastJudgeLatencyMillis: Long? = null,
@@ -142,8 +166,6 @@ class VoiceSession(
      * everything. Fed on the recognizer's thread.
      */
     private val nearGate: NearSpeechGate? = null,
-    /** Whether Jev should also score small talk (the host routes it to a companion chat service); read per turn. */
-    private val askSmallTalk: () -> Boolean = { false },
     /**
      * Press-to-talk. Finished utterances are kept until [commit]; [stop] and a discard drop them, including the
      * utterance that has not been closed by silence yet.
@@ -151,6 +173,8 @@ class VoiceSession(
     private val hold: Boolean = false,
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val dispatchers: VoiceDispatchers = VoiceDispatchers.create(),
+    /** A judgment that interrupted speech or dismissed the assistant, rather than handing over a task. */
+    private val onActedJudgment: (String, VoiceJudgment) -> Unit = { _, _ -> },
 ) {
     private val mutableState = MutableStateFlow(VoiceSessionState())
     val state: StateFlow<VoiceSessionState> = mutableState
@@ -180,6 +204,7 @@ class VoiceSession(
     private val heardLevels = ArrayDeque<Pair<Long, Double>>()
     /** Utterances finished while [hold] is on, sent together by [commit]. */
     private val held = ArrayDeque<String>()
+    private var heldStartedAt: Long? = null
     /** Set on the logic thread; the recognizer thread sees it and asks the engine to finish. */
     @Volatile private var finishRequested = false
     private var drainingHold = false
@@ -189,7 +214,10 @@ class VoiceSession(
 
     fun start() {
         if (scope != null) return
-        val sessionScope = CoroutineScope(SupervisorJob() + dispatchers.logic)
+        val handler = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            events.trySend(Event.Failed(VoiceProblem.Other(error.message ?: error.javaClass.simpleName)))
+        }
+        val sessionScope = CoroutineScope(SupervisorJob() + dispatchers.logic + handler)
         scope = sessionScope
         mutableState.value = VoiceSessionState(status = VoiceSessionStatus.STARTING, engineLabel = engine.label, fullDuplex = fullDuplex)
         sessionScope.launch { for (event in events) handle(event) }
@@ -238,11 +266,12 @@ class VoiceSession(
         return active.isActive && events.trySend(Event.Commit).isSuccess
     }
 
-    /** Ends listening; the recognizer and microphone are released. Segments stay visible. A held utterance is not sent. */
+    /** Ends listening; the recognizer and microphone are released. Live text and transient state are cleared (B2). */
     fun stop() {
         val active = scope ?: return
         scope = null
         active.cancel()
+        held.clear()
         val job = asrJob
         if (job == null) dispatchers.close() else job.invokeOnCompletion { dispatchers.close() }
         mutableState.update {
@@ -252,6 +281,8 @@ class VoiceSession(
                 liveJudgment = null,
                 micActive = false,
                 micLevels = emptyList(),
+                segments = emptyList(),
+                lastOutcome = null,
             )
         }
     }
@@ -335,7 +366,7 @@ class VoiceSession(
         val openedAt = tracker.openedAtMillis
         when (val action = tracker.poll(now)) {
             is VoiceTurnAction.Judge -> askJev(action.snapshot)
-            is VoiceTurnAction.End -> finish(action, turnPeakDb(openedAt))
+            is VoiceTurnAction.End -> finish(action, turnPeakDb(openedAt), openedAt)
             null -> Unit
         }
         publishLive()
@@ -424,7 +455,6 @@ class VoiceSession(
             currentTask = if (hostWorking) task else "",
             taskProgress = if (hostWorking) progress else "",
             canEndSession = onDismiss != null,
-            askSmallTalk = !hostWorking && askSmallTalk(),
         )
         scope?.launch(dispatchers.network) {
             val event = try {
@@ -451,6 +481,7 @@ class VoiceSession(
         if (isFar(turnPeakDb(tracker.openedAtMillis))) return
         interruptSent = true
         mutableState.update { it.copy(interruptions = it.interruptions + 1) }
+        onActedJudgment("BARGE_IN", judgment)
         onInterrupt()
     }
 
@@ -460,14 +491,16 @@ class VoiceSession(
         drainingHold = false
         finishRequested = false
         val openedAt = tracker.openedAtMillis
-        tracker.closeOpen()?.let { finish(it, turnPeakDb(openedAt)) }
+        tracker.closeOpen()?.let { finish(it, turnPeakDb(openedAt), openedAt) }
         val text = held.joinToString(" ").trim()
         held.clear()
-        onAgentTurn(VoiceHandOver(text, VoiceHandOverMode.NEW_TURN, null))
+        val end = System.currentTimeMillis()
+        onAgentTurn(VoiceHandOver(text, VoiceHandOverMode.NEW_TURN, startMs = heldStartedAt ?: end, endMs = end, engine = engine.label))
+        heldStartedAt = null
         stop()
     }
 
-    private fun finish(ended: VoiceTurnAction.End, peakDb: Double?) {
+    private fun finish(ended: VoiceTurnAction.End, peakDb: Double?, openedAt: Long?) {
         interruptSent = false
         // Judged while the reply played and not taking the floor: a backchannel or residue, so it is not handed over.
         val taking = ended.judgment?.takingFloor
@@ -488,6 +521,7 @@ class VoiceSession(
                 (end.judgment?.endsSession ?: 0.0) >= thresholds.endSession
             )
         if (hold) {
+            if (heldStartedAt == null) heldStartedAt = epochStart(openedAt)
             if (end.text.isNotBlank()) held.addLast(end.text.trim())
             addSegment(end, peakDb, handOver = null, dismissed = false)
             return
@@ -495,19 +529,25 @@ class VoiceSession(
         val submit = autoSubmit && end.label == VoiceSegmentLabel.AGENT && !dismissed
         val mode = if (submit) handOverMode(end.judgment) else null
         addSegment(end, peakDb, handOver = mode, dismissed = dismissed)
-        if (dismissed) onDismiss?.invoke()
+        if (dismissed) {
+            end.judgment?.let { onActedJudgment("DISMISS", it) }
+            onDismiss?.invoke()
+        }
         if (mode == null) return
         remember(VoiceHistoryMessage("user", end.text))
         if (!fullDuplex) handedOverAt = clock()
         updateBusy(clock())
-        onAgentTurn(VoiceHandOver(end.text, mode, end.judgment?.smallTalk))
+        onAgentTurn(VoiceHandOver(end.text, mode, end.judgment,
+            epochStart(openedAt), System.currentTimeMillis(), engine.label))
     }
 
-    /** Shows the ended turn; it was submitted when it has a [handOver] mode. */
+    private fun epochStart(openedAt: Long?): Long =
+        System.currentTimeMillis() - (openedAt?.let { (clock() - it).coerceAtLeast(0) } ?: 0L)
+
+    /** Records text-free outcome metadata for the ended stretch and clears live text immediately (B2 / D5). */
     private fun addSegment(end: VoiceTurnAction.End, peakDb: Double?, handOver: VoiceHandOverMode?, dismissed: Boolean) {
-        val segment = VoiceSegment(
+        val outcome = VoiceSegmentOutcome(
             id = ++segmentIds,
-            text = end.text,
             label = end.label,
             judgment = end.judgment,
             reason = end.reason,
@@ -516,8 +556,9 @@ class VoiceSession(
             handOver = handOver,
             dismissed = dismissed,
             peakDb = peakDb,
+            textChars = end.text.length,
         )
-        mutableState.update { it.copy(segments = (it.segments + segment).takeLast(MAX_SEGMENTS)) }
+        mutableState.update { it.copy(segments = emptyList(), lastOutcome = outcome) }
     }
 
     /** The loudest frame since shortly before the turn's first words (the recognizer runs behind the audio). */
@@ -548,7 +589,11 @@ class VoiceSession(
     }
 
     private fun publishLive() {
-        val text = tracker.transcript
+        val text = if (hold && held.isNotEmpty()) {
+            (held + tracker.transcript).map(String::trim).filter(String::isNotEmpty).joinToString(" ")
+        } else {
+            tracker.transcript
+        }
         val judgment = tracker.latestJudgment
         val current = mutableState.value
         if (current.liveText != text || current.liveJudgment != judgment) {
@@ -585,7 +630,6 @@ private const val HOLD_FLUSH_MILLIS = 600L
 private const val BUSY_TAIL_MILLIS = 600L
 /** A handed-over turn the host never picked up stops blocking the mic after this long. */
 private const val HAND_OVER_TIMEOUT_MILLIS = 10_000L
-private const val MAX_SEGMENTS = 50
 /** Frame levels kept for a turn's loudest frame: longer than the longest turn. */
 private const val LEVELS_LOG_MILLIS = 20_000L
 /** Audio this long before a turn's first words still belongs to it: the recognizer writes them late. */

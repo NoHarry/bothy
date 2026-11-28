@@ -21,6 +21,22 @@ jobs:
         with:
           # The version code counts the commits.
           fetch-depth: 0
+      - name: Check runtime dependency version
+        run: |
+          runtime_version="$(sed -n 's/^agentRuntimeVersion=//p' gradle.properties | head -n 1 | tr -d '\r')"
+          python3 - "$runtime_version" <<'PY'
+          import re, sys
+          version = sys.argv[1].strip()
+          m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
+          if not m:
+              print(f"::error::Cannot release against non-release agentRuntimeVersion={version or 'unset'}: must be a published Maven Central release >= 0.6.0 (no SNAPSHOT/pre-release).")
+              sys.exit(1)
+          major, minor, patch = map(int, m.groups())
+          if (major, minor, patch) < (0, 6, 0):
+              print(f"::error::Cannot release against Maven agentRuntimeVersion={version}: this Bothy branch requires android-agent-runtime 0.6.0+ (log-as-source) on Maven Central before tagging a release.")
+              sys.exit(1)
+          print(f"Verified Maven agentRuntimeVersion={version} (>= 0.6.0)")
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

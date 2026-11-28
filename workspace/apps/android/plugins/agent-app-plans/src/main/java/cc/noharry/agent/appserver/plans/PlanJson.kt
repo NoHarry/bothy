@@ -24,7 +24,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-/** `files/plans/plans.json`: `{version, plans:[…], history:[…]}`. */
+/** Legacy/cache body: `{version, plans:[…], history:[…]}`; the derived cache adds its durable host-log `seq`. */
 internal fun encodePlanFile(plans: List<Plan>, history: List<PlanFiring>): String = buildJsonObject {
     put("version", 1)
     put("plans", buildJsonArray { plans.forEach { add(encodePlan(it)) } })
@@ -45,7 +45,7 @@ internal fun encodePlanFile(plans: List<Plan>, history: List<PlanFiring>): Strin
     )
 }.toString()
 
-private fun encodePlan(plan: Plan): JsonObject = buildJsonObject {
+internal fun encodePlan(plan: Plan): JsonObject = buildJsonObject {
     put("id", plan.id)
     put("title", plan.title)
     put("message", plan.message)
@@ -122,7 +122,7 @@ internal fun decodePlanFile(text: String): Pair<List<Plan>, List<PlanFiring>> {
     return plans to history
 }
 
-private fun decodePlan(item: JsonObject): Plan? {
+internal fun decodePlan(item: JsonObject): Plan? {
     val trigger = (item["trigger"] as? JsonObject)?.let(::decodeTrigger) ?: return null
     return Plan(
         id = item.string("id")?.takeIf(String::isNotBlank) ?: return null,

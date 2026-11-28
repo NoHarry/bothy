@@ -129,7 +129,7 @@ internal fun realtimeInstructions(
 internal fun realtimeRecentText(recent: List<Pair<String, String>>): String =
     if (recent.isEmpty()) ""
     else REALTIME_RECENT_RULE + recent.joinToString("") { (words, answer) ->
-        "\n用户：${clipRecent(withoutUserWords(words))}\n回答：${clipRecent(answer)}"
+        "\n用户：${clipRecent(words)}\n回答：${clipRecent(answer)}"
     }
 
 private fun clipRecent(text: String): String =
@@ -138,9 +138,9 @@ private fun clipRecent(text: String): String =
 /** One server event, as the session acts on it; unknown types are dropped. */
 internal sealed interface DoubaoRealtimeEvent {
     data class SessionCreated(val id: String) : DoubaoRealtimeEvent
-    data object HearingStarted : DoubaoRealtimeEvent
-    data class Hearing(val delta: String) : DoubaoRealtimeEvent
-    data class Heard(val text: String) : DoubaoRealtimeEvent
+    data class HearingStarted(val itemId: String? = null) : DoubaoRealtimeEvent
+    data class Hearing(val delta: String, val itemId: String? = null) : DoubaoRealtimeEvent
+    data class Heard(val text: String, val itemId: String? = null) : DoubaoRealtimeEvent
     data class ReplyText(val text: String) : DoubaoRealtimeEvent
     data object SpeechStarted : DoubaoRealtimeEvent
 
@@ -170,9 +170,9 @@ internal fun parseDoubaoRealtimeEvent(text: String): DoubaoRealtimeEvent? {
     fun string(name: String) = (event[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
     return when (string("type")) {
         "session.created" -> DoubaoRealtimeEvent.SessionCreated(((event["session"] as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull.orEmpty())
-        "conversation.item.input_audio_transcription.started" -> DoubaoRealtimeEvent.HearingStarted
-        "conversation.item.input_audio_transcription.delta" -> DoubaoRealtimeEvent.Hearing(string("delta"))
-        "conversation.item.input_audio_transcription.completed" -> DoubaoRealtimeEvent.Heard(string("text"))
+        "conversation.item.input_audio_transcription.started" -> DoubaoRealtimeEvent.HearingStarted(string("item_id").ifBlank { null })
+        "conversation.item.input_audio_transcription.delta" -> DoubaoRealtimeEvent.Hearing(string("delta"), string("item_id").ifBlank { null })
+        "conversation.item.input_audio_transcription.completed" -> DoubaoRealtimeEvent.Heard(string("text"), string("item_id").ifBlank { null })
         "response.output_text.done" -> DoubaoRealtimeEvent.ReplyText(string("text"))
         "response.output_audio.started" -> DoubaoRealtimeEvent.SpeechStarted
         "response.output_audio.delta" -> runCatching { Base64.getDecoder().decode(string("delta")) }.getOrNull()?.let(DoubaoRealtimeEvent::Speech)

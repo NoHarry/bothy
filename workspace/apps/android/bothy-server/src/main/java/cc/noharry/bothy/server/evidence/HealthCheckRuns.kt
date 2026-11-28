@@ -1,11 +1,13 @@
 package cc.noharry.bothy.server.evidence
 
 import android.content.Context
+import android.util.Log
 import cc.noharry.bothy.protocol.CheckFixKind
 import cc.noharry.bothy.protocol.CheckId
 import cc.noharry.bothy.protocol.CheckStatus
 import cc.noharry.bothy.protocol.CheckView
 import cc.noharry.bothy.protocol.ChecksView
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,7 +24,9 @@ import kotlinx.coroutines.launch
 internal object HealthCheckRuns {
     data class Runs(val results: Map<CheckId, CheckResult> = emptyMap(), val active: Int = 0, val checkedAt: Long? = null)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+        Log.w("HealthCheckRuns", "health check task failed: ${error.javaClass.simpleName}")
+    })
     private val runs = MutableStateFlow(Runs())
     val state: StateFlow<Runs> = runs.asStateFlow()
 

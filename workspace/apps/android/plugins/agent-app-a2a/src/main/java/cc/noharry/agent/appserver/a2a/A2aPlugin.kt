@@ -3,6 +3,7 @@
 package cc.noharry.agent.appserver.a2a
 
 import android.content.Context
+import android.app.Application
 import cc.noharry.agent.appserver.protocol.A2aClientState
 import cc.noharry.agent.appserver.protocol.A2aModuleState
 import cc.noharry.agent.appserver.protocol.DELEGATION_TURN_LABEL
@@ -10,6 +11,7 @@ import cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi
 import cc.noharry.agent.appserver.runtime.RunFacts
 import cc.noharry.agent.appserver.server.AppServerPlugin
 import cc.noharry.agent.appserver.server.Delivery
+import cc.noharry.agent.appserver.server.DataClearing
 import cc.noharry.agent.appserver.server.PluginContext
 
 /**
@@ -42,8 +44,14 @@ class A2aPlugin(private val host: A2aHost = A2aHost.NONE) : AppServerPlugin {
             A2aServerManager.start(app, host, ctx.outsideTurns)
             ctx.onStop(A2aServerManager::stop)
         }
-        A2aDelegations.start(app) { report -> ctx.deliver(report.toDelivery(app)) }
+        A2aDelegations.start(ctx)
         ctx.onStop(A2aDelegations::stop)
+        ctx.onClearData { clearing ->
+            if (clearing.sessionId != null) true else {
+                A2aDelegations.clear()
+                clearA2aLegacyFiles(app)
+            }
+        }
         ctx.onStop(A2aClientConsole::stop)
         ctx.routes(a2aRoutes(app, host.localServer))
         ctx.ownToolServer("$A2A_SERVER_PREFIX*", mainAgentOnly = true)
@@ -69,6 +77,9 @@ class A2aPlugin(private val host: A2aHost = A2aHost.NONE) : AppServerPlugin {
         }
     }
 
+    override fun clearWhileOff(app: Application, clearing: DataClearing): Boolean =
+        clearing.sessionId != null || clearA2aLegacyFiles(app)
+
     /** A hand-off goes out only when the person named the agent (or answers its question), in a run that has it. */
     private fun namingGate(facts: RunFacts): List<cc.noharry.agent.spi.RuntimeHook> {
         if (!delegates(facts)) return emptyList()
@@ -86,6 +97,8 @@ internal fun A2aReport.toDelivery(context: Context): Delivery = Delivery(
     shown = display,
     title = context.getString(R.string.a2a_delegation_report_title),
     forModel = model,
+    key = deliveryKey.takeIf(String::isNotBlank),
+    threadId = threadId,
     delivered = { A2aDelegations.markDelivered(taskId) },
 )
 

@@ -129,9 +129,9 @@ class TextBroadcastReceiver : BroadcastReceiver() {
     private fun submit(context: Context, intent: Intent) {
         val text = intent.getStringExtra(DEBUG_TEXT_EXTRA)?.trim().orEmpty()
         if (text.isEmpty()) return
-        // 陪聊 on the bench: the words arrive as a voice turn Jev scored (`--es voice_turn on --es small_talk 0.9`).
+        // Submit through the same path as a new voice turn (`--es voice_turn on`).
         if (intent.getStringExtra(DEBUG_VOICE_TURN_EXTRA) == "on") {
-            VoiceController.simulateTurn(context, text, intent.getStringExtra(DEBUG_SMALL_TALK_EXTRA)?.toDoubleOrNull())
+            VoiceController.simulateTurn(context, text)
             return
         }
         val route = textRoute(intent.getStringExtra(DEBUG_ROUTE_EXTRA), A2aClientConsole.isEnabled(context))
@@ -253,7 +253,6 @@ class TextBroadcastReceiver : BroadcastReceiver() {
 internal const val DEBUG_A2A_SPEAK_EXTERNAL_EXTRA = "a2a_speak_external"
 
 internal const val DEBUG_VOICE_TURN_EXTRA = "voice_turn"
-internal const val DEBUG_SMALL_TALK_EXTRA = "small_talk"
 
 /** 端到端演示模式 on a device by adb: a file under files/ of 16 kHz PCM16 words, heard by the open conversation as if spoken. */
 internal const val DEBUG_REALTIME_PCM_EXTRA = "realtime_pcm"

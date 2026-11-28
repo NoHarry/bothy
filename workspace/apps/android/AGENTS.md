@@ -15,8 +15,8 @@ compiler option.
 
 | Module | Purpose |
 |---|---|
-| `bothy-protocol` | Bothy's part of the protocol on top of it: voice, checks, the on-device model, companion chat, realtime, onboarding, 连接应用 and the Playground (methods, views, extension sections and their accessors), Bothy's finding codes (`BothyFindingCode`), the overlay card's projection (`view/OverlayHud`, `view/OverlayParts`), wake origins, trip modes, the mascot preview request, the full registry (`ProtocolMethods`) and the schema generator. |
-| `bothy-server` | Bothy's server: the app server with Bothy's features (`bothyFeatures`: voice with 小博's wake profile, identity, realtime and companion chat, Jev's tool search; the on-device model; checks; the Playground; onboarding and 连接应用), its persona, skills and subagent types, all `internal`. Its only public face is `BothyServer` (install, connect); the overlay is a protocol client too (`HostConnection`, `presentation/*` and `androidUse/*`). Its code reaches the server through `ServerLink`, the context its voice plugin was given (`turns`, `speech`, `assistant`, `request`), never through the server's own objects. Holds the runtime's assets (skills, agents, model presets) and Bothy's strings. |
+| `bothy-protocol` | Bothy's part of the protocol on top of it: voice, checks, the on-device model, realtime, onboarding, 连接应用 and the Playground (methods, views, extension sections and their accessors), Bothy's finding codes (`BothyFindingCode`), the overlay card's projection (`view/OverlayHud`, `view/OverlayParts`), wake origins, trip modes, the mascot preview request, the full registry (`ProtocolMethods`) and the schema generator. |
+| `bothy-server` | Bothy's server: the app server with Bothy's features (`bothyFeatures`: voice with 小博's wake profile, identity, realtime voice, Jev's tool search; the on-device model; checks; the Playground; onboarding and 连接应用), its persona, skills and subagent types, all `internal`. Its only public face is `BothyServer` (install, connect); the overlay is a protocol client too (`HostConnection`, `presentation/*` and `androidUse/*`). Its code reaches the server through `ServerLink`, the context its voice plugin was given (`turns`, `speech`, `assistant`, `request`), never through the server's own objects. Holds the runtime's assets (skills, agents, model presets) and Bothy's strings. |
 | `bothy-app` | The front ends, each a protocol client: the console (`console/`, tablets and head units), the phone screens (`phone/`, after the Stitch design "Bothy 手机端" v2, in colours and type of their own: `PhoneTheme`, which the tablet panes they borrow take on too), the floating assistant card for tablets and head units (`overlay/`), the phone's own assistant over other apps (`phoneassist/`: a capsule at the top, a sheet from the bottom, Android 16 Live Updates; started instead of the overlay on a phone through `OverlayControl`), Bothy as the system's digital assistant (`assist/`, a long press of the power key) and the settings pages, picked by 设置 → 界面布局 (`FrontEnd`; Auto follows the screen, and a tablet held upright gets the phone screens). Pages the agent draws in the conversation (`show_html`) run in a sandboxed WebView (`page/`). On the phone layout 小博 does not rest over other apps (`OverlayPhoneRest`): the card comes only when woken or when a task or plan arrives. Sees neither the runtime SDK nor the server's internals. |
 | `bothy-voice` | Voice sessions: on-device wake word and recognition (sherpa-onnx, natives committed), DashScope cloud recognition, turn taking (Jev), echo and near-speech gates. Moved from the runtime (its `agent-voice` up to 0.3.0); uses none of the runtime. |
 | `bothy-llm` | The on-device chat model: llama.cpp's llama-server (Snapdragon build, natives committed) run as a child process on 127.0.0.1 behind a per-start key, NPU first then CPU, and the GGUFs it serves (Gemma 4 E4B, Qwen3 4B 2507, MiniCPM5 2B; `LOCAL_MODELS`) downloaded on request with resume and SHA-256 check. Uses none of the runtime; `bothy-server` wires it in as the built-in 本机模型 profile, whose models are picked like any profile's. |
@@ -25,18 +25,19 @@ compiler option.
 ## The first-party plugins (`plugins/`)
 
 The app server's own plugins, each a Gradle module of its own (project `:<module>`, directory `plugins/<module>`), in
-the runtime's packages (`cc.noharry.agent.appserver.*`), with its tests and its public API in `api/<module>.api`
+their existing packages (`cc.noharry.agent.appserver.*` and `cc.noharry.agent.device.*`), with their tests and public API in `api/<module>.api`
 (`apiCheck`, `apiDump`; the root build file sets them up, with the runtime's compile settings). Bothy's server lists
 all of them.
 
 | Module | Plugin | What it brings |
 |---|---|---|
-| `agent-app-cards` | `CardsPlugin` | Cards and options the model shows (`show_card`, the offer tools) |
-| `agent-app-pages` | `PagesPlugin` | Pages the model draws in the conversation (`show_html`) |
+| `agent-app-cards` | `CardsPlugin` | Cards and checked picks from thread facts (`show_card`, the offer tools) |
+| `agent-app-pages` | `PagesPlugin` | Pages drawn by `show_html`; atomic caches restore from logged tool arguments |
 | `agent-app-memory` | `MemoryPlugin` | What the model remembers about the person (`user_memory`) |
-| `agent-app-images` | `ImagesPlugin` | Pictures drawn with an image model (`image_generate`) |
+| `agent-app-images` | `ImagesPlugin` | Generated pictures in thread blobs (`image_generate`); legacy files remain readable |
 | `agent-app-plans` | `PlansPlugin` | Timed and watched plans, their alarm (`PlanAlarmReceiver`) and watches |
 | `agent-app-a2a` | `A2aPlugin` | The person's own agents over A2A, through the runtime's `agent-a2a` (its direct client, and its official one on the official A2A Java SDK, which this module adds) |
+| `agent-device-capabilities` | `DeviceToolsPlugin` | Calendar, notifications and media tools. The server discovers the plugin through its manifest. |
 
 They stand on their own, so `plugins/` can become a repository of its own as it is: they depend on the runtime's
 artifacts (`cc.noharry:agent-app-server` and the rest at `agentRuntimeVersion`) and on each other only
@@ -44,11 +45,8 @@ artifacts (`cc.noharry:agent-app-server` and the rest at `agentRuntimeVersion`) 
 plugin names another's package. What they still take from the runtime's `agent-app-protocol` is listed in the
 runtime's `docs/design/app-server-split.md` (section 8).
 
-Operating the screen and the device's tools are not among them either: their plugins (`android-use`, `device-tools`)
-are in the runtime's `agent-android-use` and `agent-device-capabilities` themselves (packages
-`cc.noharry.agent.androiduse.appserver`, `cc.noharry.agent.device.appserver`), which `bothy-server` depends on, and the
-server loads them from those modules' manifests, unlisted, under the same ids, so the switches kept on the devices
-read as before. Bothy names their public parts only for its checks and skills (`loadAndroidUseEnabled`,
+Screen operation comes from the runtime's `agent-android-use`. The server discovers its `android-use` plugin and the
+source module's `device-tools` plugin through their manifests. Bothy uses their public parts for its checks and skills (`loadAndroidUseEnabled`,
 `repairAndroidUse`, `androidUseRoutes`, `ANDROID_USE_TOOL_SERVER`, `DEVICE_*_TOOL_SERVER`).
 
 The model services are not among them: DeepSeek's extras (search and fetch, native history updates, balance, the
@@ -88,14 +86,12 @@ interop runners) live in the runtime's repository.
 
 ## The runtime
 
-- `bothy-server`, `bothy-protocol` and the plugins depend on `cc.noharry:agent-*` at `agentRuntimeVersion`
-  (`gradle.properties`), aligned by `agent-bom`, which has the app server's two artifacts too.
-- With the runtime's repository checked out beside this one (`../../../../android-agent-runtime`), `settings.gradle.kts`
-  includes it as a composite build, so the same coordinates build from source; `-PagentRuntimeDir=<path>` points
-  elsewhere and `-PagentRuntimeDir=` uses the published version (0.5.0, on Maven Central: what a release
-  build and CI use). `-PagentRuntimeRepo=<dir>` takes `cc.noharry` from that local Maven repository only (what the runtime's
-  `publishToMavenLocal -Dmaven.repo.local=<dir>` wrote), with `-PagentRuntimeDir= -PagentRuntimeVersion=<version>` for a
-  version not on Maven Central.
+- `bothy-server`, `bothy-protocol` and the plugins use `cc.noharry:agent-*` 0.6.0 from Maven Central by default.
+  `agentRuntimeVersion` in `gradle.properties` sets the version, and `agent-bom` aligns the dependencies, including the
+  app server and its protocol.
+- Pass `-PagentRuntimeDir=<path>` to include an SDK checkout as a composite build, or use `-PagentRuntimeRepo=<dir>` to
+  resolve `cc.noharry` from a local Maven repository populated with `publishToMavenLocal -Dmaven.repo.local=<dir>`.
+  Set `-PagentRuntimeVersion=<version>` to test a different artifact version.
 - Changes to the runtime are made, tested and committed in its repository, never here.
 
 ## Rules
@@ -110,7 +106,8 @@ interop runners) live in the runtime's repository.
   `bothy-server` opts in to by compiler option; `@InternalAppServerApi` for other modules' tests, which `bothy-server`
   opts in to for its test compiles only, never in main code). Bothy's tests put the server into a state through its one
   test entry point, `AppServerTesting`, and run Bothy's plugins on the kernel's `PluginHost`; they check only what is
-  Bothy's. A test of the server's or a first-party plugin's own logic lives in the runtime's repository.
+  Bothy's. A test of the server's own logic lives in the runtime's repository. First-party plugin tests live with
+  their source modules.
 - Every protocol method has one line in `AppServerMethods` (the app server's, in the runtime's repository) or `ProtocolMethods` (Bothy's); after changing the protocol's types or methods, run
   `./gradlew :bothy-protocol:generateSchema` and commit `bothy-protocol/schema/` (`SchemaFilesTest` fails otherwise).
 - Nothing from the sample flows back into the runtime: concrete MCP servers, connection pools, keys, 小博's persona and
@@ -126,6 +123,11 @@ interop runners) live in the runtime's repository.
   no-backup storage and never in the server address.
 - The sample's plan watches read MCP resources, or call a server's read-only tool (MCP `readOnlyHint`) no more often
   than every five minutes; automation actions always pass `automation-policy.json`.
+- Conversation state in plugins uses `PluginFacts`. `checkNoConversationFiles` rejects old ledger names and file I/O
+  outside explicitly listed import, configuration and cache files; it runs with `checkPluginsStandAlone` during validation.
+  Every file exception has a purpose in `tools/check_conversation_files.py`; changes to it require review.
+- `VoiceFeature` is optional (`required = false`); passing `-Dbothy.disableVoice=true` to Gradle forwards the property to
+  forked test JVMs and runs `BothyServer` with `ignoredPlugins = setOf("voice")` while keeping `BothyCoreFeature` active.
 
 ## Verify
 

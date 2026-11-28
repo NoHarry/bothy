@@ -19,4 +19,6 @@
     <string name="common_none">无</string>
     <string name="http_status">HTTP %1$s</string>
     <string name="finding_list_separator">、</string>
+    <string name="storage_full">存储空间不足，请清理后重试</string>
+    <string name="turn_process_ended">这一轮没有完成：应用在它结束前停止了</string>
 </resources>

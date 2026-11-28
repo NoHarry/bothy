@@ -6,8 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.a2a.ExperimentalA2aClientApi
 import cc.noharry.agent.a2a.RemoteAgentRef
 import cc.noharry.agent.appserver.protocol.view.GENERATED_IMAGES_DIR
-import cc.noharry.agent.appserver.runtime.generatedImageFile
-import java.io.File
 import java.net.URI
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
@@ -25,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 class A2aReportImagesTest {
     private lateinit var context: Context
     private val server = MockWebServer()
+    private val facts = PictureFacts()
     private val id = "0f9866f0-1d06-4b26-b0c2-150168931aa1"
 
     @Before
@@ -38,7 +37,6 @@ class A2aReportImagesTest {
     fun stop() {
         server.shutdown()
         A2aTokens.clear(context, "user-grok-bot")
-        File(context.filesDir, GENERATED_IMAGES_DIR).deleteRecursively()
     }
 
     @Test
@@ -47,18 +45,20 @@ class A2aReportImagesTest {
         server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html>"))
         val remote = RemoteAgentRef(id = "user-grok-bot", endpoint = URI(server.url("/a2a").toString()))
 
-        val saved = fetchReportPictures(context, remote, id, listOf("/files/$id/1.png" to "门头", "/files/$id/2.png" to ""))
+        val saved = fetchReportPictures(context, remote, listOf("/files/$id/1.png" to "门头", "/files/$id/2.png" to ""), facts = facts)
 
-        assertEquals(listOf(A2aReportPicture("generated-images/delegation-0f9866f01d064b26/1.png", "门头")), saved)
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(PNG).joinToString("") { "%02x".format(it) }
+        assertEquals(listOf(A2aReportPicture("generated-images/_host/$sha.png", "门头", sha)), saved)
         assertEquals("Bearer tok-0123456789", server.takeRequest().getHeader("Authorization"))
-        assertTrue(generatedImageFile(context, saved.single().reference)!!.readBytes().contentEquals(PNG))
+        assertTrue(facts.readBlob(null, saved.single().sha256!!)!!.contentEquals(PNG))
+        assertTrue(!java.io.File(context.filesDir, GENERATED_IMAGES_DIR).exists())
     }
 
     @Test
     fun pathsOutsideTheRelaysFilesRouteAreNeverRequested() = runBlocking {
         val remote = RemoteAgentRef(id = "user-grok-bot", endpoint = URI(server.url("/a2a").toString()))
 
-        val saved = fetchReportPictures(context, remote, id, listOf("https://img.example.com/a.png" to "", "/a2a" to ""))
+        val saved = fetchReportPictures(context, remote, listOf("https://img.example.com/a.png" to "", "/a2a" to ""), facts = facts)
 
         assertTrue(saved.isEmpty())
         assertEquals(0, server.requestCount)
@@ -67,4 +67,20 @@ class A2aReportImagesTest {
     private companion object {
         val PNG = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 13, 10, 26, 10, 0, 0, 0, 13)
     }
+}
+
+@OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
+private class PictureFacts : cc.noharry.agent.appserver.server.PluginFacts {
+    override val namespace = "a2a"
+    private val blobs = mutableMapOf<String, ByteArray>()
+    override suspend fun putBlob(threadId: String?, bytes: ByteArray, mediaType: String): String {
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        blobs[sha] = bytes.copyOf()
+        return sha
+    }
+    override suspend fun readBlob(threadId: String?, sha256: String) = blobs[sha256]
+    override suspend fun append(threadId: String?, kind: String, body: kotlinx.serialization.json.JsonObject, key: String?) = error("unused")
+    override fun post(threadId: String?, kind: String, body: kotlinx.serialization.json.JsonObject) = error("unused")
+    override fun <S : Any> projection(projection: cc.noharry.agent.spi.LogProjection<S>): cc.noharry.agent.appserver.server.FactView<S> = error("unused")
+    override fun renders(kind: String, row: (cc.noharry.agent.appserver.server.Fact) -> cc.noharry.agent.appserver.server.TranscriptRow?) = Unit
 }

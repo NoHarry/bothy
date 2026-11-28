@@ -16,6 +16,15 @@ class JevPrefetchProviderTest {
     )
     private val config = JevConfig(enabled = true, hasApiKey = true)
 
+    @Test fun theActualSearchResponseRecordsUsageForItsOwningThreadEvenIfScoresAreInvalid() = runBlocking {
+        val written = mutableListOf<Pair<String, cc.noharry.agent.appserver.protocol.ModelUsage>>()
+        val provider = JevPrefetchProvider(EmptyProvider, config, "fixture", "", account = { id, usage -> written += id to usage }) {
+            """{"answers":{},"usage":{"prompt_tokens":11,"completion_tokens":3,"prompt_cache_hit_tokens":2}}"""
+        }
+        assertTrue(runCatching { provider.prefetchTools(request, RecordingTrace()) }.isFailure)
+        assertEquals(listOf("s" to cc.noharry.agent.appserver.protocol.ModelUsage(1, 11, 2, outputTokens = 3)), written)
+    }
+
     @Test
     fun requestUsesIndependentQuestionsAndRealDescriptions() {
         val json = Json.parseToJsonElement(jevQuestionBody(request, "configured-model", "prior question")).jsonObject

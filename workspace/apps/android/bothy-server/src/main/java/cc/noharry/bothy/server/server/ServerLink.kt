@@ -1,3 +1,5 @@
+@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
+
 package cc.noharry.bothy.server.server
 
 import cc.noharry.agent.appserver.protocol.Empty
@@ -10,21 +12,25 @@ import cc.noharry.agent.appserver.server.Assistant
 import cc.noharry.agent.appserver.server.PluginContext
 import cc.noharry.agent.appserver.server.Speech
 import cc.noharry.agent.appserver.server.Turns
+import cc.noharry.agent.appserver.protocol.ModelUsage
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
  * What Bothy's own code uses of the app server beyond its protocol: the conversation's turns, speech, the assistant on
- * screen and requests as a client sends them, as the server gave them to Bothy's voice plugin ([VoiceFeature]), which
- * always runs and starts with the process.
+ * screen and requests as a client sends them, as the server gave them to Bothy's required core link ([BothyCoreFeature]),
+ * decoupled from the optional voice plugin ([VoiceFeature]) per D8 / B5.
  */
 internal object ServerLink {
     @Volatile
     private var plugin: PluginContext? = null
 
     /** Where Bothy's code that does not wait (a broadcast, a port) sends its requests: the main thread, at once. */
-    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+        android.util.Log.w("BothyServerLink", "server link task failed: ${error.javaClass.simpleName}")
+    })
 
     /** Before the voice plugin started (a test without the server) nothing runs or speaks, and nothing can start. */
     val turns: Turns get() = plugin?.turns ?: NotStarted
@@ -33,6 +39,13 @@ internal object ServerLink {
 
     /** Before the voice plugin started (a test without the server) nobody presents the assistant, as with no overlay. */
     val assistant: Assistant get() = plugin?.assistant ?: NoAssistant
+
+    /** Capture before a side call starts, so a later UI selection cannot move its usage. */
+    fun currentThread(): String? = plugin?.currentThread()
+
+    fun recordUsage(purpose: String, model: String, usage: ModelUsage, threadId: String? = currentThread()) {
+        plugin?.usage?.record(threadId, purpose, model, usage)
+    }
 
     /** [method] with [params] as a client's request, answered by the server and its plugins on the main thread. */
     suspend fun <P, R> request(method: RequestMethod<P, R>, params: P): R = context().request(method, params)
@@ -74,7 +87,10 @@ private object NotStarted : Turns, Speech {
 
     override suspend fun recentExchanges(limit: Int): List<Pair<String, String>> = emptyList()
 
-    override fun record(words: String, reply: String, label: String, speak: Boolean) = notStarted()
+    override fun record(words: String, reply: String, label: String, speak: Boolean,
+        forModel: String?, usage: List<cc.noharry.agent.SideUsage>) = notStarted()
+
+    override fun recordIn(threadId: String, words: String, reply: String, label: String) = notStarted()
 
     override fun checkHostedSearch(text: String, stream: Boolean) = notStarted()
 

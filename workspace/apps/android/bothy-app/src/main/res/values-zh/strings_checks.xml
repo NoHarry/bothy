@@ -84,7 +84,6 @@
     <string name="checks_accessibility">无障碍服务（操作屏幕）</string>
     <string name="checks_asr">语音识别</string>
     <string name="checks_chat">对话模型</string>
-    <string name="checks_companion">陪聊</string>
     <string name="checks_deepseek">DeepSeek 官方能力</string>
     <string name="checks_group_models">模型</string>
     <string name="checks_group_permissions">权限与服务</string>

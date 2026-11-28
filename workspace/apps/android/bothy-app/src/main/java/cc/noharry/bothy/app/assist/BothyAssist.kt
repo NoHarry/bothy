@@ -34,7 +34,7 @@ class BothyAssistSessionService : VoiceInteractionSessionService() {
 internal class BothyAssistSession(context: Context) : VoiceInteractionSession(context) {
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
-        setUiEnabled(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setUiEnabled(false)
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {

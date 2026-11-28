@@ -28,6 +28,7 @@ import cc.noharry.bothy.server.voice.AsrTextServerManager
 import cc.noharry.bothy.server.voice.BothyVoice
 import cc.noharry.bothy.server.voice.SpeechFocus
 import cc.noharry.bothy.server.voice.VoiceController
+import cc.noharry.bothy.server.voice.VoiceCredentials
 import cc.noharry.bothy.server.voice.VoiceFeedback
 import cc.noharry.bothy.server.voice.VoiceForegroundService
 import cc.noharry.bothy.server.voice.WakeAck
@@ -39,6 +40,7 @@ import cc.noharry.bothy.server.voice.tts.SystemTts
 import cc.noharry.bothy.server.voice.tts.TtsActivity
 import cc.noharry.bothy.server.voice.tts.TtsLevels
 import cc.noharry.bothy.server.voice.view
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,28 +49,72 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * 小博's voice as a feature of the server: the voice's own services from the start, its requests, the voice section and
+ * Core Bothy server link: owns [ServerLink] so text chat, checks, plans, A2A and settings never depend on [VoiceFeature]
+ * (D8 / B5). Voice can be disabled or fail on startup without affecting the core text experience.
+ */
+internal object BothyCoreFeature : AppServerPlugin {
+    override val id: String = "bothy-core"
+
+    override val required: Boolean = true
+
+    override fun apply(ctx: PluginContext) {
+        ServerLink.attach(ctx)
+        // D15: "Clear runtime data" also clears Bothy's peripheral files/voice-usage/ store (core/service remain unaware of it).
+        ctx.onClearData { clearing ->
+            if (clearing.sessionId == null) cc.noharry.bothy.server.voice.VoiceUsageStore.clear(ctx.app)
+            true
+        }
+    }
+}
+
+/**
+ * 小博's voice as an optional feature of the server: the voice's own services, its requests, the voice section and
  * the speaker's level, Jev's tool search, the strip's dismissals, and the microphone service and the resting assistant
- * when the app comes to the front.
+ * when the app comes to the front. Optional ([required] = false) so core text chat stays isolated from voice failures (D8 / B5).
  */
 internal object VoiceFeature : AppServerPlugin {
     override val id: String = "voice"
 
-    // 小博 is a voice assistant: its microphone, wake word and speech are wired through the whole app.
-    override val required: Boolean = true
+    override val required: Boolean = false
 
     override fun apply(ctx: PluginContext) {
         val app = ctx.app
-        // Bothy's code reaches the conversation, speech and the assistant on screen through this plugin's context.
-        ServerLink.attach(ctx)
+        VoiceCredentials.attach(ctx)
         SpeechFocus.attach(app)
         SystemTts.attach(app)
-        BothyVoice.start(app)
         AsrTextServerManager.start(app)
+        WakeWord.resume()
         voiceRoutes(app).forEach(ctx::routes)
         ctx.publish { publish(app, this) }
         ctx.onAppInFront { appInFront(app, it) }
         ctx.onPresenterReady { ready -> if (ready) WakeWord.presenterReady(app) else WakeWord.refresh() }
+        // D15: Clear peripheral voice usage on full runtime data clear even when invoked through VoiceFeature.
+        ctx.onClearData { clearing ->
+            if (clearing.sessionId == null) cc.noharry.bothy.server.voice.VoiceUsageStore.clear(app)
+            true
+        }
+        // D13 / R8: Clear transient realtime state on conversation switch so nothing leaks across threads.
+        var lastSessionId: String? = null
+        val detachSessionWatch = ServerLink.turns.watch { ui ->
+            if (lastSessionId != null && lastSessionId != ui.activeSessionId) {
+                RealtimeShown.exchange.value = null
+            }
+            lastSessionId = ui.activeSessionId
+        }
+        // Activate BothyVoice last so a failure earlier in apply() leaves BothyVoice inert (VoicePort.NONE behavior, D8).
+        BothyVoice.start(app)
+        ctx.onStop {
+            detachSessionWatch()
+            RealtimeShown.exchange.value = null
+            BothyVoice.stop()
+            VoiceController.stop(resumeWake = false)
+            WakeWord.pause("voice-plugin-stopped")
+        }
+    }
+
+    override fun clearWhileOff(app: Application, clearing: cc.noharry.agent.appserver.server.DataClearing): Boolean {
+        if (clearing.sessionId == null) cc.noharry.bothy.server.voice.VoiceUsageStore.clear(app)
+        return true
     }
 
     private fun publish(app: Context, state: PublishedState) {
@@ -90,7 +136,9 @@ internal object VoiceFeature : AppServerPlugin {
         if (loadVoiceConfig(app).overlayWake) ServerLink.assistant.ensureRunning()
     }
 
-    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+        android.util.Log.w("DebugVoice", "voice feature loop failed: ${error.javaClass.simpleName}")
+    })
 
     /**
      * The reply's loudness at the speaker, sampled while one plays: the overlay's light follows what is heard. A
@@ -190,7 +238,7 @@ internal class PlaygroundRoutes(private val app: Context) : RouteModule {
 }
 
 private fun voiceRoutes(app: Context): List<RouteModule> =
-    listOf(VoiceSettingsRoutes(app), VoiceControlRoutes(app), RealtimeRoutes(app), CompanionRoutes(app), ToolSearchRoutes(app))
+    listOf(VoiceSettingsRoutes(app), VoiceControlRoutes(app), RealtimeRoutes(app), ToolSearchRoutes(app))
 
 private fun onDeviceRoutes(): List<RouteModule> = listOf(OnDeviceRoutes())
 

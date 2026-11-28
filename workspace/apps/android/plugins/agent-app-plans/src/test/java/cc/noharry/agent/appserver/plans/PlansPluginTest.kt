@@ -65,12 +65,12 @@ class PlansPluginTest {
     }
 
     @Test
-    fun withoutThePluginNothingDueFiresOrSetsAnAlarm() {
-        PlanRunner.write(app) { it.add("拿快递", "去拿快递", null, PlanTrigger.Once(System.currentTimeMillis() + HOUR), said = null) }
+    fun withoutThePluginNothingDueFiresOrSetsAnAlarm() = runBlocking {
         PlanRunner.check(app)
         assertTrue(alarms.isEmpty())
         assertFalse(PlanRunner.running)
         host.startAll()
+        PlanRunner.write(app) { it.add("拿快递", "去拿快递", null, PlanTrigger.Once(System.currentTimeMillis() + HOUR), said = null) }.getOrThrow()
         idle()
         assertEquals(1, alarms.size)
         // Turned off: the alarm left is let go, and the alarm's receiver going off meanwhile sets none.
@@ -85,7 +85,7 @@ class PlansPluginTest {
     }
 
     @Test
-    fun runningItBringsTheToolTheFactsTheRequestsTheSectionsAndTheStartAfterBoot() {
+    fun runningItBringsTheToolTheFactsTheRequestsTheSectionsAndTheStartAfterBoot() = runBlocking {
         host.startAll()
         idle()
         val additions = host.additions
@@ -149,7 +149,7 @@ class PlansPluginTest {
     }
 
     @Test
-    fun aPlanComingDueIsHandedToTheConversation() {
+    fun aPlanComingDueIsHandedToTheConversation() = runBlocking {
         host.startAll()
         idle()
         val now = System.currentTimeMillis()
@@ -179,7 +179,7 @@ class PlansPluginTest {
     }
 
     @Test
-    fun theClockChangingChecksThePlansAgain() {
+    fun theClockChangingChecksThePlansAgain() = runBlocking {
         host.startAll()
         idle()
         assertEquals(1, host.additions.clockChanged.size)

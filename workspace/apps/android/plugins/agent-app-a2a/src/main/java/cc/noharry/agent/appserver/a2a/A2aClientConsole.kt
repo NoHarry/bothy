@@ -13,6 +13,7 @@ import cc.noharry.agent.appserver.protocol.DEBUG_A2A_CLIENT_DEFAULT_ENDPOINT
 import cc.noharry.agent.appserver.runtime.RunAnnouncer
 import java.net.URI
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,7 +28,9 @@ import kotlinx.coroutines.launch
  * Main thread only, like the other entry points.
  */
 object A2aClientConsole {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+        Log.w(TAG, "A2A client console task failed: ${error.javaClass.simpleName}")
+    })
     private val listeners = linkedSetOf<(A2aClientState) -> Unit>()
     private var session: A2aClientSession? = null
     private var client: cc.noharry.agent.a2a.A2aClient? = null

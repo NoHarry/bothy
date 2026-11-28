@@ -4,7 +4,6 @@
     <string name="settings_section_models">模型与服务</string>
     <string name="settings_section_image_model">生图模型</string>
     <string name="settings_section_voice">语音</string>
-    <string name="settings_section_companion">陪聊</string>
     <string name="settings_section_realtime">端到端语音</string>
     <string name="settings_section_usage">用量与费用</string>
     <string name="settings_section_memory">记忆</string>

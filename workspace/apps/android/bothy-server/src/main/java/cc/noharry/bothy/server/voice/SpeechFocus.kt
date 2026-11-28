@@ -88,8 +88,12 @@ internal object SpeechFocus {
         TtsLog.info("audio focus taken back from a prompt${if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) "" else " (not granted: $result)"}")
     }
 
-    private fun requestFocus(manager: AudioManager): Int = request?.let(manager::requestAudioFocus)
-        ?: @Suppress("DEPRECATION") manager.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    private fun requestFocus(manager: AudioManager): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        manager.requestAudioFocus(requireNotNull(request))
+    } else {
+        @Suppress("DEPRECATION")
+        manager.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    }
 
     /** [holder] is done; once none is left, focus goes back. */
     @Synchronized
@@ -101,7 +105,12 @@ internal object SpeechFocus {
         ducked = false
         main.removeCallbacks(reclaim)
         val manager = audio ?: return
-        request?.let(manager::abandonAudioFocusRequest) ?: @Suppress("DEPRECATION") manager.abandonAudioFocus(listener)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.abandonAudioFocusRequest(requireNotNull(request))
+        } else {
+            @Suppress("DEPRECATION")
+            manager.abandonAudioFocus(listener)
+        }
     }
 
     @Synchronized

@@ -34,18 +34,21 @@ internal object BothyModels : HostModels {
 
     /** OpenAI chat to the on-device server, at the address and key of whichever start of it is running. */
     override fun client(profile: ProviderProfile, stream: Boolean, diagnostics: AppDiagnostics?): ModelClient =
-        OnDeviceModelClient(ready = { OnDeviceModel.ensureRunning(OnDeviceModel.spec(profile.model)) }) { server ->
-            OpenAiModelClient(
-                apiKeyProvider = { server.apiKey },
-                model = profile.model,
-                baseUrl = server.baseUrl,
-                stream = stream,
-                endpoint = ProviderEndpoint.CHAT_COMPLETIONS.wireName,
-                serverSideSearch = false,
-                searchCapability = ServerSideSearchCapability.NONE,
-                transport = diagnostics?.transport(profile.provider) ?: OkHttpHttpTransport(),
-            )
-        }
+        OnDeviceModelClient(
+            ready = { OnDeviceModel.ensureRunning(OnDeviceModel.spec(profile.model)) },
+            preparationClient = localClient(profile, stream, diagnostics, "http://127.0.0.1/v1") { "" },
+        ) { server -> localClient(profile, stream, diagnostics, server.baseUrl) { server.apiKey } }
+
+    // Preparation is synchronous and uses the same wire settings before the server has loaded. Its address and key
+    // are transport-only; neither changes the prepared request or wire profile.
+    private fun localClient(profile: ProviderProfile, stream: Boolean, diagnostics: AppDiagnostics?, baseUrl: String,
+        key: () -> String,
+    ): ModelClient = OpenAiModelClient(
+        apiKeyProvider = key, model = profile.model, baseUrl = baseUrl, stream = stream,
+        endpoint = ProviderEndpoint.CHAT_COMPLETIONS.wireName, serverSideSearch = false,
+        searchCapability = ServerSideSearchCapability.NONE,
+        transport = diagnostics?.transport(profile.provider) ?: OkHttpHttpTransport(),
+    )
 
     override fun missing(profile: ProviderProfile): Finding {
         val spec = OnDeviceModel.spec(profile.model)

@@ -65,11 +65,6 @@ val VOICE_SERVICE_LOCAL_KEYS = setOf(
 // 连接应用: overrides the relay preset inside Grok Bot (DEFAULT_AGENT_RELAY_URL). An address, not a key, so every APK
 // carries it.
 val CONNECTOR_LOCAL_KEYS = setOf("AGENT_RELAY_URL")
-// 陪聊 (DebugCompanionConfig): COMPANION_SERVICE picks the service; each has its key, address and model. Seeds 设置 → 陪聊
-// once on first launch; embedded only with scope `all`.
-val COMPANION_SERVICES = listOf("QWEN", "DOUBAO", "HUNYUAN", "CUSTOM")
-val COMPANION_LOCAL_KEYS = setOf("COMPANION_SERVICE") +
-    COMPANION_SERVICES.flatMap { service -> listOf("API_KEY", "BASE_URL", "MODEL").map { "COMPANION_${service}_$it" } }
 // -PbothyProviderPresets=none builds without the presets of 设置 → 模型与服务: no model-provider-profiles.json (in
 // BuildConfig or in assets) and none of local.properties' chat services and their keys. The app then offers only the
 // blank OpenAI and Anthropic templates. Voice, TTS and image model values still follow bothyEmbedLocalKeys.
@@ -77,8 +72,7 @@ val PROVIDER_PRESETS_PROPERTY = "bothyProviderPresets"
 val providerPresets = providers.gradleProperty(PROVIDER_PRESETS_PROPERTY).orNull ?: "all"
 require(providerPresets in setOf("all", "none")) { "$PROVIDER_PRESETS_PROPERTY must be all or none" }
 // -PbothyDemoPackage=true builds the 演示包 (owner 2026-10-14: 「打演示包就是打包里面不带模型与服务的预置和豆包的预置，其他都带上」):
-// no presets of 模型与服务 (as bothyProviderPresets=none) and no 豆包 values (豆包语音合成, 陪聊's 豆包 service, a 豆包
-// choice of 陪聊), while 陪聊's other services, voice, MiMo and image model values stay.
+// no presets of 模型与服务 (as bothyProviderPresets=none) and no 豆包语音合成 values. Voice, MiMo and image model values stay.
 val DEMO_PACKAGE_PROPERTY = "bothyDemoPackage"
 val demoPackage = providers.gradleProperty(DEMO_PACKAGE_PROPERTY).orNull == "true"
 // -PbothyTrustedPluginPublishers=<hex>,<hex>: the plugin package publishers this build vouches for (public keys, hex of
@@ -184,9 +178,8 @@ dependencies {
     api(project(":bothy-protocol"))
     implementation(project(":bothy-voice"))
     implementation(project(":bothy-llm"))
-    // The app server at the runtime's version (agent-bom) with its model services (agent-app-models), operating the
-    // screen (agent-android-use) and the device's tools (agent-device-capabilities), whose plugins the server loads from
-    // those modules' manifests, and the plugins Bothy lists, built here from plugins/.
+    // The app server at the runtime's version (agent-bom), with its model services and screen operation, and the
+    // source plugins under plugins/. The server discovers the model services, screen and device tools by manifest.
     val plugins = listOf(
         "agent-app-cards", "agent-app-pages", "agent-app-memory", "agent-app-images", "agent-app-plans", "agent-app-a2a",
     )
@@ -195,7 +188,7 @@ dependencies {
         add(scope, "cc.noharry:agent-app-models")
         plugins.forEach { add(scope, project(":$it")) }
         add(scope, "cc.noharry:agent-exec-js")
-        add(scope, "cc.noharry:agent-device-capabilities")
+        add(scope, project(":agent-device-capabilities"))
         add(scope, "cc.noharry:agent-android-use")
         add(scope, "cc.noharry:agent-a2a")
     }
@@ -209,6 +202,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.5.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1")
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.50.3.0")
 }
 
 fun loadProviderConfigText(serverProjectDir: java.io.File): String {
@@ -224,8 +218,6 @@ fun loadProviderLocalOverrides(gradleRootDir: java.io.File, scope: String): Stri
         .mapNotNull(::providerLocalOverrideLine)
         .filter { line -> isEmbeddedLocalKey(line.substringBefore("="), scope) }
         .filterNot { line -> isExcludedLocalKey(line.substringBefore("=")) }
-        // A 演示包 has no 豆包 key for 陪聊, so it must not start on that service.
-        .filterNot { line -> demoPackage && line.equals("COMPANION_SERVICE=doubao", ignoreCase = true) }
         .joinToString("\n")
 }
 
@@ -238,13 +230,11 @@ fun isExcludedLocalKey(key: String): Boolean = demoExcludes(key) ||
  * profile key stays: 语音播报 falls back to it when MIMO_TTS_API_KEY is not set.
  */
 fun isProviderPresetKey(key: String): Boolean = key != MIMO_PROVIDER_PROFILE_LOCAL_KEY &&
-    (key.startsWith(PROVIDER_LOCAL_OVERRIDE_PREFIX) || key == DEFAULT_PROFILE_LOCAL_KEY || key in LEGACY_PROVIDER_LOCAL_KEYS ||
-        // 陪聊's services are chat models too (owner 2026-10-13: a build without presets carries no chat keys).
-        key in COMPANION_LOCAL_KEYS)
+    (key.startsWith(PROVIDER_LOCAL_OVERRIDE_PREFIX) || key == DEFAULT_PROFILE_LOCAL_KEY || key in LEGACY_PROVIDER_LOCAL_KEYS)
 
-/** The 演示包's cut: 模型与服务's presets and every 豆包 value; 陪聊's other services stay. */
+/** The 演示包's cut: 模型与服务's presets and 豆包语音合成 values. */
 fun demoExcludes(key: String): Boolean = demoPackage &&
-    (key in DOUBAO_TTS_LOCAL_KEYS || key.startsWith("COMPANION_DOUBAO_") || isProviderPresetKey(key) && key !in COMPANION_LOCAL_KEYS)
+    (key in DOUBAO_TTS_LOCAL_KEYS || isProviderPresetKey(key))
 
 fun isEmbeddedLocalKey(key: String, scope: String): Boolean = when {
     key in CONNECTOR_LOCAL_KEYS -> true
@@ -276,8 +266,7 @@ fun isAllowedProviderLocalKey(key: String): Boolean =
         key in DOUBAO_TTS_LOCAL_KEYS ||
         key in IMAGE_MODEL_LOCAL_KEYS ||
         key in VOICE_SERVICE_LOCAL_KEYS ||
-        key in CONNECTOR_LOCAL_KEYS ||
-        key in COMPANION_LOCAL_KEYS
+        key in CONNECTOR_LOCAL_KEYS
 
 fun providerConfigSource(configText: String, localOverridesText: String): String =
     listOfNotNull(

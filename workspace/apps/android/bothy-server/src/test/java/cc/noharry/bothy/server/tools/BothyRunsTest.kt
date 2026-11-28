@@ -71,9 +71,8 @@ class BothyRunsTest {
         // boot is its settings plugin's wish.
         val listed = listOf("cards", "pages", "plans", "memory", "images")
         assertTrue(bothyConfig().plugins.map { it.id }.containsAll(listed))
-        // The model services (DeepSeek's extras among them), operating the screen and the device's tools come from the
-        // runtime's agent-app-models, agent-android-use and agent-device-capabilities, unlisted, under the ids their
-        // switches are kept by.
+        // The app server discovers agent-app-models, agent-android-use and plugins/agent-device-capabilities by
+        // manifest. The plugins use the ids their switches are stored under.
         assertEquals(
             listOf("android-use", "models", "device-tools"),
             cc.noharry.agent.appserver.server.PluginDiscovery.find(context as Application, bothyConfig()).map { it.id },

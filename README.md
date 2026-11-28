@@ -105,11 +105,11 @@ A build of your own can also carry the key as `AMAP_ANDROID_KEY` in `local.prope
 The server depends on the runtime's artifacts (`cc.noharry:agent-*`), its app server among them: the generic server
 (`agent-app-server`, sessions, models, MCP and a plugin kernel for any agent app to build on) and its protocol
 (`agent-app-protocol`, in the style of Codex's app-server: threads, turns, items), experimental, with apps on it that
-have no Bothy in them, are in the runtime's repository. The model services (DeepSeek among them), screen operation
-and the device tools are plugins of the runtime's own published modules (`agent-app-models`, `agent-android-use`,
-`agent-device-capabilities`), loaded from their manifests. The server's other first-party plugins (cards, pages,
-memory, pictures, plans, A2A) are source modules here, in `workspace/apps/android/plugins/`, not published and free of
-Bothy, so another app can take them as they are. The playground depends on nothing: Bothy reaches it like any other MCP
+have no Bothy in them, are in the runtime's repository. The model services (DeepSeek among them) and screen operation
+come from the runtime's published `agent-app-models` and `agent-android-use`. The server's other first-party plugins
+(device tools, cards, pages, memory, pictures, plans, A2A) are source modules in `workspace/apps/android/plugins/`.
+Another app can use them directly from source. The server discovers the model services, screen operation and device
+tools plugins through their manifests. The playground depends on nothing: Bothy reaches it like any other MCP
 server.
 
 ## What the demo shows
@@ -271,9 +271,13 @@ works only when both apps are signed with the same key (see [Running the demo](#
 
 To send tasks to Bothy's local A2A server (`http://127.0.0.1:8766/a2a`), open **Settings → Connections → A2A** in the console, or **Settings → Connectors and A2A → A2A** on the phone. Show and copy the incoming access token, then send it as the `Authorization: Bearer <token>` request header. Requests without the token return 401.
 
-The apps use the runtime published on Maven Central (`agentRuntimeVersion` in `gradle.properties`, 0.5.0). To build against
-its source instead, clone it beside this repository: Gradle then builds it in place of the published artifacts
-(`settings.gradle.kts`; `-PagentRuntimeDir=` goes back to the published version).
+Bothy uses Android Agent Runtime 0.6.0 from Maven Central (`agentRuntimeVersion` in `gradle.properties`). To build with
+an SDK source checkout, pass `-PagentRuntimeDir=<sdk-checkout>` to Gradle.
+
+Bothy stores conversations in `no_backup/app-server/log.db`. Upgrading from a version before 0.6 clears old conversations,
+plans, A2A delegations, usage and diagnostic files and preserves settings and `files/user-memory/`. Doubao-only small talk
+stays out of `log.db` unless `ask_xiaobo` runs. The small-talk companion is removed. See the
+[migration guide](docs/design/log-as-source-migration.md).
 
 ```bash
 git clone https://github.com/NoHarry/bothy.git
@@ -309,6 +313,13 @@ Keep the key file and its passwords backed up: without them a new build no longe
 The on-device voice models are committed (with the sherpa-onnx native libraries in `bothy-voice`), so
 voice works out of the box on arm64 devices; `tools/voice/fetch_voice_assets.py` re-downloads and verifies them.
 The on-device chat model's llama.cpp libraries are committed in `bothy-llm`; the model itself is downloaded on request.
+
+The trajectory uses the runtime's canonical v3 session log. To check the public log API on a connected device, run
+`./gradlew :bothy-app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=cc.noharry.bothy.app.trajectory.TrajectoryColdReadDeviceTest`
+from `workspace/apps/android`. This test covers public cold-read restoration. The SDK's storage and app-server
+device suites are separate; their results must name the suite and device actually used.
+`python scripts/validate.py` includes release assembly, Android lint and instrumented-test compilation;
+it does not run connected-device tests.
 
 ## Requirements
 

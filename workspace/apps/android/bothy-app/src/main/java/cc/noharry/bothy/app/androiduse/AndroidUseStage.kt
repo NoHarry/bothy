@@ -1,5 +1,6 @@
 package cc.noharry.bothy.app.androiduse
 import android.content.Context
+import android.annotation.SuppressLint
 import android.graphics.Matrix
 import android.graphics.PixelFormat
 import android.graphics.SweepGradient
@@ -88,7 +89,11 @@ internal class AndroidUseStage(
     private val unitPx = context.resources.displayMetrics.density * scale
     private val fingertip = pointerFingertip(unitPx)
     // Animatables need a frame clock; the Compose UI dispatcher carries one, a plain main scope does not.
-    private val scope = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
+    private val scope = CoroutineScope(
+        SupervisorJob() + AndroidUiDispatcher.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("AndroidUseStage", "android use stage coroutine failed: ${error.javaClass.simpleName}", error)
+        },
+    )
     private val owner = OverlayComposeOwner()
     private val view = ComposeView(context)
     private val origin = IntArray(2)
@@ -297,7 +302,7 @@ internal class AndroidUseStage(
         // got through by ACTION_CLICK). Trusted, it lets them pass; otherwise the ordinary overlay and its alpha do.
         if (context.grantsSystemWindows() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || trusted)) {
             val fallback = params.type
-            params.type = TYPE_DRAG
+            params.useTrustedDragType()
             if (runCatching { windowManager.addView(view, params) }.isSuccess) return
             params.type = fallback
         }
@@ -319,6 +324,10 @@ private class StageRipple(val centre: Offset, val id: Long)
 
 /** WindowManager.LayoutParams.TYPE_DRAG (FIRST_SYSTEM_WINDOW + 16), hidden in the public SDK; needs INTERNAL_SYSTEM_WINDOW. */
 private const val TYPE_DRAG = 2016
+
+/** The public WindowType IntDef omits this valid hidden platform constant; the caller checks permission and trust. */
+@SuppressLint("WrongConstant")
+private fun WindowManager.LayoutParams.useTrustedDragType() { type = TYPE_DRAG }
 
 private const val STAGE_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or

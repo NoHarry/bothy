@@ -21,7 +21,7 @@ import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.OverlayCommand
 import cc.noharry.agent.appserver.protocol.RunSettingsParams
 import cc.noharry.agent.appserver.protocol.SettingsRequests
-import cc.noharry.agent.appserver.protocol.TextParams
+import cc.noharry.agent.appserver.protocol.TurnSteerParams
 import cc.noharry.agent.appserver.protocol.TurnInterruptParams
 import cc.noharry.agent.appserver.protocol.TurnStartParams
 import cc.noharry.agent.appserver.protocol.client.ServerState
@@ -69,7 +69,11 @@ class PhoneAssistantService : Service() {
     private lateinit var voice: OverlayVoice
     private val model = PhoneSheetModel()
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("PhoneAssistantService", "phone assistant coroutine failed: ${error.javaClass.simpleName}", error)
+        },
+    )
     private var using = false
     private var capturing = false
     /** The sheet was down when an answer or request wanted it (while 小博 operated the screen): it comes up after. */
@@ -231,7 +235,7 @@ class PhoneAssistantService : Service() {
         fold = ::fold,
         close = ::close,
         send = { text -> start(text) },
-        steer = { text -> OverlayConnection.send(ClientRequests.TURN_STEER, TextParams(text)); model.typing = false },
+        steer = { text -> OverlayConnection.send(ClientRequests.TURN_STEER, TurnSteerParams(text)); model.typing = false },
         interruptWith = { text ->
             model.typing = false
             OverlayConnection.send(ClientRequests.TURN_INTERRUPT, TurnInterruptParams()) { start(text) }

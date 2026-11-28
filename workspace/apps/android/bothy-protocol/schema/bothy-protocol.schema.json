@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Bothy protocol",
   "description": "Messages between Bothy's server and its clients: JSON-RPC 2.0 without the \"jsonrpc\" member, one message per line. Generated from bothy-protocol by ./gradlew :bothy-protocol:generateSchema; do not edit. Unknown members are ignored and null ones left out. An extension section's data is typed under extensionSections by the section's name.",
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "methods": {
     "clientRequests": {
       "initialize": {
@@ -53,6 +53,14 @@
           "$ref": "#/$defs/ThreadSnapshot"
         }
       },
+      "thread/readOlder": {
+        "params": {
+          "$ref": "#/$defs/ThreadReadOlderParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ThreadSnapshot"
+        }
+      },
       "thread/subscribe": {
         "params": {
           "$ref": "#/$defs/ThreadIdParams"
@@ -79,7 +87,7 @@
       },
       "turn/steer": {
         "params": {
-          "$ref": "#/$defs/TextParams"
+          "$ref": "#/$defs/TurnSteerParams"
         },
         "result": {
           "$ref": "#/$defs/Empty"
@@ -243,6 +251,14 @@
         },
         "result": {
           "$ref": "#/$defs/PageReadResult"
+        }
+      },
+      "pictures/read": {
+        "params": {
+          "$ref": "#/$defs/PictureReadParams"
+        },
+        "result": {
+          "$ref": "#/$defs/PictureReadResult"
         }
       },
       "imageModel/read": {
@@ -781,38 +797,6 @@
           "$ref": "#/$defs/Empty"
         }
       },
-      "companion/read": {
-        "params": {
-          "$ref": "#/$defs/Empty"
-        },
-        "result": {
-          "$ref": "#/$defs/CompanionView"
-        }
-      },
-      "companion/save": {
-        "params": {
-          "$ref": "#/$defs/CompanionSaveParams"
-        },
-        "result": {
-          "$ref": "#/$defs/CompanionSaveResult"
-        }
-      },
-      "companion/try": {
-        "params": {
-          "$ref": "#/$defs/TextParams"
-        },
-        "result": {
-          "$ref": "#/$defs/CompanionTryResult"
-        }
-      },
-      "companion/decisions": {
-        "params": {
-          "$ref": "#/$defs/Empty"
-        },
-        "result": {
-          "$ref": "#/$defs/CompanionDecisionsResult"
-        }
-      },
       "connectors/list": {
         "params": {
           "$ref": "#/$defs/Empty"
@@ -1125,6 +1109,14 @@
           "$ref": "#/$defs/Empty"
         }
       },
+      "voice/usage/read": {
+        "params": {
+          "$ref": "#/$defs/Empty"
+        },
+        "result": {
+          "$ref": "#/$defs/VoiceUsageData"
+        }
+      },
       "voiceSettings/read": {
         "params": {
           "$ref": "#/$defs/Empty"
@@ -1320,6 +1312,11 @@
       "item/removed": {
         "params": {
           "$ref": "#/$defs/ItemRemoved"
+        }
+      },
+      "item/moved": {
+        "params": {
+          "$ref": "#/$defs/ItemMoved"
         }
       },
       "state/changed": {
@@ -2413,7 +2410,6 @@
         "TTS",
         "WAKE",
         "MIC",
-        "COMPANION",
         "REALTIME",
         "RECORD_PERMISSION",
         "OVERLAY",
@@ -2573,202 +2569,6 @@
       "required": [
         "name"
       ]
-    },
-    "CompanionConfig": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "mode": {
-          "$ref": "#/$defs/CompanionMode"
-        },
-        "threshold": {
-          "type": "number"
-        },
-        "service": {
-          "$ref": "#/$defs/CompanionService"
-        },
-        "persona": {
-          "type": "string"
-        },
-        "endpoints": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/CompanionEndpoint"
-          },
-          "propertyNames": {
-            "$ref": "#/$defs/CompanionService"
-          }
-        }
-      }
-    },
-    "CompanionDecisionView": {
-      "type": "object",
-      "properties": {
-        "atEpochMillis": {
-          "type": "integer"
-        },
-        "words": {
-          "type": "string"
-        },
-        "toCompanion": {
-          "type": "boolean"
-        },
-        "reason": {
-          "$ref": "#/$defs/Finding"
-        }
-      },
-      "required": [
-        "atEpochMillis",
-        "words",
-        "toCompanion",
-        "reason"
-      ]
-    },
-    "CompanionDecisionsResult": {
-      "type": "object",
-      "properties": {
-        "decisions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/CompanionDecisionView"
-          }
-        }
-      },
-      "required": [
-        "decisions"
-      ]
-    },
-    "CompanionEndpoint": {
-      "type": "object",
-      "properties": {
-        "baseUrl": {
-          "type": "string"
-        },
-        "model": {
-          "type": "string"
-        },
-        "extraBody": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "baseUrl",
-        "model",
-        "extraBody"
-      ]
-    },
-    "CompanionMode": {
-      "type": "string",
-      "enum": [
-        "OBSERVE",
-        "ROUTE"
-      ]
-    },
-    "CompanionSaveParams": {
-      "type": "object",
-      "properties": {
-        "config": {
-          "$ref": "#/$defs/CompanionConfig"
-        },
-        "key": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "config"
-      ]
-    },
-    "CompanionSaveResult": {
-      "type": "object",
-      "properties": {
-        "view": {
-          "$ref": "#/$defs/CompanionView"
-        },
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Finding"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "view"
-      ]
-    },
-    "CompanionService": {
-      "type": "string",
-      "enum": [
-        "QWEN",
-        "DOUBAO",
-        "HUNYUAN",
-        "CUSTOM"
-      ]
-    },
-    "CompanionTryResult": {
-      "type": "object",
-      "properties": {
-        "reply": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "elapsedMillis": {
-          "type": "integer"
-        },
-        "failure": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Finding"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      }
-    },
-    "CompanionView": {
-      "type": "object",
-      "properties": {
-        "config": {
-          "$ref": "#/$defs/CompanionConfig"
-        },
-        "ownKeys": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/CompanionService"
-          },
-          "uniqueItems": true
-        },
-        "usableKeys": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/CompanionService"
-          },
-          "uniqueItems": true
-        },
-        "notReady": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Finding"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      }
     },
     "ConfirmationMode": {
       "type": "string",
@@ -3389,6 +3189,26 @@
         },
         "alwaysAsk": {
           "type": "boolean"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3412,6 +3232,26 @@
         },
         "final": {
           "type": "boolean"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3434,6 +3274,26 @@
         },
         "markdown": {
           "type": "boolean"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3489,6 +3349,26 @@
               "type": "null"
             }
           ]
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3512,6 +3392,26 @@
         },
         "fullText": {
           "type": "string"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -4232,6 +4132,31 @@
         "threadId",
         "itemId",
         "delta"
+      ]
+    },
+    "ItemMoved": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "itemId": {
+          "type": "integer"
+        },
+        "beforeItemId": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "threadId",
+        "itemId"
       ]
     },
     "ItemRemoved": {
@@ -5675,6 +5600,42 @@
         "path"
       ]
     },
+    "PictureReadParams": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference"
+      ]
+    },
+    "PictureReadResult": {
+      "type": "object",
+      "properties": {
+        "base64": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mediaType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "Plan": {
       "type": "object",
       "properties": {
@@ -7073,6 +7034,9 @@
           "items": {
             "$ref": "#/$defs/StateSection"
           }
+        },
+        "threadsLoading": {
+          "type": "boolean"
         }
       }
     },
@@ -7340,9 +7304,6 @@
           "type": "boolean"
         },
         "idleMinutes": {
-          "type": "integer"
-        },
-        "maxSessions": {
           "type": "integer"
         }
       }
@@ -8433,6 +8394,9 @@
         },
         "activeThreadId": {
           "type": "string"
+        },
+        "loading": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -8451,11 +8415,32 @@
         },
         "activeThreadId": {
           "type": "string"
+        },
+        "loading": {
+          "type": "boolean"
         }
       },
       "required": [
         "threads",
         "activeThreadId"
+      ]
+    },
+    "ThreadReadOlderParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "beforeItemId": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "threadId",
+        "beforeItemId"
       ]
     },
     "ThreadSnapshot": {
@@ -8469,6 +8454,9 @@
           "items": {
             "$ref": "#/$defs/ConversationItem"
           }
+        },
+        "hasOlder": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -9339,6 +9327,27 @@
         "requestId"
       ]
     },
+    "TurnSteerParams": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "UriParams": {
       "type": "object",
       "properties": {
@@ -9790,6 +9799,20 @@
         },
         "bargeIn": {
           "type": "number"
+        }
+      }
+    },
+    "VoiceUsageData": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/ModelUsage"
+            }
+          }
         }
       }
     },

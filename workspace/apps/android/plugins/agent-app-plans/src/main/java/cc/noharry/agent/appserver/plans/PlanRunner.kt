@@ -24,16 +24,20 @@ import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
- * Runs the plans (owner 2026-10-15: 「可以开始计划的模块，这个模块要有可见性」): keeps them in a [PlanBook] under
- * `files/plans/`, wakes the app at the next due time with an exact alarm ([PlanAlarmReceiver]; inexact where the system
+ * Runs the plans (owner 2026-10-15: 「可以开始计划的模块，这个模块要有可见性」): rebuilds them from durable host facts and
+ * keeps a cache under `files/plans/`, wakes the app at the next due time with an exact alarm ([PlanAlarmReceiver]; inexact where the system
  * grants no exact alarms), fires or gives up what came due, and has [PlanWatcher] read the device for condition plans.
  * A plan coming due chimes and shows in [PlanNotice] for five seconds, then is spoken as written, without the model (a
  * reminder), or becomes a turn the assistant runs (a task), handed to the conversation through the plugin
@@ -44,250 +48,232 @@ internal object PlanRunner {
     private val mutableHistory = MutableStateFlow<List<PlanFiring>>(emptyList())
     val plans: StateFlow<List<Plan>> = mutablePlans
     val history: StateFlow<List<PlanFiring>> = mutableHistory
-
-    /** The clock's zone; tests pin it. */
     var zone: () -> ZoneId = ZoneId::systemDefault
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val lock = Any()
-    /** After a check that could not save, the next alarm waits until then (under [lock]). */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+        Log.w(TAG, "plan runner failed: ${error.javaClass.simpleName}")
+        reportFailure("plan runner", error)
+    })
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    private val effectLock = kotlinx.coroutines.sync.Mutex()
     private var retryAt = 0L
-    @Volatile private var book: PlanBook? = null
-
-    /** The running plugin's context: where a plan coming due goes, the voice, the approval mode; null while it is off. */
+    @Volatile private var ledger: PlanLedger? = null
+    @Volatile private var current = PlanLogState()
     @Volatile private var plugin: PluginContext? = null
-
-    /** Whether the plans plugin runs: only then does a plan come due, an alarm wait or a watch read. */
     val running: Boolean get() = plugin != null
 
-    /** The plugin started: what came due while plans did not run is fired or given up, then the alarm and the watches. */
     fun start(ctx: PluginContext) {
-        synchronized(lock) { plugin = ctx }
+        val target = PlanLedger(ctx.facts, File(ctx.app.filesDir, PLAN_FILE))
+        ledger = target
+        plugin = ctx
+        // The plans are on the host stream alone: no conversation is read for them.
+        val subscription = target.view.followHost {
+            scope.launch { backgroundFailure("refresh") {
+                lock.withLock {
+                    if (plugin === ctx) settle(ctx.app, target.load(), target)
+                }
+            } }
+        }
+        ctx.onStop { subscription.close() }
         init(ctx.app)
     }
 
-    /**
-     * The plugin stopped: the alarm and the watches are let go, under the lock, so a check still running cannot set
-     * them again; nothing comes due until it starts again, which sets them from the book.
-     */
     fun stop(context: Context) {
-        val app = context.applicationContext
-        synchronized(lock) {
-            plugin = null
-            letGo(app)
-        }
+        plugin = null
+        ledger = null
+        letGo(context.applicationContext)
     }
 
-    /** The app started, the plugin started or the clock changed, off the main thread: what is due, then the alarm. */
     fun init(context: Context) {
-        val app = context.applicationContext
-        scope.launch { check(app) }
+        scope.launch { check(context.applicationContext) }
     }
 
-    /** No plans run: an alarm or a watch left from before is let go. */
     private fun letGo(app: Context) {
         schedule(app, emptyList())
         PlanWatcher.refresh(app, emptyList())
     }
 
-    // The page's switch and delete, the alarm and the watcher run on threads with nobody to catch: a full disk is
-    // logged (by class only) and the plans stay as they were, instead of the app crashing at every start.
-    private inline fun logFailure(what: String, block: () -> Unit) {
-        try {
-            block()
-        } catch (e: IOException) {
-            Log.w(TAG, "$what failed: ${e.javaClass.simpleName}")
-        } catch (e: IllegalArgumentException) {
-            Log.w(TAG, "$what failed: ${e.javaClass.simpleName}")
-        }
-    }
-
-    /** Forgets the book read, so the next use reads the app's file again (a test's new sandbox). */
     internal fun forgetBook() {
-        book = null
+        ledger = null
+        current = PlanLogState()
+        mutablePlans.value = emptyList()
+        mutableHistory.value = emptyList()
     }
 
-    fun book(context: Context): PlanBook = book ?: synchronized(this) {
-        book ?: PlanBook(File(context.applicationContext.filesDir, PLAN_FILE)).also {
-            book = it
-            publish(it)
+    /** An already folded, in-memory copy; no caller can accidentally read the JSON cache as authority. */
+    fun book(context: Context): PlanBook = PlanBook(initialPlans = current.plans, initialHistory = current.history)
+
+    suspend fun loadPlans(): List<Plan> = lock.withLock {
+        val target = requireNotNull(ledger) { "Plans are not running" }
+        target.load().also { current = it }.plans
+    }
+
+    /** Preserve the tool's coroutine context so the host fact retains its causal call/thread metadata. */
+    suspend fun <T> write(context: Context, change: (PlanBook) -> T): T = lock.withLock {
+        val target = requireNotNull(ledger) { "Plans are not running" }
+        try {
+            target.change(change)
+        } finally {
+            settle(context.applicationContext, target.state(), target)
         }
     }
 
-    /**
-     * A change through the book; the page, the alarm and the watcher then follow it, inside the same lock, so a
-     * slower writer cannot set the alarm or the watcher from plans older than the last change. Any thread but main.
-     */
-    fun <T> write(context: Context, change: (PlanBook) -> T): T {
-        val app = context.applicationContext
-        val target = book(app)
-        return synchronized(lock) {
-            change(target).also { settle(app, target) }
-        }
-    }
-
-    /** The page's switch for one plan; switched back on, it does not remind what came due while it was off. */
-    fun setEnabled(context: Context, id: String, enabled: Boolean) = logFailure("switch $id") {
+    suspend fun setEnabled(context: Context, id: String, enabled: Boolean) {
         val now = System.currentTimeMillis()
         write(context) { it.update(id) { plan -> if (enabled) plan.resumed(now) else plan.copy(enabled = false) } }
-        Log.i(TAG, "${if (enabled) "resumed" else "paused"} $id")
     }
 
-    /**
-     * A plan made on the plans page; refused when its time cannot be one ([pageTriggerError]: checked before it is
-     * kept, as one it could not schedule would fail every start after) or the book will not keep it. Any thread but
-     * main.
-     */
-    fun create(context: Context, draft: PlanDraft): Result<Plan> {
+    suspend fun create(context: Context, draft: PlanDraft): Result<Plan> {
         pageTriggerError(draft.trigger, System.currentTimeMillis())?.let { return Result.failure(IllegalArgumentException(it)) }
         return runCatching { write(context) { it.add(draft.title, draft.message, draft.instruction, draft.trigger, said = null) } }
-            .getOrElse { Result.failure(it) }
-            .onSuccess { Log.i(TAG, "made ${it.id} on the page") }
+            .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else Result.failure(it) }
     }
 
-    fun delete(context: Context, id: String) = logFailure("delete $id") {
-        write(context) { it.remove(id) }
-        Log.i(TAG, "deleted $id")
-    }
+    suspend fun delete(context: Context, id: String) { write(context) { it.remove(id) } }
 
-    /** The alarm went off, the app started or the clock changed: fire or give up what is due, then set the next alarm. */
-    fun check(context: Context) = logFailure("check") {
+    suspend fun check(context: Context) = backgroundFailure("check") {
         val app = context.applicationContext
-        if (!running) return@logFailure letGo(app)
-        val target = book(app)
-        synchronized(lock) {
+        val ctx = plugin ?: return@backgroundFailure letGo(app)
+        val target = ledger ?: return@backgroundFailure
+        lock.withLock {
+            if (plugin !== ctx) return@withLock
+            val state = target.load()
             val now = System.currentTimeMillis()
             try {
-                target.plans().forEach { plan ->
+                state.plans.forEach { plan ->
                     when (val due = plan.dueAt(now, zone())) {
-                        is PlanDue.Fire -> fire(app, target, plan, due.dueAtMillis, due.late, reading = null)
-                        is PlanDue.Miss -> miss(app, target, plan, due)
+                        is PlanDue.Fire -> fire(target, plan, due.dueAtMillis, due.late, null)
+                        is PlanDue.Miss -> target.facts.append(null, "missed", buildJsonObject {
+                            put("planId", plan.id); put("dueAt", due.dueAtMillis); put("paused", due.paused)
+                        }, "missed:${plan.id}:${due.dueAtMillis}")
                         null -> Unit
                     }
                 }
                 retryAt = 0L
-            } catch (e: Exception) {
-                // A full disk: what is due stays due, and is tried again in a minute, not by an alarm every second.
+            } catch (error: Exception) {
                 retryAt = now + CHECK_RETRY_MS
-                throw e
-            } finally {
-                settle(app, target)
+                throw error
+            } finally { settle(app, target.state(), target) }
+        }
+        process(ctx, target)
+    }
+
+    fun conditionMet(context: Context, planId: String, reading: String?) {
+        scope.launch { backgroundFailure("condition") {
+            val ctx = plugin ?: return@backgroundFailure
+            val target = ledger ?: return@backgroundFailure
+            lock.withLock {
+                if (plugin !== ctx) return@withLock
+                val plan = target.load().plans.firstOrNull { it.id == planId && it.active } ?: return@withLock
+                fire(target, plan, System.currentTimeMillis(), false, reading)
+                settle(context.applicationContext, target.state(), target)
             }
-        }
+            process(ctx, target)
+        } }
     }
 
-    /** A watch plan's reading matched ([PlanWatcher]); [reading] is the field's value in words. */
-    fun conditionMet(context: Context, planId: String, reading: String?) = logFailure("condition $planId") {
-        if (!running) return@logFailure
-        val app = context.applicationContext
-        val target = book(app)
-        synchronized(lock) {
-            val plan = target.plans().firstOrNull { it.id == planId && it.active } ?: return@synchronized
-            try {
-                fire(app, target, plan, System.currentTimeMillis(), late = false, reading = reading)
-            } finally {
-                settle(app, target)
+    private suspend fun fire(target: PlanLedger, plan: Plan, dueAt: Long, late: Boolean, reading: String?) {
+        val body = target.planBody(plan)
+        target.facts.append(null, "fired", buildJsonObject {
+            put("planId", plan.id); put("plan", body); put("title", plan.title)
+            put("dueAt", dueAt); put("at", System.currentTimeMillis()); put("late", late)
+            reading?.let { put("reading", it) }
+        }, "fired:${plan.id}:$dueAt")
+    }
+
+    private suspend fun process(ctx: PluginContext, target: PlanLedger): Unit = effectLock.withLock {
+        if (plugin !== ctx) return@withLock
+        try {
+            effects(ctx, target)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            scope.launch {
+                kotlinx.coroutines.delay(CHECK_RETRY_MS)
+                if (plugin === ctx) backgroundFailure("effects retry") { process(ctx, target) }
             }
+            throw error
         }
+        lock.withLock { if (plugin === ctx) settle(ctx.app, target.state(), target) }
     }
 
-    private fun fire(app: Context, target: PlanBook, plan: Plan, dueAt: Long, late: Boolean, reading: String?) {
-        val now = System.currentTimeMillis()
-        val ends = plan.trigger is PlanTrigger.Once || (plan.trigger is PlanTrigger.Watch && !plan.trigger.repeats())
-        target.update(plan.id) {
-            it.copy(lastFiredAtMillis = now, lastDueAtMillis = dueAt, firedCount = it.firedCount + 1, end = if (ends) PlanEnd.DONE else it.end)
-        }
-        Log.i(TAG, "fired ${plan.id} (${plan.trigger.kind()}, late=$late, actions=${plan.actions.size})")
-        val delivery = if (plan.message.isBlank() && plan.instruction == null) null else planDelivery(plan, dueAt, late, reading, now, zone())
-        val ctx = plugin ?: return
-        PlanNotice.show(planNoticeEntry(plan, delivery?.reply), ctx.voice, ctx.assistant)
-        // Its own controls run without the model, in the approval mode of the moment; their outcome is a history line
-        // of its own when they are done.
-        if (plan.actions.isNotEmpty()) {
-            PlanActionRunner.run(app, plan, ctx.approvalMode) { lines ->
-                val outcome = listing(lines)
-                PlanNotice.ran(plan.id, outcome, ctx.assistant)
-                logFailure("record ${plan.id}") { write(app) { it.record(PlanFiring(plan.id, plan.title, now, outcome)) } }
+    private suspend fun effects(ctx: PluginContext, target: PlanLedger) {
+        PlanEffects(target, AutomationPolicy.load(ctx.app), ctx.approvalMode,
+            call = { action -> callPlanAction(ctx.app, action) },
+            deliver = { firing ->
+                val now = System.currentTimeMillis()
+                val delivery = planDelivery(firing.plan, firing.dueAt, firing.late || now - firing.dueAt > LATE_AFTER_MS, firing.reading, now, zone())
+                ctx.deliver(delivery.toConversation(ctx.app.getString(R.string.plans_label), firing.key))
+            },
+            notice = { firing ->
+                val now = System.currentTimeMillis()
+                val delivery = planDelivery(firing.plan, firing.dueAt, firing.late || now - firing.dueAt > LATE_AFTER_MS, firing.reading, now, zone())
+                PlanNotice.show(planNoticeEntry(firing.plan, delivery.reply), ctx.voice, ctx.assistant)
+            },
+            active = { plugin === ctx },
+            ran = { firing, lines -> PlanNotice.ran(firing.plan.id, listing(lines), ctx.assistant) },
+        ).recover()
+    }
+
+    fun pauseRunaway(context: Context, planId: String) {
+        scope.launch { backgroundFailure("pause") {
+            lock.withLock {
+                val target = ledger ?: return@withLock
+                target.facts.append(null, "runaway", buildJsonObject { put("planId", planId) })
+                settle(context.applicationContext, target.state(), target)
             }
+        } }
+    }
+
+    private suspend inline fun backgroundFailure(what: String, block: () -> Unit) {
+        try { block() } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            Log.w(TAG, "$what failed: ${error.javaClass.simpleName}")
+            reportFailure(what, error)
         }
-        if (delivery == null) return
-        // Delivered once marked fired, before the history line: a history that cannot be saved loses only its line.
-        ctx.deliver(delivery.toConversation(app.getString(R.string.plans_label)))
-        val lateMinutes = ((now - dueAt) / MILLIS_PER_MINUTE).toInt()
-        val note = when {
-            plan.instruction != null -> finding(FindingCode.PLANS_NOTE_HANDED)
-            late -> Finding(FindingCode.PLANS_NOTE_LATE, listOf(lateMinutes.toString()), count = lateMinutes)
-            else -> finding(FindingCode.PLANS_NOTE_REMINDED)
+    }
+
+    /** A plan's background work failed (the storage full, say): shown on the conversation on screen, not only logged. */
+    internal fun reportFailure(what: String, error: Throwable) {
+        val target = plugin ?: return
+        try {
+            target.reportFailure("plans $what", error)
+        } catch (failure: Exception) {
+            Log.w(TAG, "could not show a failure: ${failure.javaClass.simpleName}")
         }
-        target.record(PlanFiring(plan.id, plan.title, now, note))
     }
 
-    /** [FiringGuard] caught a plan firing in a loop (its action sets off its own trigger): it is switched off. */
-    fun pauseRunaway(context: Context, planId: String) = logFailure("pause $planId") {
-        write(context) { book ->
-            val plan = book.update(planId) { it.copy(enabled = false) } ?: return@write
-            val note = finding(FindingCode.PLANS_NOTE_RUNAWAY)
-            book.record(PlanFiring(planId, plan.title, System.currentTimeMillis(), note))
-        }
-        Log.w(TAG, "paused runaway $planId")
+    private fun settle(app: Context, state: PlanLogState, target: PlanLedger) {
+        if (ledger !== target || !running) return
+        current = state
+        mutablePlans.value = state.plans
+        mutableHistory.value = state.history
+        val plans = if (running) state.plans else emptyList()
+        schedule(app, plans)
+        PlanWatcher.refresh(app, plans)
     }
 
-    private fun miss(app: Context, target: PlanBook, plan: Plan, due: PlanDue.Miss) {
-        val dueAt = due.dueAtMillis
-        target.update(plan.id) {
-            if (it.trigger is PlanTrigger.Once) it.copy(end = PlanEnd.MISSED, lastDueAtMillis = dueAt) else it.copy(lastDueAtMillis = dueAt)
-        }
-        val note = finding(if (due.paused) FindingCode.PLANS_NOTE_PAUSED_DUE else FindingCode.PLANS_NOTE_MISSED)
-        target.record(PlanFiring(plan.id, plan.title, dueAt, note))
-        Log.i(TAG, "missed ${plan.id} (${plan.trigger.kind()})")
-    }
-
-    /** The page follows the book; the alarm and the watches only while the plugin runs. */
-    private fun settle(app: Context, target: PlanBook) {
-        publish(target)
-        val running = if (running) target.plans() else emptyList()
-        schedule(app, running)
-        PlanWatcher.refresh(app, running)
-    }
-
-    private fun publish(target: PlanBook) {
-        mutablePlans.value = target.plans()
-        mutableHistory.value = target.history()
-    }
-
-    /**
-     * One alarm, for the soonest due plan; a past one goes off at once. Exact unless the system grants no exact alarms
-     * (Android 12+ with the permission taken away); then within [INEXACT_WINDOW_MS], which a repeat's catch-up covers.
-     */
     private fun schedule(app: Context, plans: List<Plan>) {
         val now = System.currentTimeMillis()
         val next = plans.mapNotNull { it.nextDueMillis(now, zone()) }.minOrNull()
         val alarms = app.getSystemService(AlarmManager::class.java) ?: return
-        val pending = PendingIntent.getBroadcast(
-            app, 0, Intent(app, PlanAlarmReceiver::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        if (next == null) {
-            alarms.cancel(pending)
-            return
-        }
+        val pending = PendingIntent.getBroadcast(app, 0, Intent(app, PlanAlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        if (next == null) { alarms.cancel(pending); return }
         val at = maxOf(next, now + MIN_ALARM_DELAY_MS, retryAt)
         val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
-        if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending) else alarms.setWindow(AlarmManager.RTC_WAKEUP, at, INEXACT_WINDOW_MS, pending)
-        Log.i(TAG, "next alarm in ${(at - now) / MILLIS_PER_SECOND} s (exact=$exact)")
+        if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+        else alarms.setWindow(AlarmManager.RTC_WAKEUP, at, INEXACT_WINDOW_MS, pending)
     }
 }
 
-/** The plans' alarm: checks what is due off the main thread. */
+/** The alarm owns a coroutine until its durable check has finished. */
 class PlanAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
-        Thread({
-            try {
-                PlanRunner.check(context)
-            } finally {
-                pending.finish()
-            }
-        }, "plan-alarm").start()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            Log.w(TAG, "plan alarm failed: ${error.javaClass.simpleName}")
+            PlanRunner.reportFailure("alarm", error)
+        }).launch {
+            try { PlanRunner.check(context) } finally { pending.finish() }
+        }
     }
 }
 
@@ -305,10 +291,10 @@ internal data class PlanDelivery(val display: String, val reply: String, val mod
      * As the conversation takes it, named [label] on the card: a task opens the card the assistant works on and is a
      * turn; a reminder already showed in the plan popup and is only spoken, or passed on by a turn still running.
      */
-    fun toConversation(label: String): Delivery = if (modelText != null) {
-        Delivery(shown = display, title = label, forModel = modelText, showCard = true)
+    fun toConversation(label: String, key: String? = null): Delivery = if (modelText != null) {
+        Delivery(shown = display, title = label, forModel = modelText, showCard = true, key = key)
     } else {
-        Delivery(shown = display, title = label, forModel = planReminderSteer(reply), said = reply)
+        Delivery(shown = display, title = label, forModel = planReminderSteer(reply), said = reply, key = key)
     }
 }
 

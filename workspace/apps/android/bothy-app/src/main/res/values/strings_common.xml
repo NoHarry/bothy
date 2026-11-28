@@ -20,4 +20,6 @@
     <string name="common_none">None</string>
     <string name="http_status">HTTP %1$s</string>
     <string name="finding_list_separator">", "</string>
+    <string name="storage_full">Storage is full. Free up some space and try again.</string>
+    <string name="turn_process_ended">This turn did not finish: the app stopped before it ended.</string>
 </resources>

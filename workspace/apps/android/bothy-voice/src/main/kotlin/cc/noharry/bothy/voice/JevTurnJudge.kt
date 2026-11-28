@@ -39,11 +39,7 @@ data class VoiceJudgeRequest(
     val taskProgress: String = "",
     /** The session may be dismissed by voice: Jev is also asked whether the words end the conversation. */
     val canEndSession: Boolean = false,
-    /**
-     * The host has a companion chat service (闲聊) for small talk: with the agent idle, Jev is also asked whether the
-     * words are small talk rather than something to do or look up.
-     */
-    val askSmallTalk: Boolean = false,
+
 )
 
 const val ASSISTANT_LISTENING = "listening"
@@ -143,7 +139,6 @@ fun jevTurnBody(
                 noul(REPLACES_TASK, REPLACES_TASK_INSTRUCTIONS, REPLACES_TASK_TRUE, REPLACES_TASK_FALSE)
             }
             if (request.canEndSession) noul(ENDS_SESSION, ENDS_SESSION_INSTRUCTIONS, ENDS_SESSION_TRUE, ENDS_SESSION_FALSE)
-            if (request.askSmallTalk && request.currentTask.isBlank()) noul(SMALL_TALK, SMALL_TALK_INSTRUCTIONS.naming(identity), SMALL_TALK_TRUE, SMALL_TALK_FALSE)
         }
     }.toString()
 }
@@ -158,8 +153,7 @@ fun parseJevTurn(response: String, latencyMillis: Long = 0): VoiceJudgment {
     val takingFloor = if (TAKING_FLOOR in answers) score(TAKING_FLOOR) else null
     val replacesTask = if (REPLACES_TASK in answers) score(REPLACES_TASK) else null
     val endsSession = if (ENDS_SESSION in answers) score(ENDS_SESSION) else null
-    val smallTalk = if (SMALL_TALK in answers) score(SMALL_TALK) else null
-    return VoiceJudgment(score(TURN_COMPLETE), score(HOLDING_FLOOR), score(ADDRESSED), latencyMillis, takingFloor, replacesTask, endsSession, smallTalk = smallTalk)
+    return VoiceJudgment(score(TURN_COMPLETE), score(HOLDING_FLOOR), score(ADDRESSED), latencyMillis, takingFloor, replacesTask, endsSession)
 }
 
 /** `usage.input_tokens` / `usage.output_tokens` of a systemone response; zeros when absent. */
@@ -208,7 +202,6 @@ private const val ADDRESSED = "addressed_to_agent"
 private const val TAKING_FLOOR = "taking_floor"
 private const val REPLACES_TASK = "replaces_task"
 private const val ENDS_SESSION = "ends_session"
-private const val SMALL_TALK = "small_talk"
 
 // Where the assistant's name and wake phrase go in the instructions ([naming]).
 private const val CALLED = "{called}"
@@ -346,25 +339,6 @@ private const val REPLACES_TASK_TRUE =
 private const val REPLACES_TASK_FALSE =
     "The task goes on: any new request or question (it is handled as well), a changed detail or constraint, an " +
         "answer to the assistant, or a question about the task's own progress."
-
-// 闲聊 (owner 2026-10-13): small talk goes to a companion chat service, everything else to the agent. A request
-// misread as small talk goes undone, so the question leans hard towards the agent.
-private const val SMALL_TALK_INSTRUCTIONS =
-    "The words in current_user_transcript are for the assistant$NAME, which is idle. Decide whether they are small " +
-        "talk or companionship: chatting, sharing feelings or the day, banter, greetings, compliments, asking its " +
-        "opinion, or asking it for a joke, a story or a few kind words ('今天有点累', '你觉得我穿这个好看吗', '讲个笑话', " +
-        "'陪我聊会儿', '你喜欢什么颜色'). NOT small talk: anything it must act on or look up: the device and home (闹钟, 蓝牙, 亮度, " +
-        "灯, 音量), navigation and places, music, radio or video, calls and messages, reminders and the calendar, " +
-        "settings and apps, the screen, and questions about facts, weather, news, time, prices, nearby shops or " +
-        "anything with a definite answer to find ('今天几号', '附近有什么好吃的', '帮我放首歌'). Words that mix chat " +
-        "with such a request are not small talk. An answer to something the assistant just asked about a task is not " +
-        "small talk. When unsure, it is not small talk."
-private const val SMALL_TALK_TRUE =
-    "Chat or companionship only: feelings, the day, opinions, jokes, stories, greetings; nothing to do, control, " +
-        "play, find or look up."
-private const val SMALL_TALK_FALSE =
-    "A request to act, control, play, navigate, call, remind, look up or show something, a factual question, an " +
-        "answer about a task, or a mix that includes any of these."
 
 /** These instructions with [identity]'s name and wake phrase filled in, or worded for an unnamed assistant. */
 private fun String.naming(identity: VoiceAssistantIdentity): String {

@@ -37,7 +37,11 @@ class PlaygroundService : Service() {
     }
 
     private var server: McpHttpServer? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("PlaygroundService", "playground service coroutine failed: ${error.javaClass.simpleName}", error)
+        },
+    )
 
     override fun onCreate() {
         super.onCreate()

@@ -276,8 +276,8 @@
     <string name="trajectory_no_payload">这条记录没有规范载荷。</string>
     <string name="trajectory_raw_header">原始 %1$d/%2$d · %3$d 字符</string>
     <string name="trajectory_loading">正在加载轨迹…</string>
-    <string name="trajectory_empty">暂无 v2 轨迹</string>
-    <string name="trajectory_empty_hint">在 Debug 里跑一轮，为这个会话记录 v2 SessionEventLog 轨迹。</string>
+    <string name="trajectory_empty">暂无轨迹</string>
+    <string name="trajectory_empty_hint">在 Debug 里跑一轮，为这个会话记录 会话日志轨迹。</string>
     <string name="trajectory_timeline_description">轨迹时间线，%1$d 个泳道项，%2$d 个标记，%3$s模式，%4$s</string>
     <string name="trajectory_item_span">时间段</string>
     <string name="trajectory_item_point">时间点</string>
@@ -401,4 +401,7 @@
     <string name="androiduse_status_failed">未能启用 · 需要平台签名授予 WRITE_SECURE_SETTINGS</string>
     <string name="androiduse_status_off">已关闭</string>
     <string name="androiduse_status_waiting">已启用 · 等待系统连接无障碍服务</string>
+    <string name="conversation_load_older">加载更早的消息</string>
+    <string name="conversation_loading_older">正在加载更早的消息…</string>
+    <string name="conversation_retry_older">重试加载更早的消息</string>
 </resources>

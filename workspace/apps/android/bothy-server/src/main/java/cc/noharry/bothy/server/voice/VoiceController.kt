@@ -20,12 +20,10 @@ import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.text
 import cc.noharry.agent.appserver.session.SessionSettings
 import cc.noharry.agent.appserver.session.UiState
-import cc.noharry.agent.appserver.usage.UsageStore
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.VoiceEngine
 import cc.noharry.bothy.protocol.view.OverlayHud
 import cc.noharry.bothy.protocol.view.overlayHud
-import cc.noharry.bothy.server.companion.SmallTalkCompanion
 import cc.noharry.bothy.server.voice.realtime.RealtimeConfig
 import cc.noharry.bothy.server.voice.realtime.RealtimeVoice
 import cc.noharry.bothy.server.voice.realtime.dismisses
@@ -58,6 +56,7 @@ import cc.noharry.bothy.voice.VoiceSegmentLabel
 import cc.noharry.bothy.voice.VoiceSession
 import cc.noharry.bothy.voice.VoiceSessionState
 import cc.noharry.bothy.voice.VoiceSessionStatus
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,13 +92,23 @@ internal enum class VoiceOrigin {
  */
 internal object VoiceController {
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+        VoiceLog.w(TAG, "voice controller failed: ${error.javaClass.simpleName}")
+    })
     private val mutableState = MutableStateFlow(VoiceSessionState())
     val state: StateFlow<VoiceSessionState> = mutableState
 
     /** Why the last wake did not start (no permission, Jev not configured, model missing); empty once it did. */
     private val mutableNotice = MutableStateFlow<Finding?>(null)
     val notice: StateFlow<Finding?> = mutableNotice
+
+    internal fun showNotice(message: String) {
+        if (message.isNotBlank()) mutableNotice.value = text(message)
+    }
+
+    internal fun clearNotice() {
+        mutableNotice.value = null
+    }
 
     private val mutableActive = MutableStateFlow(false)
     /** Whether a session is listening; the overlay shows its voice bar while it is. */
@@ -132,8 +141,6 @@ internal object VoiceController {
     private var clientRunning = false
     /** The request the agent is working on, for Jev's append-or-replace question. */
     private var runtimeTask = ""
-    /** The last reply shown in the local console: an agent's question there means the next words answer it (陪聊). */
-    private var lastShownReply: String? = null
     private var clientTask = ""
     /** What the agent has done for its task so far, for Jev; rebuilt at most every [PROGRESS_REFRESH_MILLIS]. */
     private var runtimeProgress = ""
@@ -264,7 +271,7 @@ internal object VoiceController {
         created = VoiceSession(
             engine = engine,
             // Without Jev every sentence the recognizer closes goes to the agent.
-            judge = if (jevKey.isNotEmpty()) createJudge(loadJevConfig(appContext), jevKey, engine.punctuates) else DirectTurnJudge(),
+            judge = if (jevKey.isNotEmpty()) createJudge(appContext, loadJevConfig(appContext), jevKey, engine.punctuates) else DirectTurnJudge(),
             audio = InjectedAudio(recording).also { injected = it },
             thresholds = config.thresholds,
             autoSubmit = config.autoSubmit,
@@ -281,8 +288,6 @@ internal object VoiceController {
             // A wake or a tap is the speaker calling the assistant; a follow-up is the assistant's own doing.
             calledAtStart = origin != VoiceOrigin.FOLLOW_UP,
             nearGate = nearGate(appContext, config),
-            // 陪聊: Jev also scores small talk while the companion is on (read for each turn, so the switch applies at once).
-            askSmallTalk = { !A2aClientConsole.isEnabled(appContext) && SmallTalkCompanion.scoring(appContext) },
         )
         session = created
         tee = recording
@@ -373,15 +378,15 @@ internal object VoiceController {
     private fun sessionRecording(config: VoiceConfig, onEffects: (VoiceAudioEffects) -> Unit): VoiceAudioTee =
         VoiceAudioTee(LeasedAudioSource(WakeWord.micLease, microphone(config, onEffects)), copySource = true)
 
-    private fun createJudge(jev: JevConfig, key: String, punctuated: Boolean) = JevTurnJudge(
+    private fun createJudge(context: Context, jev: JevConfig, key: String, punctuated: Boolean) = usageTrackedJudge(context, jev.model) { onUsage -> JevTurnJudge(
         endpoint = jev.endpoint,
         apiKey = key,
         model = jev.model,
         timeoutMillis = jev.timeoutMillis,
         transcriptNotes = if (punctuated) CLOUD_TRANSCRIPT_NOTES else SHERPA_TRANSCRIPT_NOTES,
         identity = XIAOBO_VOICE_IDENTITY,
-        onUsage = { input, output -> UsageStore.record(jev.model, ModelUsage(1, input.toLong(), outputTokens = output.toLong())) },
-    )
+        onUsage = onUsage,
+    ) }
 
     /** The configured recognizer, or why it cannot run. */
     /** The recognizer Settings → 语音 picked; also what 问题反馈's dictation transcribes with. */
@@ -406,7 +411,6 @@ internal object VoiceController {
     fun stop(resumeWake: Boolean = true) {
         sendingHold = false
         // A small-talk reply still on its way is not said once the session is over.
-        SmallTalkCompanion.cancel()
         realtime?.let { return stopRealtime(it, resumeWake) }
         val active = session ?: return
         session = null
@@ -418,8 +422,8 @@ internal object VoiceController {
         detachClient?.invoke()
         detachRuntime = null
         detachClient = null
-        // Words of a turn that never ended go with the session (「退出」 right after a wake, 2026-10-20): logged to read back.
-        active.state.value.liveText.takeIf(String::isNotBlank)?.let { VoiceLog.i(TAG, "session ended mid-turn: $it") }
+        // Words of a turn that never ended go with the session; log length only (S-B5).
+        active.state.value.liveText.takeIf(String::isNotBlank)?.let { VoiceLog.i(TAG, "session ended mid-turn (${it.length} chars)") }
         active.stop()
         mutableState.value = active.state.value
         mutableActive.value = false
@@ -479,7 +483,6 @@ internal object VoiceController {
         val hearing = listening && state.value.liveText.isNotBlank()
         if (client) A2aClientConsole.cancel(app)
         if (run) ServerLink.turns.stop()
-        SmallTalkCompanion.cancel()
         TtsActivity.interrupt()
         val stopped = listOfNotNull("client task".takeIf { client }, "run".takeIf { run }, "speech".takeIf { speaking }, "turn".takeIf { hearing })
         if (stopped.isNotEmpty()) VoiceLog.i(TAG, "wake interrupts: ${stopped.joinToString()}")
@@ -511,7 +514,6 @@ internal object VoiceController {
             if (!seeded && !forClient) ui.lastLocalExchange().forEach { (user, text) -> if (user) active.recordUser(text) else active.recordAssistant(text) }
             seeded = true
             if (runtimeRunning && !ui.isRunning) ui.lastAssistantText()?.let(active::recordAssistant)
-            lastShownReply = ui.lastAssistantText()
             runtimeRunning = ui.isRunning
             runtimeTask = ui.currentRequest?.text.orEmpty()
             if (ui.isRunning && progressDue()) runtimeProgress = ui.overlayHud().voiceProgress()
@@ -538,15 +540,17 @@ internal object VoiceController {
     private suspend fun endWhenIdle(active: VoiceSession) {
         var lastBusy = SystemClock.elapsedRealtime()
         var lastEngaged = lastBusy
-        var lastSegment = active.state.value.segments.lastOrNull()?.id
+        var lastOutcomeId = active.state.value.lastOutcome?.id ?: 0L
         while (session === active) {
             delay(IDLE_CHECK_MILLIS)
             val state = active.state.value
             val now = SystemClock.elapsedRealtime()
-            val fresh = state.segments.filter { it.id > (lastSegment ?: 0L) }
-            if (fresh.isNotEmpty()) lastBusy = now
-            if (fresh.any(::engagesSpeaker)) lastEngaged = now
-            lastSegment = state.segments.lastOrNull()?.id ?: lastSegment
+            val outcome = state.lastOutcome
+            if (outcome != null && outcome.id > lastOutcomeId) {
+                lastBusy = now
+                if (engagesSpeaker(outcome)) lastEngaged = now
+                lastOutcomeId = outcome.id
+            }
             val working = runtimeRunning || clientRunning || TtsActivity.active.value || state.status == VoiceSessionStatus.STARTING
             if (working) lastEngaged = now
             // Speech under way counts before any word is recognized: a session that timed out as the speaker started
@@ -560,26 +564,26 @@ internal object VoiceController {
 
     /**
      * Logcat timeline for tuning echo cancellation and barge-in: speech on/off, each finished stretch with its label
-     * and reason, and interruptions. Recognized text is the user's speech; it stays on this device's log.
+     * and reason, and interruptions. Recognized text is never written to logcat or in-memory VoiceLog (S-B5 / D5).
      */
-    private fun logChanges(before: VoiceSessionState, after: VoiceSessionState) {
+    internal fun logChanges(before: VoiceSessionState, after: VoiceSessionState) {
         if (before.status != after.status) VoiceLog.i(TAG, "status ${after.status}${after.message?.let { ": $it" }.orEmpty()}")
         if (before.micActive != after.micActive) {
             val peak = after.micLevels.takeLast(MIC_PEAK_WINDOW).maxOrNull() ?: 0f
             VoiceLog.i(TAG, if (after.micActive) "speech on (meter %.2f)".format(peak) else "speech off")
         }
-        if (before.liveText.isBlank() && after.liveText.isNotBlank()) VoiceLog.i(TAG, "hearing: ${after.liveText}")
-        // Each judgment with the words it read, so a turn that never ends shows why.
-        after.liveJudgment?.takeIf { it != before.liveJudgment }?.let { VoiceLog.i(TAG, "judged ${it.scores()} in ${it.latencyMillis} ms: ${after.liveText}") }
+        if (before.liveText.isBlank() && after.liveText.isNotBlank()) VoiceLog.i(TAG, "hearing (${after.liveText.length} chars)")
+        after.liveJudgment?.takeIf { it != before.liveJudgment }?.let { VoiceLog.i(TAG, "judged ${it.scores()} in ${it.latencyMillis} ms (${after.liveText.length} chars)") }
         if (after.judgeFailures > before.judgeFailures) VoiceLog.w(TAG, "judge failed (${after.judgeFailures} so far): ${after.message}")
         if (before.assistantSpeaking != after.assistantSpeaking) {
             VoiceLog.i(TAG, if (after.assistantSpeaking) "assistant speaking" else "assistant quiet")
         }
-        val seen = before.segments.lastOrNull()?.id ?: 0L
-        after.segments.filter { it.id > seen }.forEach { segment ->
-            val scores = segment.judgment?.scores()
-            val peak = segment.peakDb?.let { " peak=%.1f".format(it) }.orEmpty()
-            VoiceLog.i(TAG, "segment ${segment.label} reason=${segment.reason} handOver=${segment.handOver} ${scores.orEmpty()}$peak text=${segment.text}")
+        val beforeOutcome = before.lastOutcome?.id ?: 0L
+        val afterOutcome = after.lastOutcome
+        if (afterOutcome != null && afterOutcome.id > beforeOutcome) {
+            val scores = afterOutcome.judgment?.scores()
+            val peak = afterOutcome.peakDb?.let { " peak=%.1f".format(it) }.orEmpty()
+            VoiceLog.i(TAG, "segment ${afterOutcome.label} reason=${afterOutcome.reason} handOver=${afterOutcome.handOver} ${scores.orEmpty()}$peak chars=${afterOutcome.textChars}")
         }
         val gate = after.nearGate
         if (gate != null && gate.active != before.nearGate?.active) {
@@ -599,9 +603,6 @@ internal object VoiceController {
      * so the agent does not repeat it.
      */
     private fun handOver(context: Context, handOver: VoiceHandOver) {
-        // 陪聊: a new turn of small talk goes to the companion service; anything else, and its failures, to the agent.
-        if (!A2aClientConsole.isEnabled(context) && SmallTalkCompanion.take(context, handOver, lastShownReply) { reply -> session?.recordAssistant(reply) }) return
-        SmallTalkCompanion.cancel()
         if (handOver.mode != VoiceHandOverMode.APPEND) return submitVoiceText(context, handOver)
         val task = if (clientRunning) clientTask else runtimeTask
         VoiceFeedback.handedOver(handOver.mode, handOver.text, loadVoiceConfig(context).handOverChime)
@@ -613,15 +614,15 @@ internal object VoiceController {
                 ServerLink.speech.announceFirst(ack)
             }
             ack?.let(VoiceFeedback::acknowledged)
-            VoiceLog.i(TAG, "append acknowledged: ${ack ?: "-"} spoken=$spoken")
+            VoiceLog.i(TAG, "append acknowledged: chars=${ack?.length ?: 0} spoken=$spoken")
             // Only a spoken acknowledgement spares the agent its own; otherwise it is asked to answer briefly first.
             submitVoiceText(context, handOver, ack?.takeIf { spoken }, feedback = false)
         }
     }
 
-    /** adb (DEBUG_SEND_TEXT voice_turn): a new voice turn as Jev hands it over, with its small-talk score, for 陪聊. */
-    fun simulateTurn(context: Context, text: String, smallTalk: Double?) =
-        handOver(context.applicationContext, VoiceHandOver(text, VoiceHandOverMode.NEW_TURN, smallTalk))
+    /** adb (DEBUG_SEND_TEXT voice_turn): a new voice turn as Jev hands it over. */
+    fun simulateTurn(context: Context, text: String) =
+        handOver(context.applicationContext, VoiceHandOver(text, VoiceHandOverMode.NEW_TURN))
 
     /**
      * "退下吧" in a woken session: the task it asked for stops and so does the speech, a parting chime plays, the
@@ -635,7 +636,6 @@ internal object VoiceController {
         val clientWorking = if (realtime != null) context != null && A2aClientConsole.isEnabled(context) && A2aClientConsole.state.running else clientRunning
         val runWorking = if (realtime != null) ServerLink.turns.running else runtimeRunning
         VoiceLog.i(TAG, "woken session dismissed by voice; stopping ${if (clientWorking) "client task" else if (runWorking) "run" else "nothing"}")
-        SmallTalkCompanion.cancel()
         when {
             context != null && clientWorking -> A2aClientConsole.cancel(context)
             runWorking -> ServerLink.turns.stop()
@@ -750,6 +750,9 @@ internal fun wokenSessionEnd(idleMillis: Long, unengagedMillis: Long): String? =
 /** A finished stretch that shows the speaker is still talking to the assistant: words for it, or its name said again. */
 internal fun engagesSpeaker(segment: VoiceSegment): Boolean =
     segment.label == VoiceSegmentLabel.AGENT || segment.reason == VoiceEndReason.WAKE_PHRASE
+
+internal fun engagesSpeaker(outcome: cc.noharry.bothy.voice.VoiceSegmentOutcome): Boolean =
+    outcome.label == VoiceSegmentLabel.AGENT || outcome.reason == VoiceEndReason.WAKE_PHRASE
 /** Jev's scores as the log shows them; `-` for a question it was not asked. */
 private fun VoiceJudgment.scores(): String = "complete=%.2f holding=%.2f addressed=%.2f taking=%s replace=%s ends=%s".format(
     turnComplete, holdingFloor, addressedToAgent,

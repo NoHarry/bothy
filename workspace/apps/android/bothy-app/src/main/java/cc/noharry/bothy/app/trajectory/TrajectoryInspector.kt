@@ -170,7 +170,7 @@ private fun SummaryTab(record: TrajectoryRecord, health: TrajectoryHealth?, dura
 private fun SourceTab(record: TrajectoryRecord) {
     TrajectoryMetaRow(
         buildList {
-            add("source" to "SessionEventLog v2")
+            add("source" to "Session log v3")
             add("eventId" to (record.eventId ?: "unknown"))
             add("sessionId" to record.sessionId)
             add("runId" to record.runId)

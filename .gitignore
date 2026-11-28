@@ -39,6 +39,12 @@ harness/.local/
 harness/upgrade-backups/
 *.harness-backup-*
 harness.local.yaml
+# Harness session trace logs (never committed; keep directory docs tracked)
+harness/trace/*.md
+harness/trace/*.jsonl
+harness/trace/*.json
+!harness/trace/AGENTS.md
+!harness/trace/README.md
 
 # Voice assets: the sherpa-onnx native libraries and models are committed; fetch_voice_assets.py caches the
 # pinned upstream archives here when it re-fetches or verifies them.

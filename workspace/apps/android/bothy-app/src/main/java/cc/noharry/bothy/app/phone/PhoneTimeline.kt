@@ -21,6 +21,7 @@ import cc.noharry.agent.appserver.protocol.view.shownPage
 import cc.noharry.agent.appserver.protocol.view.toHtmlArtifactPreview
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConversationRenderItem
+import cc.noharry.bothy.app.console.TranscriptHistory
 import cc.noharry.bothy.app.console.uniqueKeys
 import cc.noharry.bothy.protocol.view.generatedPicture
 import cc.noharry.bothy.protocol.view.pickableReply
@@ -136,8 +137,17 @@ private fun turnRows(turn: List<ConversationItem>, live: Boolean): List<PhoneRow
         tool.toHtmlArtifactPreview()?.let { rows += PhoneRow.Made(ConversationRenderItem.HtmlArtifact(tool.id, it)) }
         tool.generatedPicture()?.let { rows += PhoneRow.Made(ConversationRenderItem.GeneratedImage(tool.id, it)) }
     }
+    if (!live && !failed && reply != null) rows += trailingErrors(body, reply)
     return rows
 }
+
+/**
+ * Errors after a finished turn's answer: a later send that could not even be recorded (the storage full) has no turn
+ * of its own, so its error lands here, and shows under the answer instead of folding away with the turn's steps.
+ */
+private fun trailingErrors(body: List<ConversationItem>, reply: ConversationItem): List<PhoneRow> =
+    body.drop(body.indexOf(reply) + 1).filterIsInstance<ConversationItem.MessageItem>().filter { it.role == TranscriptRole.ERROR }
+        .map { PhoneRow.Shown(it) }
 
 /** A step the run counts: a thought, or a tool call other than the runtime's own [FINISH_TOOL]. */
 internal fun ConversationItem.isPhoneStep(): Boolean = when (this) {
@@ -159,12 +169,16 @@ internal fun PhoneTimeline(state: ServerState, actions: ConsoleActions, links: P
     val bottomFirst = remember(rows) { rows.asReversed() }
     val pickable = remember(state) { state.pickableReply() }
     val list = rememberLazyListState()
-    LaunchedEffect(rows.size, state.isRunning) { if (rows.isNotEmpty()) list.animateScrollToItem(0) }
+    // Loading earlier rows leaves the newest row unchanged, so it keeps the person's reading position.
+    LaunchedEffect(state.activeSessionId, state.items.lastOrNull(), state.isRunning) {
+        if (rows.isNotEmpty()) list.animateScrollToItem(0)
+    }
     LazyColumn(modifier, state = list, reverseLayout = true, contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         itemsIndexed(bottomFirst, key = { index, _ -> keys[keys.lastIndex - index] }) { _, row ->
             // One node per item: a reversed list would turn a row's own lines (a step and what it opens to) upside down.
             Column(Modifier.fillMaxWidth()) { PhoneRowView(row, actions, pickable, state.plans, links) }
         }
+        item(key = "older-history") { ConsoleTypeOnPhone { TranscriptHistory(state, actions) } }
     }
 }
 

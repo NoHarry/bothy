@@ -1,3 +1,5 @@
+@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
+
 package cc.noharry.bothy.server.voice.realtime
 import cc.noharry.agent.appserver.protocol.isTurnStart
 import android.content.Context
@@ -13,9 +15,9 @@ import cc.noharry.agent.appserver.protocol.TranscriptRole
 import cc.noharry.agent.appserver.protocol.view.label
 import cc.noharry.bothy.server.server.ServerLink
 import cc.noharry.agent.appserver.session.UiState
-import cc.noharry.agent.appserver.usage.UsageStore
 import cc.noharry.bothy.server.R
 import cc.noharry.bothy.server.voice.VoiceLog
+import cc.noharry.bothy.server.voice.VoiceUsageStore
 import cc.noharry.bothy.server.voice.tts.AndroidTtsPlayer
 import cc.noharry.bothy.server.voice.tts.TtsActivity
 import cc.noharry.bothy.server.voice.tts.TtsAudioChunk
@@ -23,10 +25,6 @@ import cc.noharry.bothy.server.voice.tts.levelOf
 import cc.noharry.bothy.voice.NearSpeechGate
 import cc.noharry.bothy.voice.VoiceAudioEffects
 import cc.noharry.bothy.voice.VoiceAudioSource
-import cc.noharry.bothy.voice.VoiceEndReason
-import cc.noharry.bothy.voice.VoiceHandOverMode
-import cc.noharry.bothy.voice.VoiceSegment
-import cc.noharry.bothy.voice.VoiceSegmentLabel
 import cc.noharry.bothy.voice.VoiceSessionState
 import cc.noharry.bothy.voice.VoiceSessionStatus
 import java.nio.ByteBuffer
@@ -36,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +47,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -66,7 +67,7 @@ internal object RealtimeShown {
 /** 小博 as the realtime model's executor: runs a request and returns what it answered. */
 internal fun interface RealtimeAgent {
     /** 小博's answer to [request], or a still-working note after [replyWithinMillis] (the answer then comes by tellLate). */
-    suspend fun run(request: String, replyWithinMillis: Long): String
+    suspend fun run(request: String, replyWithinMillis: Long, threadId: String?): String
 }
 
 /**
@@ -93,7 +94,9 @@ internal class RealtimeVoice(
     private val main = Handler(Looper.getMainLooper())
     /** Held while an event or local action runs, and while [stop] cleans up. */
     private val lock = Any()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+        VoiceLog.w(TAG, "realtime worker failed: ${error.javaClass.simpleName}")
+    })
     private val actions = Channel<() -> Unit>(Channel.UNLIMITED)
     /** Events of a connection that has been replaced are dropped. */
     @Volatile private var generation = 0
@@ -116,6 +119,8 @@ internal class RealtimeVoice(
     @Volatile private var pendingTools = 0
     /** ask_xiaobo calls waiting for 小博, oldest first. */
     private val pendingCalls = ArrayList<String>()
+    /** Calls in the voice response whose response.done has yet to arrive. */
+    private val callsInResponse = HashSet<String>()
     /** Calls asked on a connection that has since been replaced: 小博 still works on them; nobody hears the answer. */
     private val orphanedCalls = HashSet<String>()
     /** The stretch of speech taking audio now; closed when the model stops talking or calls 小博. */
@@ -127,9 +132,11 @@ internal class RealtimeVoice(
     private var dropSpeech = false
     private var heard = ""
     private var heardAt = 0L
-    /** When [heard] came, kept after the reply starts (unlike [heardAt]): its words go with an ask_xiaobo call. */
-    private var heardWordsAt = 0L
+    private var heardThread: String? = null
+    private var activeInputItemId: String? = null
     private var toolTurn = false
+    /** A tool result was sent and its response has not finished yet; never pair overlapping ASR with that reply (M3). */
+    private var awaitingToolReply = false
     /** The model said something in the response now open: a call in it must be answered before the service's voice times out. */
     private var spokeThisResponse = false
     /**
@@ -150,7 +157,6 @@ internal class RealtimeVoice(
      * model's 「请稍等」 is heard.
      */
     @Volatile private var replyOwedSince = 0L
-    private var segmentId = 0L
     /** What reached the model, logged every [STATS_LOG_MILLIS] so a stalled microphone or socket shows in the log. */
     @Volatile private var framesRead = 0
     @Volatile private var slicesSent = 0
@@ -201,8 +207,13 @@ internal class RealtimeVoice(
         // conversation stays open until it is done (2026-10-14: a timeout mid-task, then an idle end 20 s later).
         orphanedCalls += pendingCalls
         pendingCalls.clear()
+        callsInResponse.clear()
         heard = ""
-        mutableState.update { it.copy(micActive = false, liveText = "") }
+        heardThread = null
+        activeInputItemId = null
+        awaitingToolReply = false
+        hearingSince = 0L
+        mutableState.update { it.copy(micActive = false, liveText = "", segments = emptyList()) }
         // A `session.closed` leaves the old socket open, its pings keeping it alive: closed here.
         connection.close()
         connection = connect().also(::open)
@@ -217,13 +228,23 @@ internal class RealtimeVoice(
         synchronized(lock) {
             if (closing) return
             closing = true
+            heard = ""
+            heardThread = null
+            activeInputItemId = null
             connection.close()
             scope.cancel()
             RealtimeShown.exchange.value = null
             synchronized(stretches) { stretches.toList() }.forEach { it.player.stop() }
             TtsActivity.end(this)
             mutableState.update {
-                it.copy(status = VoiceSessionStatus.IDLE, micActive = false, liveText = "", assistantSpeaking = false, agentWorking = false)
+                it.copy(
+                    status = VoiceSessionStatus.IDLE,
+                    micActive = false,
+                    liveText = "",
+                    segments = emptyList(),
+                    assistantSpeaking = false,
+                    agentWorking = false,
+                )
             }
         }
     }
@@ -287,12 +308,12 @@ internal class RealtimeVoice(
             soundSentAt >= hearingSince - HEARING_LEAD_MILLIS && !xiaobo.echoes(words)
 
     /** The speaker cut in on 小博's late result: it stops, and the words are the model's to answer as any. */
-    private fun bargeInOnXiaobo(words: String) {
+    private fun bargeInOnXiaobo() {
         xiaobo.stopped()
         lateSpeeches.clear()
         heardOverXiaobo = false
         main.post { TtsActivity.interrupt() }
-        VoiceLog.i(TAG, "barge-in over 小博's late result: $words")
+        VoiceLog.i(TAG, "barge-in over 小博's late result")
     }
 
     /** Whether the model owes a reply ([replyOwedSince]); one not begun within [REPLY_OWED_MILLIS] is not coming. */
@@ -319,13 +340,16 @@ internal class RealtimeVoice(
                 mutableState.update { it.copy(status = VoiceSessionStatus.LISTENING, message = null) }
                 VoiceLog.i(TAG, "session created ${event.id}")
             }
-            DoubaoRealtimeEvent.HearingStarted -> hearingStarted()
+            is DoubaoRealtimeEvent.HearingStarted -> hearingStarted(event.itemId)
             // Each delta is the whole sentence heard so far (帮, 帮我, 帮我看…), revised as it goes: it replaces, never appends.
             is DoubaoRealtimeEvent.Hearing -> {
-                if (xiaoboSpeaks() && cutsInOnXiaobo(event.delta)) bargeInOnXiaobo(event.delta)
+                if (event.itemId != null && activeInputItemId != null && event.itemId != activeInputItemId) return
+                if (xiaoboSpeaks() && cutsInOnXiaobo(event.delta)) bargeInOnXiaobo()
                 mutableState.update { it.copy(liveText = event.delta) }
             }
-            is DoubaoRealtimeEvent.Heard -> heard(event.text)
+            is DoubaoRealtimeEvent.Heard -> {
+                if (event.itemId == null || activeInputItemId == null || event.itemId == activeInputItemId) heard(event.text)
+            }
             is DoubaoRealtimeEvent.ReplyText -> replied(event.text)
             DoubaoRealtimeEvent.SpeechStarted -> dropSpeech = false
             is DoubaoRealtimeEvent.Speech -> {
@@ -335,20 +359,7 @@ internal class RealtimeVoice(
             DoubaoRealtimeEvent.SpeechDone -> closeSpeech()
             // end_conversation last: "导航回家然后退下吧" hands the task over before the goodbye is considered.
             is DoubaoRealtimeEvent.ToolCalls -> event.calls.sortedBy { it.name == END_CONVERSATION }.forEach(::callTool)
-            is DoubaoRealtimeEvent.ResponseDone -> {
-                spokeThisResponse = false
-                droppedThisResponse = false
-                replyOwedSince = 0L
-                // The answer to words heard over 小博 is done, unless an ignored call's answer is still to come.
-                if (ignoredCallAnswered) ignoredCallAnswered = false else heardOverXiaobo = false
-                // A reply's speech is over with it: audio after a tool call opened a stretch no SpeechDone closed, and
-                // 「speaking」 stayed on for 20 s of silence (2026-10-16). What is queued still plays.
-                closeSpeech()
-                sayLate()
-                if (event.inputTokens + event.outputTokens > 0) {
-                    UsageStore.record(REALTIME_USAGE_MODEL, ModelUsage(1, event.inputTokens.toLong(), outputTokens = event.outputTokens.toLong()))
-                }
-            }
+            is DoubaoRealtimeEvent.ResponseDone -> responseDone(event)
             is DoubaoRealtimeEvent.ServerError -> {
                 VoiceLog.w(TAG, "server error: ${event.message}")
                 mutableState.update { it.copy(message = event.message) }
@@ -361,7 +372,33 @@ internal class RealtimeVoice(
         }
     }
 
-    private fun hearingStarted() {
+    private fun responseDone(event: DoubaoRealtimeEvent.ResponseDone) {
+        callsInResponse.clear()
+        heard = ""
+        activeInputItemId = null
+        awaitingToolReply = false
+        spokeThisResponse = false
+        droppedThisResponse = false
+        replyOwedSince = 0L
+        // D13 / R8: Clear transient realtime exchange and live recognition text on sentence/response end.
+        RealtimeShown.exchange.value = null
+        mutableState.update { it.copy(liveText = "") }
+        // An ignored call's answer is still to come; otherwise the ignored response is finished.
+        if (ignoredCallAnswered) ignoredCallAnswered = false else heardOverXiaobo = false
+        // Audio after a tool call may have opened a stretch with no SpeechDone. Queued audio still plays.
+        closeSpeech()
+        sayLate()
+        if (event.inputTokens + event.outputTokens > 0) {
+            VoiceUsageStore.record(
+                context,
+                REALTIME_USAGE_MODEL,
+                ModelUsage(1, event.inputTokens.toLong(), outputTokens = event.outputTokens.toLong()),
+            )
+        }
+    }
+
+    private fun hearingStarted(itemId: String?) {
+        activeInputItemId = itemId
         lastActivity = SystemClock.elapsedRealtime()
         hearingSince = lastActivity
         mutableState.update { it.copy(micActive = true, liveText = "") }
@@ -383,11 +420,11 @@ internal class RealtimeVoice(
         val heardFrom = hearingSince.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
         hearingSince = 0L
         if (overXiaobo) {
-            if (!cutsIn) return heardOverXiaobo(text)
-            bargeInOnXiaobo(text)
+            if (!cutsIn) return heardOverXiaobo()
+            bargeInOnXiaobo()
         } else if (xiaobo.echoes(text, heardFrom)) {
             // 小博's last words, written out after it stopped: as heard over it.
-            return heardOverXiaobo(text)
+            return heardOverXiaobo()
         }
         heardOverXiaobo = false
         spokeThisResponse = false
@@ -396,44 +433,36 @@ internal class RealtimeVoice(
         lastActivity = now
         heard = text
         heardAt = now
-        heardWordsAt = now
+        heardThread = ServerLink.currentThread()
         toolTurn = false
         dropSpeech = false
-        VoiceLog.i(TAG, "heard: $text")
-        RealtimeShown.exchange.value = RealtimeExchange(text)
-        val segment = VoiceSegment(
-            id = ++segmentId,
-            text = text,
-            label = VoiceSegmentLabel.AGENT,
-            judgment = null,
-            reason = VoiceEndReason.JUDGED,
-            endedAtEpochMillis = System.currentTimeMillis(),
-            submitted = true,
-            handOver = VoiceHandOverMode.NEW_TURN,
-        )
-        mutableState.update { it.copy(micActive = false, liveText = "", segments = (it.segments + segment).takeLast(MAX_SEGMENTS)) }
-        if (endsWhenIdle && dismisses(text)) main.post(onDismiss)
+        mutableState.update { it.copy(micActive = false, liveText = "") }
+        if (endsWhenIdle && dismisses(text)) {
+            main.post(onDismiss)
+        }
     }
 
-    /** Words heard while 小博 said a late result ([heardOverXiaobo]): logged, not acted on. */
-    private fun heardOverXiaobo(text: String) {
+    /** Words heard while 小博 said a late result ([heardOverXiaobo]) are discarded with a visible notice. */
+    private fun heardOverXiaobo() {
+        heard = ""
+        heardThread = null
         heardOverXiaobo = true
         lastActivity = SystemClock.elapsedRealtime()
-        mutableState.update { it.copy(micActive = false, liveText = "") }
-        VoiceLog.i(TAG, "heard while 小博 says a late result, not the speaker's: $text (the model's answer is dropped)")
+        val notice = "小博正在播报，刚才的语音未录入，请播报后再说。"
+        mutableState.update { it.copy(micActive = false, liveText = "", message = notice) }
+        main.post { cc.noharry.bothy.server.voice.VoiceController.showNotice(notice) }
+        VoiceLog.i(TAG, "heard while 小博 says a late result; input and response dropped")
     }
 
-    /** A reply that handed nothing to 小博 goes into the console's session, like 陪聊's; a task's reply is 小博's own. */
+    /**
+     * Doubao-only small talk: per D5 / D9 / D13 (R8), never written to log.db, never cached for ask_xiaobo,
+     * and recognized user speech is cleared on sentence end — never retained, broadcast, or shown afterward.
+     */
     private fun replied(text: String) {
-        if (heardOverXiaobo) return VoiceLog.i(TAG, "replied to words heard over 小博, dropped: $text")
-        VoiceLog.i(TAG, "replied${if (toolTurn) " after ask_xiaobo" else ""}: $text")
-        val words = heard
-        if (toolTurn || text.isBlank()) return
-        RealtimeShown.exchange.value = RealtimeExchange(words, text)
-        if (words.isBlank()) return
+        if (heardOverXiaobo) return
+        if (toolTurn || awaitingToolReply || text.isBlank()) return
         heard = ""
-        val label = context.getString(R.string.realtime_label)
-        main.post { ServerLink.turns.record(words, text, label, speak = false) }
+        RealtimeShown.exchange.value = null
     }
 
     private fun speak(pcm16: ByteArray) {
@@ -535,11 +564,18 @@ internal class RealtimeVoice(
 
     private fun callTool(call: DoubaoToolCall) {
         toolTurn = true
-        // Asked on words heard over 小博's late result: nothing is handed over, and nothing ends.
+        if (call.name != END_CONVERSATION) callsInResponse += call.callId
+        // Only words heard over 小博's own late-result speech are ignored as echo (S-B1 / D5), with visible user notice.
         if (heardOverXiaobo) {
-            VoiceLog.i(TAG, "${call.name} on words heard over 小博: ignored")
+            VoiceLog.i(TAG, "${call.name} over 小博 late speech: ignored")
+            val notice = "小博播报时忽略了回声触发的请求，如需操作请播报后再说。"
+            mutableState.update { it.copy(message = notice) }
+            main.post {
+                cc.noharry.bothy.server.voice.VoiceController.showNotice(notice)
+                ServerLink.speech.announceFirst(notice)
+            }
             if (call.name != END_CONVERSATION) {
-                connection.send(doubaoRealtimeToolResult(call.callId, IGNORED_CALL_RESULT))
+                sendToolResult(call.callId, IGNORED_CALL_RESULT)
                 ignoredCallAnswered = true
             }
             return
@@ -558,22 +594,30 @@ internal class RealtimeVoice(
             return
         }
         if (call.name != ASK_XIAOBO) {
-            connection.send(doubaoRealtimeToolResult(call.callId, "没有这个工具：${call.name}"))
+            sendToolResult(call.callId, "没有这个工具：${call.name}")
             return
         }
-        // The user's own words go with 豆包's rewording, which may add details the user did not say.
-        val words = heard.takeIf { it.isNotBlank() && heardWordsAt > 0 && SystemClock.elapsedRealtime() - heardWordsAt < HEARD_FRESH_MILLIS }
-        val request = withUserWords(call.request(), words)
-        VoiceLog.i(TAG, "ask_xiaobo: $request")
+        startTask(call)
+    }
+
+    private fun startTask(call: DoubaoToolCall) {
+        val targetThread = heardThread ?: ServerLink.currentThread()
+        heard = ""
+        // D9 / B4: Forward ONLY Doubao's explicit ask_xiaobo argument — never attach prior Doubao exchanges or recent ASR.
+        // B2 / D5: Never retain recognized speech in VoiceSessionState.segments.
+        val request = call.request()
+        VoiceLog.i(TAG, "ask_xiaobo (${request.length} chars)")
         pendingCalls += call.callId
         pendingTools = pendingCalls.size + orphanedCalls.size
-        mutableState.update { it.copy(agentWorking = true) }
+        mutableState.update { it.copy(micActive = false, liveText = "", segments = emptyList(), agentWorking = true) }
         val started = SystemClock.elapsedRealtime()
         // After words of its own ("好，我来规划") the service's voice waits for this result and gives up near 30 s
         // (AudioTTSIdleTimeoutError, bench 2026-10-20: a 34 s plan was lost with the connection); answered sooner.
         val within = if (spokeThisResponse) SPOKEN_CALL_REPLY_MILLIS else AGENT_REPLY_MILLIS
         scope.launch {
-            val reply = runCatching { agent.run(request, within) }.getOrElse { error ->
+            val reply = runCatching {
+                agent.run(request, within, targetThread)
+            }.getOrElse { error ->
                 if (error is CancellationException) throw error
                 "小博执行失败：${error.message ?: error.javaClass.simpleName}"
             }
@@ -586,12 +630,29 @@ internal class RealtimeVoice(
         if (endsWhenIdle) main.post(onDismiss) else end("ended by voice", failed = false)
     }
 
+    private fun sendToolResult(callId: String, text: String) {
+        awaitingToolReply = true
+        toolTurn = true
+        heard = ""
+        if (!connection.send(doubaoRealtimeToolResult(callId, text))) {
+            VoiceLog.w(TAG, "failed to send tool result for $callId")
+            val notice = "语音连接断开，小博的结果请查看屏幕。"
+            mutableState.update { it.copy(message = notice) }
+            main.post {
+                cc.noharry.bothy.server.voice.VoiceController.showNotice(notice)
+                ServerLink.speech.announceFirst(notice)
+            }
+        }
+    }
+
     private fun toolAnswered(call: DoubaoToolCall, reply: String, started: Long) {
-        // Asked on a connection that has since been replaced: done, its answer stays on the card.
+        // Asked on a connection that has since been replaced: announce the result via late speech so it is not silent.
         if (orphanedCalls.remove(call.callId)) {
             pendingTools = pendingCalls.size + orphanedCalls.size
             lastActivity = SystemClock.elapsedRealtime()
             mutableState.update { it.copy(agentWorking = pendingTools > 0) }
+            val spoken = realtimeToolResult(reply)
+            tellLate(spoken) { ServerLink.speech.announceFirst(spoken) }
             endIfTasksDone()
             return
         }
@@ -600,18 +661,18 @@ internal class RealtimeVoice(
         if (index < 0) return
         // Calls made before this one joined the same run (their waits end with it, in any order): answered as merged.
         val earlier = pendingCalls.subList(0, index).toList()
-        earlier.forEach { connection.send(doubaoRealtimeToolResult(it, REALTIME_MERGED_RESULT)) }
+        earlier.forEach { sendToolResult(it, REALTIME_MERGED_RESULT) }
         pendingCalls.removeAll(earlier)
         val result = realtimeToolAnswer(call.callId, pendingCalls, reply)
         pendingCalls -= call.callId
         pendingTools = pendingCalls.size + orphanedCalls.size
         lastActivity = SystemClock.elapsedRealtime()
         mutableState.update { it.copy(agentWorking = pendingTools > 0) }
-        VoiceLog.i(TAG, "ask_xiaobo answered in ${SystemClock.elapsedRealtime() - started} ms: $result")
+        VoiceLog.i(TAG, "ask_xiaobo answered in ${SystemClock.elapsedRealtime() - started} ms (${result.length} chars)")
         dropSpeech = false
         heardAt = SystemClock.elapsedRealtime()
         replyOwedSince = heardAt
-        connection.send(doubaoRealtimeToolResult(call.callId, result))
+        sendToolResult(call.callId, result)
         endIfTasksDone()
     }
 
@@ -702,108 +763,6 @@ internal class RealtimeVoice(
 }
 
 /**
- * ask_xiaobo calls waiting for a run's reply now: that reply goes back as their tool result. A result while none waits
- * (past the wait, a report, a plan) is told to the conversation instead ([RealtimeVoice.tellLate]).
- */
-internal object RealtimeWaits {
-    private val count = AtomicInteger()
-    val waiting: Boolean get() = count.get() > 0
-    /** A run's result that came while a call waited: its own reply, unless the wait ran out first. */
-    private val held = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    fun begin() {
-        count.incrementAndGet()
-    }
-
-    fun end() {
-        if (count.decrementAndGet() == 0) held.clear()
-    }
-
-    /** A result for the waiting call ([RunSpeech]): taken by it if its wait runs out before the reply reaches it. */
-    fun hold(runId: String, reply: String) {
-        held[runId] = reply
-    }
-
-    /** All waiters for this run see its terminal reply; the last wait's end drops the process cache. */
-    fun replyFor(runId: String?): String? = runId?.let(held::get)
-}
-
-/** 小博 in the console's session: [request] goes in as a spoken turn (or joins the run in progress), its reply comes back. */
-internal fun localRealtimeAgent(context: Context) = RealtimeAgent { request, replyWithinMillis ->
-    // Main, not Main.immediate: the wait resumes after the listeners have been told, not inside that loop.
-    withContext(Dispatchers.Main) {
-        val waitingRun = RealtimeRunReply()
-        val reply = waitingRun.reply
-        val started = waitingRun.started
-        val detach = ServerLink.turns.watch(waitingRun::observe)
-        RealtimeWaits.begin()
-        try {
-            // The card and transcript show 豆包's request; the model also reads the user's own words with it.
-            ServerLink.speech.heard(withoutUserWords(request), forRun = request, modelText = request)
-            when {
-                withTimeoutOrNull(AGENT_START_MILLIS) { started.await() } == null -> {
-                    // 2026-10-16: a request timed out here with nothing else in the log; say what the console showed.
-                    waitingRun.seen?.let { VoiceLog.i(TAG, "ask_xiaobo not taken up: ${it.notTakenUp()}") }
-                    "小博没有接到这件事，请让用户稍后再说一次。"
-                }
-                // Past the wait the answer comes later, through tellLate; unless the run's result came just as it ended.
-                else -> withTimeoutOrNull(replyWithinMillis) { reply.await() } ?: RealtimeWaits.replyFor(waitingRun.runId)
-                    ?: if (loadRealtimeConfig(context).lateSpeech) REALTIME_STILL_WORKING else REALTIME_STILL_WORKING_SHOWN
-            }
-        } finally {
-            RealtimeWaits.end()
-            detach()
-        }
-    }
-}
-
-/** The actual completion consumer, bound to the run that the realtime request joined. */
-internal class RealtimeRunReply {
-    val reply = CompletableDeferred<String>()
-    val started = CompletableDeferred<Unit>()
-    var runId: String? = null
-        private set
-    var seen: UiState? = null
-        private set
-
-    fun observe(ui: UiState) {
-        seen = ui
-        val visibleRun = ui.currentRequest?.requestId ?: ui.runtimeDemo.runId.takeIf { it.isNotBlank() }
-        if (ui.isRunning) {
-            if (runId == null) runId = visibleRun
-            if (runId == visibleRun && runId != null) started.complete(Unit)
-        } else if (started.isCompleted && runId == visibleRun) {
-            reply.complete(RealtimeWaits.replyFor(runId) ?: ui.latestLocalReply())
-        }
-    }
-}
-
-/** The console as an ask_xiaobo that never started saw it last: its session, status and the request it was on. */
-internal fun UiState.notTakenUp(): String =
-    "session=$activeSessionId running=$isRunning status=${runtimeStatus.take(80)} summary=${lastRun?.label().orEmpty()} " +
-        "request=${currentRequest?.text.orEmpty().take(40)}"
-
-/** The run's reply, else its summary or status: the last assistant message in the latest logical turn. */
-internal fun UiState.latestLocalReply(): String {
-    val header = items.indexOfLast { it.isTurnStart }
-    val reply = items.drop(header + 1).filterIsInstance<ConversationItem.MessageItem>()
-        .lastOrNull { it.role == TranscriptRole.ASSISTANT }?.content
-    return reply?.takeIf(String::isNotBlank) ?: lastRun?.label() ?: runtimeStatus
-}
-
-/**
- * The result for [callId] among [pending] (oldest first). A later call made while it waited joined the same run (an
- * addition steered into it, owner's bench 2026-10-13: 「导航到深圳北站…」 then 「最后目的地找一个肯德基」), so both end
- * together: the earlier one only says so and the latest carries 小博's reply, which the model then says once.
- */
-internal fun realtimeToolAnswer(callId: String, pending: List<String>, reply: String): String =
-    if (pending.indexOf(callId) in 0 until pending.lastIndex) REALTIME_MERGED_RESULT else realtimeToolResult(reply)
-
-/** What the model gets back from 小博: plain text without markdown marks, at most [MAX_TOOL_RESULT_CHARS]. */
-internal fun realtimeToolResult(reply: String): String =
-    reply.replace(MARKDOWN_MARKS, "").replace(BLANK_RUNS, " ").trim().ifEmpty { "小博办完了，没有说明。" }.take(MAX_TOOL_RESULT_CHARS)
-
-/**
  * The end-to-end conversation's gate: 10 dB under the caller's wake level as in a Jev session (过滤远处人声), else
  * [REALTIME_FLOOR_DB]. Seeduplex answers even faint sound: on a test device it heard words in music the microphone's
  * echo gate had brought under -60 dBFS (meter 0.00) and replied to them, while speech there sits near -25 dBFS.
@@ -852,7 +811,6 @@ private const val MAX_PENDING_SLICES = 100
 private const val MAX_LEVELS = 100
 /** The last second of 20 ms slices: a barge-in needs a sent slice above -60 dBFS (level 0) among them. */
 private const val BARGE_IN_SLICES = 50
-private const val MAX_SEGMENTS = 20
 /** Deaf a little past the end of speech, for the room's echo. */
 private const val ECHO_TAIL_MILLIS = 300L
 internal const val REALTIME_IDLE_END_MILLIS = 20_000L
@@ -861,24 +819,15 @@ internal const val REALTIME_FLOOR_DB = -50.0
 private const val IDLE_CHECK_MILLIS = 500L
 private const val STATS_LOG_MILLIS = 5_000L
 private const val MAX_RECONNECTS = 1
-private const val AGENT_START_MILLIS = 8_000L
 private const val AGENT_REPLY_MILLIS = 120_000L
-/** The user's last words go with an ask_xiaobo call made within this of them. */
-private const val HEARD_FRESH_MILLIS = 15_000L
 /** A call after the model already spoke is answered within this, before the service's voice times out (~30 s). */
 private const val SPOKEN_CALL_REPLY_MILLIS = 20_000L
-/** What the model says when 小博 needs longer; 小博 tells the result itself when done ([RealtimeVoice.tellLate]). */
-private const val REALTIME_STILL_WORKING = "小博还在办，办好了会自己告诉用户。现在用一句话请用户稍等，不要说结果。"
-/** The same without 补播报: the result only shows on the screen (as before 2026-10-20). */
-private const val REALTIME_STILL_WORKING_SHOWN = "小博还在办，结果稍后会显示在屏幕上。现在用一句话告诉用户，不要说结果。"
 /** The service starts hearing up to this after the sound that set it off. */
 private const val HEARING_LEAD_MILLIS = 1_500L
 /** A reply the model owes and has not finished within this is not coming; a late result waits no longer. */
 private const val REPLY_OWED_MILLIS = 8_000L
 /** What a call made on words heard over 小博's late result gets back. */
 internal const val IGNORED_CALL_RESULT = "这句话是在小博播报结果时听到的，不是用户的新要求，已忽略。不要回复，不要调用工具。"
-private const val MAX_TOOL_RESULT_CHARS = 800
-internal const val REALTIME_MERGED_RESULT = "这件事和用户后来补充的要求已经合并成一件交给小博办，结果在下一条工具结果里，这条不用单独回复。"
 private val DISMISS_PHRASES = setOf(
     "退下吧", "退下", "再见", "拜拜", "不聊了", "你走吧", "结束对话", "退出对话", "退出语音", "关闭语音", "关掉语音",
     // Said alone right after a wake (owner 2026-10-20: 「唤醒小博后，马上说退出他不会退出」); Jev reads it so too.
@@ -887,16 +836,3 @@ private val DISMISS_PHRASES = setOf(
 // 「那个就是退出」 came back as one sentence on the bench (2026-10-20): what a speaker says before getting the word out.
 private val DISMISS_FILLERS = listOf("好的", "好了", "那就", "那我", "那个", "就是", "小博", "好", "那", "嗯", "呃", "啊", "行", "你", "我", "先", "就")
 private val PUNCTUATION = Regex("[\\p{P}\\s]")
-private val MARKDOWN_MARKS = Regex("[*#`>|]")
-private val BLANK_RUNS = Regex("\\s+")
-
-/** [request] as 豆包 worded it, with the user's own [words] when they differ: 豆包 may fill in what the user did not say. */
-internal fun withUserWords(request: String, words: String?): String {
-    val said = words?.trim()?.takeIf(String::isNotEmpty) ?: return request
-    return if (said.filter(Char::isLetterOrDigit) == request.filter(Char::isLetterOrDigit)) request else "$request（用户原话：「$said」）"
-}
-
-/** [text] without the user's words [withUserWords] added, as the card and transcript show it. */
-internal fun withoutUserWords(text: String): String = text.replace(USER_WORDS, "")
-
-private val USER_WORDS = Regex("（用户原话：「(.*?)」）")

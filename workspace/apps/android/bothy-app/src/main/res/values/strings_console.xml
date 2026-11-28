@@ -286,8 +286,8 @@
     <string name="trajectory_no_payload">No canonical payload for this record.</string>
     <string name="trajectory_raw_header">RAW %1$d/%2$d · %3$d chars</string>
     <string name="trajectory_loading">Loading trajectory…</string>
-    <string name="trajectory_empty">No v2 trajectory yet</string>
-    <string name="trajectory_empty_hint">Run a turn in Debug to record a v2 SessionEventLog trajectory for this session.</string>
+    <string name="trajectory_empty">No trajectory yet</string>
+    <string name="trajectory_empty_hint">Run a turn in Debug to record a session log trajectory for this session.</string>
     <string name="trajectory_timeline_description">Trajectory timeline, %1$d lane items, %2$d markers, %3$s mode, %4$s</string>
     <string name="trajectory_item_span">duration span</string>
     <string name="trajectory_item_point">point in time</string>
@@ -420,4 +420,7 @@
     <string name="androiduse_status_failed">Couldn\'t turn on · needs WRITE_SECURE_SETTINGS granted by the platform signature</string>
     <string name="androiduse_status_off">Off</string>
     <string name="androiduse_status_waiting">On · waiting for the system to connect the accessibility service</string>
+    <string name="conversation_load_older">Load earlier messages</string>
+    <string name="conversation_loading_older">Loading earlier messages…</string>
+    <string name="conversation_retry_older">Try loading earlier messages again</string>
 </resources>

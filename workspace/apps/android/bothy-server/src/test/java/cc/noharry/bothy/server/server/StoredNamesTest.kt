@@ -51,6 +51,18 @@ class StoredNamesTest {
     @After
     fun bareHost() = AppServerTesting.reset()
 
+    @Test fun retiredCompanionPreferencesAndPlaintextCredentialsAreRemovedOnUpgrade() {
+        prefs("debug_companion").edit().putString("service", "retired").commit()
+        val keys = File(app.noBackupFilesDir, "companion-keys").apply { mkdirs() }
+        File(keys, "retired-api-key").writeText("fixture-retired-credential")
+        prefs("debug_voice").edit().putBoolean("keep_history", true).commit()
+        StoredNames.migrate(app)
+        StoredNames.migrate(app)
+        assertFalse(File(app.dataDir, "shared_prefs/debug_companion.xml").exists())
+        assertFalse(keys.exists())
+        assertTrue(prefs("debug_voice").getBoolean("keep_history", false))
+    }
+
     @Test
     fun theModelKeyMovesAndASetupThatWasDoneStaysDone() {
         seedV030ModelKey()
@@ -117,7 +129,7 @@ class StoredNamesTest {
     fun switchesTurnedOffStayOff() {
         prefs("debug_user_memory").edit().putBoolean("enabled", false).commit()
         prefs("debug_android_use").edit().putBoolean("enabled", false).commit()
-        prefs("debug_sessions").edit().putBoolean("new_session_every_wake", true).putInt("max_sessions", 50).commit()
+        prefs("debug_sessions").edit().putBoolean("new_session_every_wake", true).commit()
 
         StoredNames.migrate(app)
 
@@ -131,7 +143,6 @@ class StoredNamesTest {
         assertFalse(loadAndroidUseEnabled(app))
         SessionSettings.init(app)
         assertTrue(SessionSettings.policy.value.everyWake)
-        assertEquals(50, SessionSettings.policy.value.maxSessions)
         assertNoOldNames()
     }
 

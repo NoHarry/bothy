@@ -4,7 +4,7 @@
 // left out. A sealed type's member with a `type` of its own is named after both ("StateSectionRun" is the
 // `run` section).
 
-export declare const PROTOCOL_VERSION: 1;
+export declare const PROTOCOL_VERSION: 2;
 
 export interface A2aClientAnswerParams {
   questionId: string;
@@ -242,7 +242,7 @@ export type CheckFixKind = "MODELS" | "IMAGE_MODEL" | "VOICE" | "RECORD_PERMISSI
 
 export type CheckGroup = "MODELS" | "VOICE" | "PERMISSIONS";
 
-export type CheckId = "CHAT" | "DEEPSEEK" | "IMAGE" | "TOOLS" | "ASR" | "JEV" | "TTS" | "WAKE" | "MIC" | "COMPANION" | "REALTIME" | "RECORD_PERMISSION" | "OVERLAY" | "ACCESSIBILITY" | "NOTIFICATIONS";
+export type CheckId = "CHAT" | "DEEPSEEK" | "IMAGE" | "TOOLS" | "ASR" | "JEV" | "TTS" | "WAKE" | "MIC" | "REALTIME" | "RECORD_PERMISSION" | "OVERLAY" | "ACCESSIBILITY" | "NOTIFICATIONS";
 
 export interface CheckLine {
   finding: Finding;
@@ -286,59 +286,6 @@ export interface ClientInfo {
   name: string;
   version?: string;
   title?: string;
-}
-
-export interface CompanionConfig {
-  enabled?: boolean;
-  mode?: CompanionMode;
-  threshold?: number;
-  service?: CompanionService;
-  persona?: string;
-  endpoints?: Partial<Record<CompanionService, CompanionEndpoint>>;
-}
-
-export interface CompanionDecisionView {
-  atEpochMillis: number;
-  words: string;
-  toCompanion: boolean;
-  reason: Finding;
-}
-
-export interface CompanionDecisionsResult {
-  decisions: Array<CompanionDecisionView>;
-}
-
-export interface CompanionEndpoint {
-  baseUrl: string;
-  model: string;
-  extraBody: string;
-}
-
-export type CompanionMode = "OBSERVE" | "ROUTE";
-
-export interface CompanionSaveParams {
-  config: CompanionConfig;
-  key?: string;
-}
-
-export interface CompanionSaveResult {
-  view: CompanionView;
-  error?: Finding | null;
-}
-
-export type CompanionService = "QWEN" | "DOUBAO" | "HUNYUAN" | "CUSTOM";
-
-export interface CompanionTryResult {
-  reply?: string | null;
-  elapsedMillis?: number;
-  failure?: Finding | null;
-}
-
-export interface CompanionView {
-  config?: CompanionConfig;
-  ownKeys?: Array<CompanionService>;
-  usableKeys?: Array<CompanionService>;
-  notReady?: Finding | null;
 }
 
 export type ConfirmationMode = "ASK_EVERY_TIME" | "ALLOW_CONFIRMED_DOMAINS" | "ALLOW_ALL_SESSION" | "DENY_ALL";
@@ -471,6 +418,8 @@ export interface ConversationItemApproval {
   createdAt: number;
   resolvedAt?: number | null;
   alwaysAsk?: boolean;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface ConversationItemMessage {
@@ -478,6 +427,8 @@ export interface ConversationItemMessage {
   role: TranscriptRole;
   content: string;
   final?: boolean;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface ConversationItemRuntimePhase {
@@ -485,6 +436,8 @@ export interface ConversationItemRuntimePhase {
   title: string;
   body: string;
   markdown?: boolean;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface ConversationItemToolCall {
@@ -496,6 +449,8 @@ export interface ConversationItemToolCall {
   status: ToolCallStatus;
   startedAt: number;
   finishedAt?: number | null;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface ConversationItemUserMessage {
@@ -503,6 +458,8 @@ export interface ConversationItemUserMessage {
   label: string;
   preview: string;
   fullText: string;
+  turnId?: string | null;
+  at?: number | null;
 }
 
 export interface CurrentRequest {
@@ -702,6 +659,12 @@ export interface ItemDelta {
   threadId: string;
   itemId: number;
   delta: string;
+}
+
+export interface ItemMoved {
+  threadId: string;
+  itemId: number;
+  beforeItemId?: number | null;
 }
 
 export interface ItemRemoved {
@@ -1069,6 +1032,15 @@ export interface Pair {
 
 export interface PathParams {
   path: string;
+}
+
+export interface PictureReadParams {
+  reference: string;
+}
+
+export interface PictureReadResult {
+  base64?: string | null;
+  mediaType?: string | null;
 }
 
 export interface Plan {
@@ -1443,6 +1415,7 @@ export interface ServerSnapshot {
   activeThreadId?: string;
   thread?: ThreadSnapshot;
   sections?: Array<StateSection>;
+  threadsLoading?: boolean;
 }
 
 export interface ServiceBalanceParams {
@@ -1510,7 +1483,6 @@ export interface SessionBoardState {
 export interface SessionPolicy {
   everyWake?: boolean;
   idleMinutes?: number;
-  maxSessions?: number;
 }
 
 export interface SessionSummary {
@@ -1769,16 +1741,25 @@ export interface ThreadIdParams {
 export interface ThreadListChanged {
   threads: Array<SessionSummary>;
   activeThreadId: string;
+  loading?: boolean;
 }
 
 export interface ThreadListResult {
   threads: Array<SessionSummary>;
   activeThreadId: string;
+  loading?: boolean;
+}
+
+export interface ThreadReadOlderParams {
+  threadId: string;
+  beforeItemId: number;
+  limit?: number;
 }
 
 export interface ThreadSnapshot {
   threadId: string;
   items: Array<ConversationItem>;
+  hasOlder?: boolean;
 }
 
 export interface ThreadStartResult {
@@ -1975,6 +1956,11 @@ export interface TurnStarted {
   startedAtEpochMillis?: number | null;
 }
 
+export interface TurnSteerParams {
+  text: string;
+  threadId?: string | null;
+}
+
 export interface UriParams {
   uri: string;
 }
@@ -2099,6 +2085,10 @@ export interface VoiceThresholds {
   bargeIn?: number;
 }
 
+export interface VoiceUsageData {
+  days?: Record<string, Record<string, ModelUsage>>;
+}
+
 export interface VoiceView {
   status?: VoiceStatus;
   engine?: VoiceEngine | null;
@@ -2188,10 +2178,11 @@ export interface ClientRequests {
   "thread/select": { params: ThreadIdParams; result: ThreadSnapshot };
   "thread/delete": { params: ThreadIdParams; result: Empty };
   "thread/read": { params: ThreadIdParams; result: ThreadSnapshot };
+  "thread/readOlder": { params: ThreadReadOlderParams; result: ThreadSnapshot };
   "thread/subscribe": { params: ThreadIdParams; result: ThreadSnapshot };
   "thread/unsubscribe": { params: ThreadIdParams; result: Empty };
   "turn/start": { params: TurnStartParams; result: Empty };
-  "turn/steer": { params: TextParams; result: Empty };
+  "turn/steer": { params: TurnSteerParams; result: Empty };
   "turn/interrupt": { params: TurnInterruptParams; result: Empty };
   "approval/respond": { params: ApprovalRespondParams; result: Empty };
   "tools/setBasic": { params: NameEnabledParams; result: Empty };
@@ -2212,6 +2203,7 @@ export interface ClientRequests {
   "files/list": { params: PathParams; result: FileListResult };
   "files/read": { params: FileReadParams; result: FileReadResult };
   "pages/read": { params: PageReadParams; result: PageReadResult };
+  "pictures/read": { params: PictureReadParams; result: PictureReadResult };
   "imageModel/read": { params: Empty; result: ImageModelConfig };
   "imageModel/save": { params: ImageModelSaveParams; result: ImageModelSaveResult };
   "imageModel/models": { params: Empty; result: ModelListResult };
@@ -2279,10 +2271,6 @@ export interface ClientRequests {
   "plugins/remove": { params: PluginRemoveParams; result: PluginListResult };
   "jev/setToolSearch": { params: JevSettings; result: SaveResult };
   "checks/run": { params: IdsParams; result: Empty };
-  "companion/read": { params: Empty; result: CompanionView };
-  "companion/save": { params: CompanionSaveParams; result: CompanionSaveResult };
-  "companion/try": { params: TextParams; result: CompanionTryResult };
-  "companion/decisions": { params: Empty; result: CompanionDecisionsResult };
   "connectors/list": { params: Empty; result: ConnectorCatalog };
   "connectors/refreshAll": { params: Empty; result: ConnectorStatuses };
   "connectors/refresh": { params: IdParams; result: ConnectorStatus };
@@ -2322,6 +2310,7 @@ export interface ClientRequests {
   "voice/releasePress": { params: Empty; result: Empty };
   "voice/cancelPress": { params: Empty; result: Empty };
   "voice/notice": { params: TextParams; result: Empty };
+  "voice/usage/read": { params: Empty; result: VoiceUsageData };
   "voiceSettings/read": { params: Empty; result: VoiceSettingsView };
   "voiceSettings/saveVoice": { params: VoiceSettings; result: VoiceSettingsResult };
   "voiceSettings/chooseTts": { params: TtsChoiceParams; result: VoiceSettingsResult };
@@ -2359,6 +2348,7 @@ export interface ServerNotifications {
   "item/updated": { params: ItemChanged };
   "item/delta": { params: ItemDelta };
   "item/removed": { params: ItemRemoved };
+  "item/moved": { params: ItemMoved };
   "state/changed": { params: StateChanged };
   "approval/resolved": { params: ApprovalResolved };
   "presentation/planDue": { params: PlanNoticeEntry };

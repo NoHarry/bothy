@@ -16,10 +16,6 @@ object ProtocolMethods {
     val all: List<ProtocolMethod> = AppServerMethods.all + listOf(
         request(ToolSearchRequests.SET),
         request(CheckRequests.RUN),
-        request(CompanionRequests.READ),
-        request(CompanionRequests.SAVE),
-        request(CompanionRequests.TRY),
-        request(CompanionRequests.DECISIONS),
         request(ConnectorRequests.LIST),
         request(ConnectorRequests.REFRESH_ALL),
         request(ConnectorRequests.REFRESH),
@@ -59,6 +55,7 @@ object ProtocolMethods {
         request(VoiceRequests.RELEASE_PRESS),
         request(VoiceRequests.CANCEL_PRESS),
         request(VoiceRequests.NOTICE),
+        request(VoiceRequests.USAGE_READ),
         request(VoiceSettingsRequests.READ),
         request(VoiceSettingsRequests.SAVE_VOICE),
         request(VoiceSettingsRequests.CHOOSE_TTS),

@@ -16,22 +16,23 @@ class CardsPlugin(private val hooks: (Context) -> CardHooks = { CardHooks.NONE }
     override val id: String = "cards"
 
     override fun apply(ctx: PluginContext) {
+        val log = OffersLog(ctx.facts)
         ctx.offer(ServerFeatures.CARDS)
         // Cards and options only show something: they never ask, are the main agent's, and are no service it used.
         ctx.ownToolServer(CARD_TOOL_SERVER, mainAgentOnly = true) { _, _ -> false }
         ctx.tools { context, mounted ->
-            if (mounted.isEmpty()) emptyList() else listOf(OfferToolProvider(BindableTools(mounted), cards = hooks(context)))
+            if (mounted.isEmpty()) emptyList() else listOf(OfferToolProvider(BindableTools(mounted), cards = hooks(context), persist = log::update))
         }
         // Outermost, so a picked option's tool is offered first.
         ctx.wrapTools { BoundCallHints(it) }
         ctx.prepareInput { sessionId, text, previous ->
             // A pick of an option registered with an offer tool carries its checked call instead of a bare ordinal.
-            val pick = offerPick(text, previous, OfferStore.latest(sessionId))
-            // Whatever the last reply showed (picks, slider, card) belongs to that turn only.
-            OfferStore.endTurn(sessionId)
-            if (pick != null) OfferStore.startPick(sessionId, pick)
-            pick?.input
+            log.prepareInput(sessionId, text, previous)
         }
+        val following = log.view.follow { id, state ->
+            if (id != null) OfferStore.restore(id, state.offered(), state.pick)
+        }
+        ctx.onStop { following.close(); OfferStore.clear() }
         ctx.publish {
             follow(OfferStore.latestOffers) { copy(offers = it) }
             // Turned off, what its last reply showed leaves the screens with it.

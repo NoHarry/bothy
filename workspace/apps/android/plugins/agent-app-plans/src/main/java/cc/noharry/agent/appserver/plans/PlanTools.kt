@@ -61,9 +61,9 @@ internal open class PlanHost(
     /** Whether plans run: off, the tool keeps nothing. */
     open fun running(): Boolean = running.invoke()
 
-    open fun <T> write(change: (PlanBook) -> T): T = PlanRunner.write(requireNotNull(context), change)
+    open suspend fun <T> write(change: (PlanBook) -> T): T = PlanRunner.write(requireNotNull(context), change)
 
-    open fun plans(): List<Plan> = PlanRunner.book(requireNotNull(context)).plans()
+    open suspend fun plans(): List<Plan> = PlanRunner.loadPlans()
 
     /** What the MCP servers loaded now offer to watch. */
     open suspend fun resources(): List<McpResource> = McpResourceCatalog.resources(requireNotNull(context))
@@ -194,7 +194,7 @@ internal class PlanToolProvider(private val host: PlanHost) : McpClientProvider,
         return planInspectJson(server, uri, host.readings(server, uri))
     }
 
-    private fun toggle(args: JsonObject, on: Boolean): JsonObject {
+    private suspend fun toggle(args: JsonObject, on: Boolean): JsonObject {
         val id = args.text("id") ?: throw IllegalArgumentException(modelText("需要 id", "Needs id"))
         val now = host.now()
         val plan = host.write { book ->
@@ -210,13 +210,13 @@ internal class PlanToolProvider(private val host: PlanHost) : McpClientProvider,
         return planJson(plan, if (on) modelText("已恢复。", "Resumed.") else modelText("已暂停，用户可以在「计划」页再打开。", "Paused; the user can switch it back on."))
     }
 
-    private fun delete(args: JsonObject): JsonObject {
+    private suspend fun delete(args: JsonObject): JsonObject {
         val id = args.text("id") ?: throw IllegalArgumentException(modelText("delete 需要 id", "delete needs id"))
         val plan = host.write { it.remove(id) } ?: throw noPlan(id)
         return planJson(plan, modelText("已删除。", "Deleted."))
     }
 
-    private fun list(): JsonObject {
+    private suspend fun list(): JsonObject {
         val plans = host.plans()
         return buildJsonObject {
             put("ok", true)
@@ -301,10 +301,10 @@ private fun JsonObject.text(name: String): String? = argText(name)
  */
 @OptIn(ExperimentalAgentRuntimeApi::class)
 internal class PlanContext(
-    private val plans: () -> List<Plan>,
+    private val plans: suspend () -> List<Plan>,
     private val zone: () -> ZoneId = PlanRunner.zone,
 ) : RuntimeContextProvider {
-    constructor(context: Context) : this({ PlanRunner.book(context.applicationContext).plans() })
+    constructor(context: Context) : this({ PlanRunner.loadPlans() })
 
     override val id: String = PLAN_SERVER_ID
 

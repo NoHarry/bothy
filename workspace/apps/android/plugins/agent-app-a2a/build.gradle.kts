@@ -61,6 +61,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1")
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.5.0")
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.50.3.0")
 }
 
 // AGP's local-test resource APK must also refresh when the tests' assets (the presets a host may ship) change.
@@ -73,4 +74,9 @@ listOf("Debug", "Release").forEach { variant ->
 // Its tests start it on the server's plugin host, which the server keeps public only for tests.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().matching { "UnitTest" in it.name }.configureEach {
     compilerOptions.optIn.add("cc.noharry.agent.appserver.InternalAppServerApi")
+}
+
+// The crash proof starts independent JVMs, outside Gradle's isolated worker class loader.
+tasks.withType<Test>().configureEach {
+    doFirst { systemProperty("bothy.a2aKillClasspath", classpath.asPath) }
 }

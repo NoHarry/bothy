@@ -8,8 +8,10 @@ import cc.noharry.agent.appserver.protocol.client.ServerClient
 import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
 import cc.noharry.agent.appserver.protocol.jsonrpc.RequestMethod
+import cc.noharry.bothy.app.R
 import cc.noharry.bothy.server.server.BothyServer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,8 +28,12 @@ internal class FrontEndClient(
     name: String,
     capabilities: ClientCapabilities = ClientCapabilities(),
 ) : ServerSender {
-    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val app = context.applicationContext
+    private val errors = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+        android.util.Log.w("FrontEndClient", "client $name coroutine failed: ${error.javaClass.simpleName}", error)
+    }
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors)
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.Default + errors)
 
     val client = ServerClient(
         channel = BothyServer.connect(context),
@@ -37,7 +43,7 @@ internal class FrontEndClient(
         onError = { error -> Log.w(TAG, "$name: ${error.message}") },
     )
 
-    val state: ServerState get() = client.state.value
+    val state: ServerState get() = StorageFailures.worded(client.state.value, StorageFailures.words(app))
 
     /** Completed once the handshake is done: a request sent before waits for it, as the server would refuse it. */
     private val ready = CompletableDeferred<Unit>()
@@ -52,7 +58,8 @@ internal class FrontEndClient(
                 return@launch
             }
             ready.complete(Unit)
-            client.state.collect(onState)
+            // A storage failure's error rows are worded for the person, on every screen alike.
+            client.state.collect { onState(StorageFailures.worded(it, StorageFailures.words(app))) }
         }
     }
 
@@ -68,10 +75,27 @@ internal class FrontEndClient(
                 client.request(method, params)
             } catch (refused: JsonRpcException) {
                 Log.w(TAG, "${method.name} refused: ${refused.message}")
+                if (StorageFailures.isStorageRefusal(refused)) StorageFailures.show(app)
                 onRefused(refused)
                 return@launch
             }
             onAnswer(answer)
+        }
+    }
+
+    /** Loads an earlier page through the protocol client's live-update merge. */
+    fun readOlder(threadId: String, beforeItemId: Long, onDone: (Boolean) -> Unit) {
+        main.launch {
+            ready.await()
+            try {
+                client.readOlder(threadId, beforeItemId)
+                onDone(true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "Could not load earlier conversation rows", failure)
+                onDone(false)
+            }
         }
     }
 

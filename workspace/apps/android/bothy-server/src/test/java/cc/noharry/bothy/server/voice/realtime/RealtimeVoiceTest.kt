@@ -85,7 +85,7 @@ class RealtimeVoiceTest {
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { second += "created" }, others = { second += it })))
         val asked = LinkedBlockingQueue<String>()
         val answer = CompletableDeferred<String>()
-        val voice = voice(agent = { request, _ -> asked += request; answer.await() })
+        val voice = voice(agent = { request, _, _ -> asked += request; answer.await() })
         voice.start()
         assertEquals("打开空调", asked.poll(10, TimeUnit.SECONDS))
         assertEquals("created", second.poll(10, TimeUnit.SECONDS))
@@ -115,7 +115,7 @@ class RealtimeVoiceTest {
         val sent = LinkedBlockingQueue<String>()
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { sockets += it }, others = { sent += it })))
         val asked = LinkedBlockingQueue<String>()
-        val voice = voice(agent = { request, _ -> asked += request; "好" }, bargeIn = bargeIn)
+        val voice = voice(agent = { request, _, _ -> asked += request; "好" }, bargeIn = bargeIn)
         voice.start()
         val socket = sockets.poll(10, TimeUnit.SECONDS)!!
         waitFor { voice.state.value.status == VoiceSessionStatus.LISTENING }
@@ -135,7 +135,8 @@ class RealtimeVoiceTest {
         Thread.sleep(200)
         assertTrue("小博 is not asked again", asked.isEmpty())
         assertFalse("the model's answer is not played over 小博", voice.state.value.assistantSpeaking)
-        assertTrue(voice.state.value.segments.none { it.text == "3 点了。" })
+        assertTrue(voice.state.value.segments.isEmpty())
+        assertTrue("echo-ignored call surfaces visible message", voice.state.value.message.orEmpty().contains("忽略"))
         voice.stop()
     }
 
@@ -146,7 +147,7 @@ class RealtimeVoiceTest {
         val sent = LinkedBlockingQueue<String>()
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { sockets += it }, others = { sent += it })))
         val asked = LinkedBlockingQueue<String>()
-        val voice = voice(agent = { request, _ -> asked += request; "好" }, bargeIn = true, speaking = true)
+        val voice = voice(agent = { request, _, _ -> asked += request; "好" }, bargeIn = true, speaking = true)
         voice.start()
         val socket = sockets.poll(10, TimeUnit.SECONDS)!!
         waitFor { voice.state.value.status == VoiceSessionStatus.LISTENING }
@@ -169,9 +170,9 @@ class RealtimeVoiceTest {
         socket.send("""{"type":"conversation.item.input_audio_transcription.completed","text":"停一下，改坐高铁吧。"}""")
         socket.send("""{"type":"response.function_call_arguments.done","items":[{"call_id":"c9","name":"$ASK_XIAOBO","arguments":"{\"request\":\"改坐高铁\"}"}]}""")
         waitFor { asked.isNotEmpty() }
-        assertTrue(asked.peek().orEmpty(), asked.peek().orEmpty().startsWith("改坐高铁"))
+        assertEquals("D9: forward only Doubao's explicit ask_xiaobo argument", "改坐高铁", asked.peek())
         assertTrue(sent.none { "c9" in it && IGNORED_CALL_RESULT in it })
-        assertTrue(voice.state.value.segments.any { it.text == "停一下，改坐高铁吧。" })
+        assertTrue("B2: segments remain empty", voice.state.value.segments.isEmpty())
         voice.stop()
     }
 
@@ -181,7 +182,7 @@ class RealtimeVoiceTest {
         val sockets = LinkedBlockingQueue<WebSocket>()
         val sent = LinkedBlockingQueue<String>()
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { sockets += it }, others = { sent += it })))
-        val voice = voice(agent = { _, _ -> "小博还在办" })
+        val voice = voice(agent = { _, _, _ -> "小博还在办" })
         voice.start()
         val socket = sockets.poll(10, TimeUnit.SECONDS)!!
         waitFor { voice.state.value.status == VoiceSessionStatus.LISTENING }
@@ -206,7 +207,7 @@ class RealtimeVoiceTest {
         val sent = LinkedBlockingQueue<String>()
         server.enqueue(MockResponse().withWebSocketUpgrade(connection(onCreate = { sockets += it }, others = { sent += it })))
         val asked = LinkedBlockingQueue<String>()
-        val voice = voice(agent = { request, _ -> asked += request; "好" }, lateSpeech = false)
+        val voice = voice(agent = { request, _, _ -> asked += request; "好" }, lateSpeech = false)
         voice.start()
         val socket = sockets.poll(10, TimeUnit.SECONDS)!!
         waitFor { voice.state.value.status == VoiceSessionStatus.LISTENING }
@@ -223,7 +224,7 @@ class RealtimeVoiceTest {
         socket.send("""{"type":"conversation.item.input_audio_transcription.completed","text":"改坐高铁吧。"}""")
         socket.send("""{"type":"response.function_call_arguments.done","items":[{"call_id":"c9","name":"$ASK_XIAOBO","arguments":"{\"request\":\"改坐高铁\"}"}]}""")
         waitFor { asked.isNotEmpty() }
-        assertTrue(asked.peek().orEmpty(), asked.peek().orEmpty().startsWith("改坐高铁"))
+        assertEquals("改坐高铁", asked.peek())
         assertTrue(sent.none { IGNORED_CALL_RESULT in it })
         voice.stop()
     }
@@ -241,7 +242,7 @@ class RealtimeVoiceTest {
     }
 
     private fun voice(
-        agent: RealtimeAgent = RealtimeAgent { _, _ -> "好" },
+        agent: RealtimeAgent = RealtimeAgent { _, _, _ -> "好" },
         onEnd: (String) -> Unit = {},
         bargeIn: Boolean = false,
         /** The microphone's level: someone speaking (a square wave at -20 dBFS), or the default silence. */

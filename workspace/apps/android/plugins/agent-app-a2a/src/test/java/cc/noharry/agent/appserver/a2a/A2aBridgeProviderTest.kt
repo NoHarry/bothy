@@ -136,7 +136,7 @@ class A2aBridgeProviderTest {
         assertEquals("working on it", json.getValue("text").jsonPrimitive.content)
         assertEquals("ctx-9", json.getValue("contextId").jsonPrimitive.content)
         assertTrue(json.getValue("followUp").jsonPrimitive.content.contains("do not wait or poll"))
-        assertEquals(A2aDelegation("Direct Agent", "task-9", "go", 1_000L, profileId = "official-local"), followed.tracked.single().first)
+        assertEquals(A2aDelegation("Direct Agent", "task-9", "go", 1_000L, profileId = "official-local", threadId = "session", contextId = "ctx-9"), followed.tracked.single().first)
         assertEquals("official-local", followed.tracked.single().second.id)
     }
 
@@ -333,6 +333,32 @@ class A2aBridgeProviderTest {
     }
 
     @Test
+    fun trackingFailureAfterRemoteAcceptanceReturnsStructuredToolErrorInsteadOfEndingTurn() = runBlocking {
+        val client = FakeA2aClient(
+            A2aResult.Success(
+                A2aSendMessageResult.Task(
+                    A2aTask(id = "task-accepted", contextId = "ctx-1", status = A2aTask.Status.WORKING),
+                ),
+            ),
+        )
+        val failingSink = object : A2aDelegationSink {
+            override suspend fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
+                throw IllegalStateException("The A2A journal did not start within 30000ms.")
+            }
+        }
+        val provider = A2aBridgeProvider(profile("direct-local"), delegations = failingSink) { client }
+
+        val result = provider.callTool("a2a_message_send", """{"text":"go"}""", callContext())
+
+        assertFalse(result.success)
+        assertFalse(result.retryable)
+        val json = Json.parseToJsonElement(result.resultJson).jsonObject
+        assertEquals("a2a_tracking_failed", json.getValue("error").jsonPrimitive.content)
+        assertEquals("task-accepted", json.getValue("taskId").jsonPrimitive.content)
+        assertEquals("WORKING", json.getValue("status").jsonPrimitive.content)
+    }
+
+    @Test
     fun bridgeProvidersOnlyMountEnabledProfiles() {
         val config = A2aModuleConfig(
             state = A2aModuleState(
@@ -409,7 +435,7 @@ private class RecordingDelegations(
 
     override fun inFlight(agentLabel: String): List<DelegationView> = open.filter { it.agentLabel == agentLabel }
 
-    override fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
+    override suspend fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
         tracked += delegation to remote
     }
 }

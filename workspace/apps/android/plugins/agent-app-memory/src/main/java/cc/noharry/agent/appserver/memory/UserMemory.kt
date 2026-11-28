@@ -173,6 +173,7 @@ object UserMemoryStore {
     val enabled: StateFlow<Boolean> = switch
 
     @Volatile private var book: UserMemoryBook? = null
+    private var generation = 0L
 
     /** Whether the memory plugin runs: only then is anything remembered, read or written. */
     @Volatile
@@ -187,22 +188,32 @@ object UserMemoryStore {
     /** The plugin started: reads the switch and the file off the main thread, so the page and the first run find them loaded. */
     internal fun start(context: Context, page: String?) {
         val app = context.applicationContext
-        synchronized(this) {
+        val started = synchronized(this) {
             this.page = page
             running = true
+            ++generation
         }
-        Thread({ switch.value = userMemoryEnabled(app); loaded(app) }, "user-memory").start()
+        Thread({
+            val enabled = userMemoryEnabled(app)
+            synchronized(this) {
+                if (running && generation == started) {
+                    switch.value = enabled
+                    loaded(app)
+                }
+            }
+        }, "user-memory").start()
     }
 
     /** The plugin stopped: nothing is read or written until it starts again, and what was published is let go. */
     internal fun stop() {
         synchronized(this) {
+            ++generation
             running = false
             book = null
             page = null
+            mutable.value = emptyList()
+            switch.value = true
         }
-        mutable.value = emptyList()
-        switch.value = true
     }
 
     internal fun switched(enabled: Boolean) {

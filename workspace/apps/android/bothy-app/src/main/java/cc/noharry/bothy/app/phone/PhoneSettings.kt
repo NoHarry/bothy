@@ -226,7 +226,6 @@ private fun SettingsRow(row: SettingsRowSpec) {
 private val MORE_SECTIONS = listOf(
     SettingsSection.GENERAL,
     SettingsSection.IMAGE_MODEL,
-    SettingsSection.COMPANION,
     SettingsSection.REALTIME,
     SettingsSection.DATA,
     SettingsSection.CHECKS,

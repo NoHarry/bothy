@@ -3,8 +3,6 @@ import android.content.Context
 import android.util.Log
 import cc.noharry.agent.appserver.model.ProviderConfig
 import cc.noharry.agent.appserver.protocol.ModelUsage
-import cc.noharry.agent.appserver.usage.UsageStore
-import cc.noharry.agent.appserver.usage.toModelUsage
 import cc.noharry.agent.spi.model.ModelEvent
 import cc.noharry.agent.spi.model.ModelMessage
 import cc.noharry.agent.spi.model.ModelRequest
@@ -36,26 +34,28 @@ internal suspend fun voiceAck(context: Context, task: String, words: String): St
             val canSkipThinking = ModelVariantRegistry.variants(ref.providerId, ref.modelId).any { it.id == NO_THINKING }
             if (canSkipThinking) ref.copy(variant = NO_THINKING) else ref
         }
-        val finished = withTimeoutOrNull(ACK_TIMEOUT_MILLIS) {
+        val usage = SideCallUsage { VoiceUsageStore.record(context, ref.modelId, it) }
+        val finished = try { withTimeoutOrNull(ACK_TIMEOUT_MILLIS) {
             config.client(profile, stream = true).complete(
                 ModelRequest(messages = listOf(ModelMessage(role = "user", content = voiceAckPrompt(task, words))), modelRef = ref),
             ).collect { event ->
+                usage.observe(event)
                 when (event) {
                     is ModelEvent.ThinkingDelta -> if (firstThinking < 0) firstThinking = elapsed()
                     is ModelEvent.TextDelta -> {
                         if (firstText < 0) firstText = elapsed()
                         reply.append(event.text)
                     }
-                    is ModelEvent.UsageDelta -> UsageStore.record(ref.modelId, event.toModelUsage())
                     else -> Unit
                 }
             }
         }
+        } finally { usage.finish() }
         val line = voiceAckLine(reply.toString())
         Log.i(
             TAG,
             "ack ${if (finished == null) "timed out" else "done"} in ${elapsed()} ms model=${ref.modelId} variant=${ref.variant} " +
-                "firstThinking=$firstThinking firstText=$firstText line=${line ?: "-"}",
+                "firstThinking=$firstThinking firstText=$firstText chars=${line?.length ?: 0}",
         )
         // A sentence that arrived before the deadline is still usable.
         line
@@ -83,11 +83,3 @@ private const val ACK_TIMEOUT_MILLIS = 6_000L
 private const val NO_THINKING = "none"
 private const val MAX_ACK_CHARS = 30
 private const val TAG = "DebugVoice"
-
-private fun ModelEvent.UsageDelta.toModelUsage() = ModelUsage(
-    requests = 1,
-    inputTokens = inputTokens.toLong(),
-    cacheReadTokens = cacheReadTokens.toLong(),
-    cacheWriteTokens = cacheWriteTokens.toLong(),
-    outputTokens = outputTokens.toLong(),
-)

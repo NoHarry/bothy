@@ -112,4 +112,34 @@ class WakeAckTest {
         assertFalse("no level known: it wakes", isFarWake(null, -28.0))
         assertFalse(isFarWake(-40.0, null))
     }
+
+    @Test
+    fun emptyAndHeaderOnlyWakeAckFilesAreRejectedAndPruned() {
+        val root = java.nio.file.Files.createTempDirectory("wake-acks-test").toFile()
+        try {
+            val brokenDir = File(root, "empty-voice").apply { mkdirs() }
+            val headerOnly44 = File(brokenDir, "here.wav").apply { writeBytes(wavBytes(ShortArray(0), 24_000)) }
+            val stub46 = File(brokenDir, "yes.wav").apply { writeBytes(wavBytes(ShortArray(1), 24_000)) }
+            val partial = File(brokenDir, "mm.wav.partial").apply { writeBytes(ByteArray(12)) }
+            assertEquals(44L, headerOnly44.length())
+            assertEquals(46L, stub46.length())
+            assertFalse(isUsableWakeAck(ShortArray(0), 24_000))
+            assertFalse(isUsableWakeAck(ShortArray(1), 24_000))
+
+            val validDir = File(root, "valid-voice").apply { mkdirs() }
+            val validFile = File(validDir, "here.wav").apply { writeBytes(wavBytes(ShortArray(2_400) { 1_000 }, 24_000)) }
+            val validStub = File(validDir, "yes.wav").apply { writeBytes(wavBytes(ShortArray(1), 24_000)) }
+
+            pruneEmptyWakeAckCache(root)
+
+            assertFalse("44-byte empty WAV must be pruned", headerOnly44.exists())
+            assertFalse("46-byte stub WAV must be pruned", stub46.exists())
+            assertFalse(".partial file must be pruned", partial.exists())
+            assertFalse("empty voice dir must be pruned", brokenDir.exists())
+            assertFalse("stub inside valid voice dir must be pruned", validStub.exists())
+            assertTrue("usable >=50ms WAV clip must stay", validFile.isFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

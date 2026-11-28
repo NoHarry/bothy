@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /** A pick resolved against the offer: what was picked, the checked calls it carries and the framed model input. */
 internal data class OfferPick(val ordinal: Int, val label: String, val calls: List<BoundCall>, val input: String)
 
-/** Latest offer per session, and the pick a starting run carries; in-process and bounded. */
+/** Bounded synchronous cache of the cards projection, plus isolated provider-test fixtures. */
 internal object OfferStore {
     private val offers = boundedMap<Offer>()
     private val picks = boundedMap<OfferPick>()
@@ -38,9 +38,11 @@ internal object OfferStore {
         }
     }
 
-    /** A new turn in the session: what the last reply showed is no longer on offer. */
-    @Synchronized internal fun endTurn(sessionId: String) {
-        if (offers.remove(sessionId) != null) shown.value = LinkedHashMap(offers)
+    /** Rebuildable front-end/provider cache; its durable values come from the cards projection. */
+    @Synchronized internal fun restore(sessionId: String, offer: Offer?, pick: OfferPick?) {
+        if (offer == null) offers.remove(sessionId) else offers[sessionId] = offer
+        if (pick == null) picks.remove(sessionId) else picks[sessionId] = pick
+        shown.value = LinkedHashMap(offers)
     }
 
     @Synchronized fun latest(sessionId: String): Offer? = offers[sessionId]
@@ -164,4 +166,4 @@ private val PICK_ORDINAL_EN = Regex(
 private const val CHINESE_ORDINALS = "一二三四五六七八"
 private val ENGLISH_ORDINALS = listOf("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 
-private const val OFFER_TTL_MILLIS = 30 * 60 * 1000L
+internal const val OFFER_TTL_MILLIS = 30 * 60 * 1000L

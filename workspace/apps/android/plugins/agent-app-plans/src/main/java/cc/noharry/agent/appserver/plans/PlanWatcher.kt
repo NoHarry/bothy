@@ -12,6 +12,7 @@ import cc.noharry.agent.appserver.protocol.WatchMode
 import cc.noharry.agent.appserver.protocol.WatchOp
 import cc.noharry.agent.appserver.protocol.view.valueText
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -30,7 +31,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * never race. Only while the app runs.
  */
 internal object PlanWatcher {
-    private val scope = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor { Thread(it, "plan-watch") }.asCoroutineDispatcher())
+    private val scope = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor { Thread(it, "plan-watch") }.asCoroutineDispatcher() +
+        CoroutineExceptionHandler { _, error -> Log.w(PLAN_LOG_TAG, "plan watch failed: ${error.javaClass.simpleName}") })
     private val numbers = ConditionTracker()
     private val changes = ChangeTracker()
     private val guard = FiringGuard()

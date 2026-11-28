@@ -26,6 +26,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -295,7 +296,7 @@ internal class TtsAnnouncer(
                 recordStartedProgress(next)
                 currentKind = next.kind
                 // Its own job, so announceFirst can cancel this line and the queue still goes on.
-                coroutineScope { currentLine = launch { synthesizeAndPlay(next.config, next.text) } }
+                coroutineScope { currentLine = launch { synthesizeAndPlay(next) } }
                 currentLine = null
                 currentKind = null
             }
@@ -316,7 +317,9 @@ internal class TtsAnnouncer(
         }
     }
 
-    private suspend fun synthesizeAndPlay(config: TtsConfig, text: String) {
+    private suspend fun synthesizeAndPlay(next: QueuedTtsAnnouncement) {
+        val config = next.config
+        val text = next.text
         val client = requireNotNull(client)
         val player = requireNotNull(player)
         TtsActivity.speaking(text)
@@ -358,6 +361,14 @@ internal interface TtsPlayer {
 
     suspend fun playStream(chunks: Flow<TtsAudioChunk>)
 
+    /** Production players call this after playback starts; simple test players accept immediately. */
+    suspend fun play(audio: TtsAudio, started: () -> Unit) { started(); play(audio) }
+
+    suspend fun playStream(chunks: Flow<TtsAudioChunk>, started: () -> Unit) {
+        var began = false
+        playStream(chunks.onEach { if (!began && it.bytes.isNotEmpty()) { began = true; started() } })
+    }
+
     fun stop()
 }
 
@@ -365,22 +376,32 @@ internal class AndroidTtsPlayer(
     context: Context,
 ) : TtsPlayer {
     private val appContext = context.applicationContext
-    private var player: MediaPlayer? = null
+    @Volatile private var player: MediaPlayer? = null
     private var audioTrack: AudioTrack? = null
-    private var currentFile: File? = null
+    @Volatile private var currentFile: File? = null
 
     override suspend fun play(audio: TtsAudio) {
+        play(audio) {}
+    }
+
+    override suspend fun play(audio: TtsAudio, started: () -> Unit) {
         if (audio.format == PCM16_FORMAT) {
-            playStream(flowOf(TtsAudioChunk(audio.bytes, audio.format)))
+            playStream(flowOf(TtsAudioChunk(audio.bytes, audio.format)), started)
             return
         }
         require(audio.format == WAV_FORMAT) { "Unsupported TTS audio format: ${audio.format}" }
         TtsLog.info("player preparing bytes=${audio.bytes.size} format=${audio.format}")
         val file = withContext(Dispatchers.IO) { writeAudioFile(audio.bytes) }
-        withContext(Dispatchers.Main.immediate) { startPlayer(file) }
+        withContext(Dispatchers.Main.immediate) { startPlayer(file, started) }
+        // A WAV player's start is asynchronous; keep the line (and its interruption identity) until it finishes.
+        while (currentFile == file && player != null) delay(PLAYBACK_POLL_MILLIS)
     }
 
     override suspend fun playStream(chunks: Flow<TtsAudioChunk>) {
+        playStream(chunks) {}
+    }
+
+    override suspend fun playStream(chunks: Flow<TtsAudioChunk>, started: () -> Unit) {
         var track: AudioTrack? = null
         var chunkCount = 0
         var byteCount = 0
@@ -389,7 +410,7 @@ internal class AndroidTtsPlayer(
                 require(chunk.format == PCM16_FORMAT) { "Unsupported TTS stream format: ${chunk.format}" }
                 if (chunk.bytes.isEmpty()) return@collect
                 val activeTrack = track ?: withContext(Dispatchers.Main.immediate) {
-                    startPcm16Track()
+                    startPcm16Track().also { started() }
                 }.also { track = it }
                 chunkCount += 1
                 byteCount += chunk.bytes.size
@@ -428,7 +449,7 @@ internal class AndroidTtsPlayer(
         File.createTempFile(TTS_FILE_PREFIX, TTS_FILE_SUFFIX, appContext.cacheDir)
             .also { it.writeBytes(bytes) }
 
-    private fun startPlayer(file: File) {
+    private fun startPlayer(file: File, started: () -> Unit) {
         stop()
         val next = MediaPlayer()
         next.setAudioAttributes(SpeechAudio.attributes())
@@ -447,6 +468,7 @@ internal class AndroidTtsPlayer(
         currentFile = file
         TtsActivity.begin(next)
         next.start()
+        started()
         TtsLog.info("player started fileBytes=${file.length()}")
     }
 
@@ -746,6 +768,7 @@ private val BLOCKED_PROGRESS_TOKENS = listOf(
 /** The codes of a turn that answered without doing everything ([PARTIAL_ANSWER_CODE], [BLOCKED_ANSWER_CODE]). */
 private val SHORT_ANSWER_CODES = setOf(PARTIAL_ANSWER_CODE, BLOCKED_ANSWER_CODE)
 private const val MAX_TTS_TEXT_CHARS = 600
+private const val PLAYBACK_POLL_MILLIS = 20L
 private const val MAX_FINAL_TTS_TEXT_CHARS = 180
 /** A voice request's spoken answer: about 45 s of speech. */
 private const val MAX_SPOKEN_RUN_CHARS = 220

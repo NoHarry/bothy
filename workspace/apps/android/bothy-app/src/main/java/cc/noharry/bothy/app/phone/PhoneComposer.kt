@@ -145,9 +145,8 @@ private fun PillField(text: String, onTextChange: (String) -> Unit, running: Boo
     )
 }
 
-/** What a hold has heard: its closed sentences, then the one still open. */
-internal fun heldText(voice: VoiceView): String =
-    (voice.segments.map { it.text } + voice.liveText).map(String::trim).filter(String::isNotEmpty).joinToString(" ")
+/** What a hold has heard while the button is held down (liveText includes held sentences, cleared on release/stop). */
+internal fun heldText(voice: VoiceView): String = voice.liveText.trim()
 
 /**
  * One quiet line over the pill: a notice (a hint, a refused start), a hand-over, or how a session that is not a hold is
