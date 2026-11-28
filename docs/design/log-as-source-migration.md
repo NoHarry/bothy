@@ -1,19 +1,16 @@
-# 日志来源改造：开发迁移说明
+# 日志来源改造迁移说明
 
-本文对应尚未发布的 SDK **0.6.0-SNAPSHOT** 与配套 Bothy 源码。Maven Central 已发布的 SDK 仍为 0.5.0，
-`agentRuntimeVersion` 暂不改；发布、打 tag 和切换发布依赖需要 owner 明确授权。
+Bothy 使用 Maven Central 上的 Android Agent Runtime **0.6.0**。该版本提供日志与插件 API，版本由
+`workspace/apps/android/gradle.properties` 的 `agentRuntimeVersion` 指定。
 
-## 从配套源码构建
-
-把配套的 `android-agent-runtime` checkout 放到本仓库旁边，或显式传目录：
+## 构建 Bothy
 
 ```bash
 cd workspace/apps/android
-./gradlew -PagentRuntimeDir=/path/to/android-agent-runtime :bothy-app:assembleDebug
+./gradlew :bothy-app:assembleDebug
 ```
 
-此开发分支使用新日志与插件 API，需使用匹配的 SDK 源码。`-PagentRuntimeDir=` 会回到 Maven 版本，
-0.5.0 不提供这些接口。`bothy-playground` 仍是独立应用，无需 SDK。
+开发 SDK 时可传入 `-PagentRuntimeDir=/path/to/android-agent-runtime` 使用本地源码。`bothy-playground` 仍是独立应用，无需 SDK。
 
 ## 对话数据与升级
 

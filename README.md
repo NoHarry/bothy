@@ -271,17 +271,13 @@ works only when both apps are signed with the same key (see [Running the demo](#
 
 To send tasks to Bothy's local A2A server (`http://127.0.0.1:8766/a2a`), open **Settings → Connections → A2A** in the console, or **Settings → Connectors and A2A → A2A** on the phone. Show and copy the incoming access token, then send it as the `Authorization: Bearer <token>` request header. Requests without the token return 401.
 
-The apps use the runtime published on Maven Central (`agentRuntimeVersion` in `gradle.properties`, 0.5.0). To build against
-its source instead, clone it beside this repository: Gradle then builds it in place of the published artifacts
-(`settings.gradle.kts`; `-PagentRuntimeDir=` goes back to the published version).
+Bothy uses Android Agent Runtime 0.6.0 from Maven Central (`agentRuntimeVersion` in `gradle.properties`). To build with
+an SDK source checkout, pass `-PagentRuntimeDir=<sdk-checkout>` to Gradle.
 
-The log-source development line requires the matching **0.6.0-SNAPSHOT SDK source checkout**, through that composite
-build or `-PagentRuntimeDir=<sdk-checkout>`; its new APIs are not in Maven 0.5.0. It uses one `no_backup/app-server/log.db`
-for conversations, drops pre-0.6 conversations, plans, A2A delegations, usage, and diagnostic files on upgrade (preserving
-settings and `files/user-memory/`), and keeps transient Doubao-only small talk out of `log.db` unless `ask_xiaobo` runs.
-The small-talk companion is removed. See the
-[development migration guide](docs/design/log-as-source-migration.md). The committed release dependency changes after
-an authorized SDK publication.
+Bothy stores conversations in `no_backup/app-server/log.db`. Upgrading from a version before 0.6 clears old conversations,
+plans, A2A delegations, usage and diagnostic files and preserves settings and `files/user-memory/`. Doubao-only small talk
+stays out of `log.db` unless `ask_xiaobo` runs. The small-talk companion is removed. See the
+[migration guide](docs/design/log-as-source-migration.md).
 
 ```bash
 git clone https://github.com/NoHarry/bothy.git

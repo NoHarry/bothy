@@ -86,14 +86,12 @@ interop runners) live in the runtime's repository.
 
 ## The runtime
 
-- `bothy-server`, `bothy-protocol` and the plugins depend on `cc.noharry:agent-*` at `agentRuntimeVersion`
-  (`gradle.properties`), aligned by `agent-bom`, which has the app server's two artifacts too.
-- With the runtime's repository checked out beside this one (`../../../../android-agent-runtime`), `settings.gradle.kts`
-  includes it as a composite build, so the same coordinates build from source; `-PagentRuntimeDir=<path>` points
-  elsewhere and `-PagentRuntimeDir=` uses the published version (0.5.0, on Maven Central: what a release
-  build and CI use). `-PagentRuntimeRepo=<dir>` takes `cc.noharry` from that local Maven repository only (what the runtime's
-  `publishToMavenLocal -Dmaven.repo.local=<dir>` wrote), with `-PagentRuntimeDir= -PagentRuntimeVersion=<version>` for a
-  version not on Maven Central.
+- `bothy-server`, `bothy-protocol` and the plugins use `cc.noharry:agent-*` 0.6.0 from Maven Central by default.
+  `agentRuntimeVersion` in `gradle.properties` sets the version, and `agent-bom` aligns the dependencies, including the
+  app server and its protocol.
+- Pass `-PagentRuntimeDir=<path>` to include an SDK checkout as a composite build, or use `-PagentRuntimeRepo=<dir>` to
+  resolve `cc.noharry` from a local Maven repository populated with `publishToMavenLocal -Dmaven.repo.local=<dir>`.
+  Set `-PagentRuntimeVersion=<version>` to test a different artifact version.
 - Changes to the runtime are made, tested and committed in its repository, never here.
 
 ## Rules

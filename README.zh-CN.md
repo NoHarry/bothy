@@ -177,9 +177,9 @@ Bothy 本身的界面是一个类似 Codex 的开发者控制台。对话区列�
 
 向 Bothy 的本地 A2A 服务（`http://127.0.0.1:8766/a2a`）发送任务时，在控制台打开**设置 → 连接 → A2A**，手机上打开**设置 → 连接器与 A2A → A2A**，显示并复制接收请求的访问令牌，通过 `Authorization: Bearer <token>` 请求头发送。不带令牌的请求会返回 401。
 
-两个 App 用的是发布在 Maven Central 上的运行时（版本见 `gradle.properties` 的 `agentRuntimeVersion`，现为 0.5.0）。想基于运行时源码构建，就把它 clone 到本仓库旁边，Gradle 会从源码构建它，代替已发布的构件（见 `settings.gradle.kts`；加 `-PagentRuntimeDir=` 则回到已发布的版本）。
+Bothy 默认使用 Maven Central 上的 Android Agent Runtime 0.6.0（`gradle.properties` 的 `agentRuntimeVersion`）。如需使用 SDK 源码构建，给 Gradle 传入 `-PagentRuntimeDir=<SDK目录>`。
 
-日志来源改造的开发分支需要配套的 **0.6.0-SNAPSHOT SDK 源码**，通过上述 composite build 或 `-PagentRuntimeDir=<SDK目录>` 构建；Maven 0.5.0 还没有新接口。对话统一存到 `no_backup/app-server/log.db`，从 0.5 及更早版本升级会一次性清理旧对话、旧计划、旧 A2A 委托、旧用量与旧诊断目录（保留设置与个人记忆 `files/user-memory/`）；豆包纯闲聊不落 `log.db`，仅在触发 `ask_xiaobo` 时携带近几轮上下文一并记录，语音事实也不再写入 `log.db`。陪聊功能已移除。见[开发迁移指南](docs/design/log-as-source-migration.md)。提交中的发布依赖会在获准发布 SDK 后再调整。
+对话统一存到 `no_backup/app-server/log.db`。从 0.5 及更早版本升级会一次性清理旧对话、旧计划、旧 A2A 委托、旧用量与旧诊断目录，并保留设置与个人记忆 `files/user-memory/`。豆包纯闲聊仅在触发 `ask_xiaobo` 时携带近几轮上下文一并记录，语音事实也不再写入 `log.db`。陪聊功能已移除。见[迁移指南](docs/design/log-as-source-migration.md)。
 
 ```bash
 git clone https://github.com/NoHarry/bothy.git
