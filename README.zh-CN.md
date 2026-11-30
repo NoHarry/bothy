@@ -177,7 +177,7 @@ Bothy 本身的界面是一个类似 Codex 的开发者控制台。对话区列�
 
 向 Bothy 的本地 A2A 服务（`http://127.0.0.1:8766/a2a`）发送任务时，在控制台打开**设置 → 连接 → A2A**，手机上打开**设置 → 连接器与 A2A → A2A**，显示并复制接收请求的访问令牌，通过 `Authorization: Bearer <token>` 请求头发送。不带令牌的请求会返回 401。
 
-Bothy 默认使用 Maven Central 上的 Android Agent Runtime 0.6.0（`gradle.properties` 的 `agentRuntimeVersion`）。如需使用 SDK 源码构建，给 Gradle 传入 `-PagentRuntimeDir=<SDK目录>`。
+Bothy 默认使用 Maven Central 上的 Android Agent Runtime 0.6.1（`gradle.properties` 的 `agentRuntimeVersion`）。如需使用 SDK 源码构建，给 Gradle 传入 `-PagentRuntimeDir=<SDK目录>`。
 
 对话统一存到 `no_backup/app-server/log.db`。从 0.5 及更早版本升级会一次性清理旧对话、旧计划、旧 A2A 委托、旧用量与旧诊断目录，并保留设置与个人记忆 `files/user-memory/`。豆包纯闲聊仅在触发 `ask_xiaobo` 时携带近几轮上下文一并记录，语音事实也不再写入 `log.db`。陪聊功能已移除。见[迁移指南](docs/design/log-as-source-migration.md)。
 

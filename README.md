@@ -271,7 +271,7 @@ works only when both apps are signed with the same key (see [Running the demo](#
 
 To send tasks to Bothy's local A2A server (`http://127.0.0.1:8766/a2a`), open **Settings → Connections → A2A** in the console, or **Settings → Connectors and A2A → A2A** on the phone. Show and copy the incoming access token, then send it as the `Authorization: Bearer <token>` request header. Requests without the token return 401.
 
-Bothy uses Android Agent Runtime 0.6.0 from Maven Central (`agentRuntimeVersion` in `gradle.properties`). To build with
+Bothy uses Android Agent Runtime 0.6.1 from Maven Central (`agentRuntimeVersion` in `gradle.properties`). To build with
 an SDK source checkout, pass `-PagentRuntimeDir=<sdk-checkout>` to Gradle.
 
 Bothy stores conversations in `no_backup/app-server/log.db`. Upgrading from a version before 0.6 clears old conversations,

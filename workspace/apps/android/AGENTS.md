@@ -86,7 +86,7 @@ interop runners) live in the runtime's repository.
 
 ## The runtime
 
-- `bothy-server`, `bothy-protocol` and the plugins use `cc.noharry:agent-*` 0.6.0 from Maven Central by default.
+- `bothy-server`, `bothy-protocol` and the plugins use `cc.noharry:agent-*` 0.6.1 from Maven Central by default.
   `agentRuntimeVersion` in `gradle.properties` sets the version, and `agent-bom` aligns the dependencies, including the
   app server and its protocol.
 - Pass `-PagentRuntimeDir=<path>` to include an SDK checkout as a composite build, or use `-PagentRuntimeRepo=<dir>` to

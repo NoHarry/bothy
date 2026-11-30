@@ -1,6 +1,6 @@
 # 日志来源改造迁移说明
 
-Bothy 使用 Maven Central 上的 Android Agent Runtime **0.6.0**。该版本提供日志与插件 API，版本由
+Bothy 使用 Maven Central 上的 Android Agent Runtime **0.6.1**。该版本提供日志与插件 API，版本由
 `workspace/apps/android/gradle.properties` 的 `agentRuntimeVersion` 指定。
 
 ## 构建 Bothy

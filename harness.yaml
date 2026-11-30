@@ -104,7 +104,7 @@ architecture:
       path: "workspace/apps/android/bothy-app/src/main/**"
       level: 0
       import_prefix: "cc.noharry.bothy.app"
-    # Bothy's server uses cc.noharry:agent-app-server and agent-app-protocol 0.6.0 from Maven Central by default.
+    # Bothy's server uses cc.noharry:agent-app-server and agent-app-protocol 0.6.1 from Maven Central by default.
     # It adds voice, the on-device model, checks, Playground and settings, and imports nothing from the front ends.
     - name: "bothy_server"
       path: "workspace/apps/android/bothy-server/src/main/**"
