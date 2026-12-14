@@ -66,6 +66,44 @@ def _inline_json_schema_refs(schema: dict[str, Any]) -> dict[str, Any]:
     return resolved
 
 
+def _toolkit_for_requestor(env: Any, requestor: Any) -> Any:
+    if requestor == "assistant":
+        return getattr(env, "tools", None)
+    if requestor == "user":
+        return getattr(env, "user_tools", None)
+    return None
+
+
+def _is_known_readonly_assistant_tool(env: Any, tool_name: str, requestor: Any) -> bool:
+    """Return True only for a known non-mutating assistant tool (matching tau2 set_state replay)."""
+    if requestor != "assistant":
+        return False
+    tools = getattr(env, "tools", None)
+    if tools is None:
+        return False
+    has_tool = getattr(tools, "has_tool", None)
+    if callable(has_tool) and not has_tool(tool_name):
+        return False
+    try:
+        return not bool(tools.tool_mutates_state(tool_name))
+    except (KeyError, ValueError):
+        return False
+
+
+def _action_mutates_state(env: Any, tool_name: str, requestor: Any) -> bool:
+    """Safely check whether a golden action mutates state without crashing on unknown/user tools."""
+    toolkit = _toolkit_for_requestor(env, requestor)
+    if toolkit is None:
+        return False
+    has_tool = getattr(toolkit, "has_tool", None)
+    if callable(has_tool) and not has_tool(tool_name):
+        return False
+    try:
+        return bool(toolkit.tool_mutates_state(tool_name))
+    except (KeyError, ValueError):
+        return False
+
+
 class Tau2McpSession:
     """Isolated live tau2 Environment + Streamable HTTP MCP server + official DB hash verifier."""
 
@@ -151,12 +189,15 @@ class Tau2McpSession:
         replay_errors: list[str] = []
         expected_transfer = False
         for action in golden_actions:
+            requestor = getattr(action, "requestor", "assistant")
             if action.name == "transfer_to_human_agents":
                 expected_transfer = True
+            if _is_known_readonly_assistant_tool(gold_env, action.name, requestor):
+                continue
             try:
                 gold_env.make_tool_call(
                     tool_name=action.name,
-                    requestor=getattr(action, "requestor", "assistant"),
+                    requestor=requestor,
                     **dict(action.arguments or {}),
                 )
             except Exception as err:
@@ -165,7 +206,10 @@ class Tau2McpSession:
         expected_hash = gold_env.get_db_hash()
         actual_hash = self.env.get_db_hash()
         db_match = not replay_errors and expected_hash == actual_hash
-        expects_mutation = any(gold_env.tools.tool_mutates_state(a.name) for a in golden_actions)
+        expects_mutation = any(
+            _action_mutates_state(gold_env, a.name, getattr(a, "requestor", "assistant"))
+            for a in golden_actions
+        )
 
         called_tools = [c["tool"] for c in self.server.call_log]
         transfer_text = "YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON."
