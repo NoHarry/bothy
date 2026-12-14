@@ -60,6 +60,7 @@ class LocalMcpServer:
                 req = json.loads(raw)
                 if "id" not in req:
                     self.send_response(202)
+                    self.send_header("Connection", "close")
                     self.end_headers()
                     return
                 resp = owner._dispatch(req)
@@ -67,6 +68,7 @@ class LocalMcpServer:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(encoded)))
+                self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(encoded)
 
