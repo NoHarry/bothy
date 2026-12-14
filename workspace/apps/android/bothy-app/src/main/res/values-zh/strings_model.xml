@@ -3,7 +3,7 @@
 <resources>
     <!-- 服务 -->
     <string name="model_add_service">添加服务</string>
-    <string name="model_saved_choose_model">已保存；使用的模型请在输入框旁选择。</string>
+    <string name="model_saved_choose_model">已保存。可在输入框下方选择模型。</string>
     <string name="model_service_name">服务名称</string>
     <string name="model_provider">服务商</string>
     <string name="model_provider_choose">选择服务商</string>
@@ -42,19 +42,21 @@
     <!-- 模型列表 -->
     <string name="model_models_count">模型列表 · %1$d</string>
     <string name="model_fetch_empty">上游没有列出模型，已有列表保留，仍可手动添加。</string>
-    <plurals name="model_fetched_unselected">
-        <item quantity="other">已拉取 %1$d 个模型，替换了原来的列表；原来选的 %2$s 上游已不再提供，保存后请在输入框旁重新选择模型。</item>
-    </plurals>
-    <plurals name="model_fetched">
-        <item quantity="other">已拉取 %1$d 个模型，替换了原来的列表，保存后可在输入框旁选择。</item>
-    </plurals>
+    <string name="model_pick_title">选择模型</string>
+    <string name="model_pick_search">搜索模型 ID</string>
+    <string name="model_pick_count">已选 %1$d 个</string>
+    <string name="model_pick_all">全选当前结果</string>
+    <string name="model_pick_clear">清空选择</string>
+    <string name="model_pick_no_matches">没有匹配的模型</string>
+    <string name="model_pick_apply">应用选择</string>
+    <string name="model_remove">从模型列表中移除 %1$s</string>
     <string name="model_fetch_failed">拉取失败，已有列表保留，仍可手动添加。</string>
     <string name="model_fetch_connection_changed">连接已修改，请重新拉取模型。</string>
     <string name="model_fetching">正在拉取…</string>
     <string name="model_fetch">从上游拉取模型</string>
     <string name="model_add_by_hand">手动添加模型名</string>
     <string name="model_add_model">添加模型</string>
-    <string name="model_list_hint">在此管理模型列表和上下文上限；使用的模型在输入框旁选择。</string>
+    <string name="model_list_hint">保存后，可在聊天输入框下方选择列表中的模型。</string>
     <string name="model_context_limit">上下文上限（tokens）</string>
     <string name="model_context_default">默认 %1$s</string>
     <string name="model_context_default_compacts">默认 %1$s · 80%% 自动压缩</string>

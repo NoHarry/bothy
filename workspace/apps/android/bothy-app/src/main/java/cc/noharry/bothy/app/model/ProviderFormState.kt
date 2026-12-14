@@ -34,6 +34,9 @@ internal class ProviderFormState(
     var pendingModel by mutableStateOf("")
     var modelOptions by mutableStateOf(normalizeProviderModels(initial.modelOptions + listOf(initial.model)))
         private set
+    private var curated = false
+    var upstream by mutableStateOf<UpstreamModelSelection?>(null)
+        private set
     var baseUrl by mutableStateOf(initial.baseUrl)
 
     /**
@@ -78,7 +81,7 @@ internal class ProviderFormState(
 
     /** The server's settings for [models], each taken once. */
     fun applySettings(models: List<ModelSettingsView>) {
-        models.filter { loaded.add(it.model) }.forEach { settings ->
+        models.filter { it.model in windowInputs && loaded.add(it.model) }.forEach { settings ->
             windowInputs[settings.model] = settings.windowOverride?.toString().orEmpty()
             imageInputs[settings.model] = settings.imageInput
             defaultWindows[settings.model] = settings.defaultWindow
@@ -111,7 +114,7 @@ internal class ProviderFormState(
         useEndpoint(at.endpoint, at.baseUrl, at.region)
         model = view.defaultModel
         loaded.clear()
-        showModels(normalizeProviderModels(view.models + view.defaultModel), replace = true)
+        showModels(normalizeProviderModels(view.models + view.defaultModel))
     }
 
     /** The chosen service's endpoint in [region], of the endpoint kind in use where it has one there. */
@@ -128,7 +131,7 @@ internal class ProviderFormState(
         filledLabel = ""
         useEndpoint(ProviderEndpoint.defaultFor(ModelProvider.OPENAI), "", "")
         model = ""
-        showModels(emptyList(), replace = true)
+        showModels(emptyList())
     }
 
     /** [view] as the service a saved profile is on, as the server found it: its region, and endpoints to follow; nothing filled in. */
@@ -173,28 +176,47 @@ internal class ProviderFormState(
         showModels(normalizeProviderModels(modelOptions + models))
     }
 
-    /**
-     * 从上游拉取模型 replaces the list with what the service lists now (owner 2026-10-19: 新模型没有拉下来覆盖旧的列表; it
-     * used to be merged in, so a retired model stayed). A selected model the service no longer lists is unselected, so
-     * the composer asks again instead of keeping it; that model is returned. An empty answer keeps the list.
-     */
-    fun useFetchedModels(fetched: List<String>): String? {
+    /** Only a confirmed selection replaces the list. An empty response leaves the form alone. */
+    fun offerFetchedModels(fetched: List<String>) {
         val models = normalizeProviderModels(fetched)
-        if (models.isEmpty()) return null
-        showModels(models)
-        return model.takeIf { it.isNotBlank() && it !in models }?.also { model = "" }
+        upstream = if (models.isEmpty()) null else UpstreamModelSelection(models, modelOptions + model)
     }
 
-    /** [models] as the list; [replace] also drops what was typed for models no longer on it. */
-    private fun showModels(models: List<String>, replace: Boolean = false) {
+    fun dismissFetchedModels() { upstream = null }
+
+    fun confirmFetchedModels() {
+        val selection = upstream ?: return
+        keepModels(selection.models.filter { it in selection.checked })
+        upstream = null
+    }
+
+    fun removeModel(id: String) = keepModels(modelOptions - id)
+
+    private fun keepModels(models: List<String>) {
+        curated = true
+        showModels(models)
+        if (model !in models) model = models.firstOrNull().orEmpty()
+    }
+
+    /** Include an unfinished manual addition before resolving the model to save. */
+    fun prepareSave() {
+        addPendingModel()
+        if (model !in modelOptions) model = modelOptions.firstOrNull().orEmpty()
+    }
+
+    private fun showModels(models: List<String>) {
+        val kept = models.toSet()
+        loaded.retainAll(kept)
+        listOf(windowInputs, outputInputs, imageInputs, defaultWindows, defaultOutputs, maxOutputs).forEach { fields ->
+            fields.keys.filterNot { it in kept }.forEach { fields.remove(it) }
+        }
         modelOptions = models
-        if (replace) listOf(windowInputs, outputInputs).forEach { inputs -> inputs.keys.filter { it !in models }.forEach { inputs.remove(it) } }
         models.forEach { if (it !in windowInputs) windowInputs[it] = "" }
         models.forEach { if (it !in imageInputs) imageInputs[it] = true }
     }
 
     fun syncModelOptions(initial: ProviderDraft) {
-        if (provider == initial.provider && apiKey == initial.apiKey && baseUrl == initial.baseUrl) addModels(initial.modelOptions)
+        if (!curated && provider == initial.provider && apiKey == initial.apiKey && baseUrl == initial.baseUrl) addModels(initial.modelOptions)
     }
 
     fun canSave(isNew: Boolean): Boolean = baseUrl.isNotBlank() && (!isNew || label.isNotBlank()) &&
@@ -204,7 +226,7 @@ internal class ProviderFormState(
         ProviderDraft(initial.id, label, provider, endpoint, apiKey, model, baseUrl, initial.canDelete,
             normalizeProviderModels(modelOptions + listOf(pendingModel)), hasSavedKey, service)
 
-    /** The new profile as filled in, to create: with the chosen service's default model selected, none for Custom. */
+    /** The new profile as filled in, including its selected model. */
     fun createParams(): ProviderCreateParams = ProviderCreateParams(label.trim(), provider, endpoint, apiKey.trim(), model.trim(), baseUrl.trim())
 
     fun connectionIdentity(): List<Any> = listOf(provider, endpoint, apiKey, baseUrl)

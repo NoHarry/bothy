@@ -100,15 +100,16 @@ internal class RecordedActions {
     val created = mutableListOf<ProviderCreateParams>()
     val savedModels = mutableListOf<Pair<ProviderEditState, List<String>>>()
     val savedConnections = mutableListOf<String>()
+    var fetchedModels = emptyList<String>()
 
     val actions = ConsoleActions(
         submit = {}, steer = {}, approveConfirmation = {}, denyConfirmation = {}, selectConfirmationMode = {}, stop = {},
         newSession = {}, selectSession = {}, deleteSession = {}, clearRuntimeData = {}, selectProvider = {}, selectProfile = {},
-        setManualProfileEnabled = {}, selectModel = {}, selectVariant = {}, toggleStream = {}, selectBackend = {}, reloadConfig = {},
+        setManualProfileEnabled = {}, selectModel = { _, _ -> }, selectVariant = {}, toggleStream = {}, selectBackend = {}, reloadConfig = {},
         saveConfig = { _, _, _, baseUrl, _, done -> savedConnections += baseUrl; done(null) },
         saveNewProfile = { params, saved -> created += params; saved("manual-created") },
         deleteProfile = {},
-        fetchModels = { _, _, _, _, _, _, _ -> },
+        fetchModels = { _, _, _, _, _, _, done -> done(Result.success(fetchedModels)) },
         saveProviderModels = { editor, models -> savedModels += editor to models },
         toggleItem = {}, setMcpProviderEnabled = { _, _ -> }, setA2aProfileEnabled = { _, _ -> },
         saveA2aProfile = { _, _ -> }, deleteA2aProfile = {}, pickSafWorkspace = {}, clearSafWorkspace = {}, openOverlay = {},

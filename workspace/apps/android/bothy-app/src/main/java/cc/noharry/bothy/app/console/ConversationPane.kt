@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -318,16 +319,14 @@ private fun ConversationStatus(state: ServerState) {
 }
 
 @Composable
-private fun ModelMenu(editor: ProviderEditState, actions: ConsoleActions, modifier: Modifier = Modifier) {
+internal fun ModelMenu(editor: ProviderEditState, actions: ConsoleActions, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
-    val options = editor.modelOptions.ifEmpty { listOf(editor.model).filter { it.isNotBlank() } }
-    val selected = editor.model
     Box(modifier.widthIn(max = MODEL_BUTTON_MAX_WIDTH), contentAlignment = Alignment.BottomEnd) {
         SelectorChip(
-            label = selected.ifBlank { stringResource(R.string.console_choose_model) },
+            label = editor.model.ifBlank { stringResource(R.string.console_choose_model) },
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = selected.isBlank(),
+            placeholder = editor.model.isBlank(),
         )
         PopupMenu(
             expanded = expanded,
@@ -335,21 +334,26 @@ private fun ModelMenu(editor: ProviderEditState, actions: ConsoleActions, modifi
             minWidth = MODEL_MENU_MIN_WIDTH,
             maxWidth = MODEL_MENU_MAX_WIDTH,
         ) {
-            PopupSectionLabel(stringResource(R.string.console_model))
-            if (options.isEmpty()) {
+            val groups = remember(editor) { composerModelGroups(editor) }
+            if (groups.size <= 1) PopupSectionLabel(stringResource(R.string.console_model))
+            if (groups.isEmpty()) {
                 PopupMenuItem(
                     label = stringResource(R.string.console_no_models),
                     selected = false,
                     onClick = { expanded = false },
                 )
-            } else {
-                options.forEach { model ->
+            }
+            groups.forEach { group ->
+                if (groups.size > 1) PopupSectionLabel(group.label)
+                group.models.forEach { model ->
+                    val chosen = group.isSelected(editor, model)
                     PopupMenuItem(
                         label = model,
-                        selected = model == selected,
+                        selected = chosen,
+                        modifier = Modifier.semantics { selected = chosen },
                         onClick = {
                             expanded = false
-                            actions.selectModel(model)
+                            actions.selectModel(group.profileId, model)
                         },
                     )
                 }

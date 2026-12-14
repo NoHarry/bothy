@@ -135,6 +135,7 @@ Bothy 本身的界面是一个类似 Codex 的开发者控制台。对话区列�
 ### 还有这些
 
 - **自带模型**：任何 OpenAI 或 Anthropic 兼容的服务，在 App 里配置；服务支持时可用流式、思考、服务端联网搜索和提示缓存。
+  点输入框下方的模型名，即可从所有已就绪的服务中选择模型。在服务设置里拉取模型，按 ID 搜索并勾选要显示的模型，应用选择后保存。也可以逐个添加或移除模型。
 - **设备上的模型**：内置的「本机模型」服务用 llama.cpp 在骁龙 NPU 上跑小模型，NPU 用不了时退回 CPU，对话不出设备。模型不随 App 安装，在设置里点哪个下哪个：Google Gemma 4 E4B（QAT Q4_0，5.2 GB）、阿里通义千问 Qwen3 4B Instruct 2507（Q4_0，2.4 GB）、面壁智能 MiniCPM5 2B（Q8_0，2.7 GB，开思考），都是 Apache-2.0。在 8 Elite Gen 5 平板上，模型加载后一轮几秒；它们比云端模型更常反问，能办的事也少一些。
 - **接入公网上的 MCP**：「连接应用」里预置了现成的远程 MCP。公开服务点一下就能连，不需要 key：Kiwi.com 机票搜索、DeepWiki（GitHub 仓库问答）、Hugging Face Hub、Context7（开发文档）。需要 key 的填你自己的：高德地图、滴滴出行、麦当劳、瑞幸咖啡、腾讯文档。其他 Streamable HTTP 的 MCP 服务也可以按地址添加。
 - **skill 和子 agent**：多日旅行规划会分派交通、住宿、每日行程三个子 agent，汇总成一张行程卡片；何时委派由主 agent 决定。
@@ -177,14 +178,14 @@ Bothy 本身的界面是一个类似 Codex 的开发者控制台。对话区列�
 
 向 Bothy 的本地 A2A 服务（`http://127.0.0.1:8766/a2a`）发送任务时，在控制台打开**设置 → 连接 → A2A**，手机上打开**设置 → 连接器与 A2A → A2A**，显示并复制接收请求的访问令牌，通过 `Authorization: Bearer <token>` 请求头发送。不带令牌的请求会返回 401。
 
-Bothy 默认使用 Maven Central 上的 Android Agent Runtime 0.6.1（`gradle.properties` 的 `agentRuntimeVersion`）。如需使用 SDK 源码构建，给 Gradle 传入 `-PagentRuntimeDir=<SDK目录>`。
+跨服务模型选择需要支持 `ProviderProfileOption.models` 和 `ready` 的 Android Agent Runtime。在 `gradle.properties` 指定的版本支持这两个字段前，给 Gradle 传入 `-PagentRuntimeDir=<SDK目录>` 使用 SDK 源码构建。
 
 对话统一存到 `no_backup/app-server/log.db`。从 0.5 及更早版本升级会一次性清理旧对话、旧计划、旧 A2A 委托、旧用量与旧诊断目录，并保留设置与个人记忆 `files/user-memory/`。豆包纯闲聊仅在触发 `ask_xiaobo` 时携带近几轮上下文一并记录，语音事实也不再写入 `log.db`。陪聊功能已移除。见[迁移指南](docs/design/log-as-source-migration.md)。
 
 ```bash
 git clone https://github.com/NoHarry/bothy.git
 cd bothy/workspace/apps/android
-./gradlew :bothy-app:assembleDebug
+./gradlew :bothy-app:assembleDebug -PagentRuntimeDir=/path/to/android-agent-runtime
 ./gradlew :bothy-playground:assembleDebug   # 可选：给 Bothy 操作的车和家
 ```
 

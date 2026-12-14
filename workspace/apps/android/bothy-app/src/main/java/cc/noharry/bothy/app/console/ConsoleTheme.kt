@@ -308,7 +308,7 @@ internal data class ConsoleActions(
     val selectProvider: (ModelProvider) -> Unit,
     val selectProfile: (String) -> Unit,
     val setManualProfileEnabled: (Boolean) -> Unit,
-    val selectModel: (String) -> Unit,
+    val selectModel: (profileId: String, model: String) -> Unit,
     val selectVariant: (String) -> Unit,
     val toggleStream: () -> Unit,
     val selectBackend: (Boolean) -> Unit,

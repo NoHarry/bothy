@@ -201,6 +201,8 @@ passenger seat heating already off, sets the ambient light warm and checks the d
 
 - **Bring your own model**: any OpenAI- or Anthropic-compatible endpoint, configured in the app; streaming, thinking,
   server-side web search and prompt caching where the provider offers them.
+  Tap the model below the message box to choose from all ready providers. In a provider's settings, fetch models,
+  search by ID and check the ones to show. Apply the selection and save. You can also add or remove individual IDs.
 - **A model on the device**: the built-in **On-device model** service runs a small model with llama.cpp on the
   Snapdragon NPU, falling back to the CPU, so nothing leaves the device. None ships with the app; Settings downloads the
   ones you pick: Google's Gemma 4 E4B (QAT Q4_0, 5.2 GB), Alibaba's Qwen3 4B Instruct 2507 (Q4_0, 2.4 GB) or ModelBest's MiniCPM5 2B
@@ -271,8 +273,8 @@ works only when both apps are signed with the same key (see [Running the demo](#
 
 To send tasks to Bothy's local A2A server (`http://127.0.0.1:8766/a2a`), open **Settings → Connections → A2A** in the console, or **Settings → Connectors and A2A → A2A** on the phone. Show and copy the incoming access token, then send it as the `Authorization: Bearer <token>` request header. Requests without the token return 401.
 
-Bothy uses Android Agent Runtime 0.6.1 from Maven Central (`agentRuntimeVersion` in `gradle.properties`). To build with
-an SDK source checkout, pass `-PagentRuntimeDir=<sdk-checkout>` to Gradle.
+The cross-provider model picker needs an Android Agent Runtime checkout with `ProviderProfileOption.models` and
+`ready`. Pass `-PagentRuntimeDir=<sdk-checkout>` to Gradle until the version pinned in `gradle.properties` includes them.
 
 Bothy stores conversations in `no_backup/app-server/log.db`. Upgrading from a version before 0.6 clears old conversations,
 plans, A2A delegations, usage and diagnostic files and preserves settings and `files/user-memory/`. Doubao-only small talk
@@ -282,7 +284,7 @@ stays out of `log.db` unless `ask_xiaobo` runs. The small-talk companion is remo
 ```bash
 git clone https://github.com/NoHarry/bothy.git
 cd bothy/workspace/apps/android
-./gradlew :bothy-app:assembleDebug
+./gradlew :bothy-app:assembleDebug -PagentRuntimeDir=/path/to/android-agent-runtime
 ./gradlew :bothy-playground:assembleDebug   # optional: the car and home to drive
 ```
 

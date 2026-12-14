@@ -30,6 +30,7 @@ import cc.noharry.agent.appserver.protocol.text
 import cc.noharry.bothy.app.a2a.A2aClientActions
 import cc.noharry.bothy.app.finding
 import cc.noharry.bothy.app.frontend.FrontEndClient
+import cc.noharry.bothy.app.frontend.ServerSender
 import cc.noharry.bothy.app.words
 import cc.noharry.bothy.protocol.VoiceRequests
 
@@ -61,7 +62,7 @@ internal fun consoleActions(
     selectProvider = { provider -> server.send(SettingsRequests.MODEL_SELECT, ModelSelectParams(provider = provider)) },
     selectProfile = { id -> server.send(SettingsRequests.MODEL_SELECT, ModelSelectParams(profileId = id)) },
     setManualProfileEnabled = { on -> server.send(SettingsRequests.MODEL_SELECT, ModelSelectParams(manualProfileEnabled = on)) },
-    selectModel = { model -> server.send(SettingsRequests.MODEL_SELECT, ModelSelectParams(model = model)) },
+    selectModel = server::selectProfileModel,
     selectVariant = { variant -> server.send(SettingsRequests.MODEL_SELECT, ModelSelectParams(variant = variant)) },
     toggleStream = { server.send(SettingsRequests.RUN_SET, RunSettingsParams(toggleStream = true)) },
     selectBackend = { simulated -> server.send(SettingsRequests.RUN_SET, RunSettingsParams(simulatedBackend = simulated)) },
@@ -107,6 +108,10 @@ internal fun consoleActions(
         loadRun = { runId -> server.send(SettingsRequests.TRAJECTORY_LOAD_RUN, IdParams(runId)) },
     ),
 )
+
+internal fun ServerSender.selectProfileModel(profileId: String, model: String) {
+    send(SettingsRequests.MODEL_SELECT, ModelSelectParams(profileId = profileId.ifBlank { null }, model = model))
+}
 
 /** Client mode's buttons as requests: what is typed here is sent as typed on the console. */
 internal fun consoleA2aActions(server: FrontEndClient, openOverlay: () -> Unit): A2aClientActions = A2aClientActions(

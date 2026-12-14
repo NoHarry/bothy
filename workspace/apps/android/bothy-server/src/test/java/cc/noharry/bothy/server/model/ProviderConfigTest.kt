@@ -51,6 +51,10 @@ class ProviderConfigTest {
         assertEquals("openai-chat-options", byId.getValue("deepseek-api").searchCapability)
         assertEquals("anthropic-server-tool", byId.getValue("deepseek-anthropic").searchCapability)
         assertEquals("none", byId.getValue("no-hosted-search").searchCapability)
+        assertEquals("https://ollama.com/v1", byId.getValue("ollama-api").baseUrl)
+        assertEquals("https://ollama.com/v1", byId.getValue("ollama-anthropic").baseUrl)
+        assertEquals("none", byId.getValue("ollama-api").searchCapability)
+        assertEquals("none", byId.getValue("ollama-anthropic").searchCapability)
     }
 
     @Test

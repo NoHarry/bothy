@@ -3,7 +3,7 @@
 <resources>
     <!-- A service (provider profile) -->
     <string name="model_add_service">Add service</string>
-    <string name="model_saved_choose_model">Saved. Choose the model to use beside the message box.</string>
+    <string name="model_saved_choose_model">Saved. Choose a model below the message box.</string>
     <string name="model_service_name">Service name</string>
     <string name="model_provider">Provider</string>
     <string name="model_provider_choose">Choose a provider</string>
@@ -42,21 +42,21 @@
     <!-- The model list -->
     <string name="model_models_count">Models · %1$d</string>
     <string name="model_fetch_empty">The service listed no models. The list is kept, and you can still add models by hand.</string>
-    <plurals name="model_fetched_unselected">
-        <item quantity="one">Fetched %1$d model and replaced the list. The service no longer offers %2$s, which was chosen; after saving, choose a model again beside the message box.</item>
-        <item quantity="other">Fetched %1$d models and replaced the list. The service no longer offers %2$s, which was chosen; after saving, choose a model again beside the message box.</item>
-    </plurals>
-    <plurals name="model_fetched">
-        <item quantity="one">Fetched %1$d model and replaced the list; after saving, choose it beside the message box.</item>
-        <item quantity="other">Fetched %1$d models and replaced the list; after saving, choose one beside the message box.</item>
-    </plurals>
+    <string name="model_pick_title">Choose models</string>
+    <string name="model_pick_search">Search model IDs</string>
+    <string name="model_pick_count">%1$d selected</string>
+    <string name="model_pick_all">Select all shown</string>
+    <string name="model_pick_clear">Clear selection</string>
+    <string name="model_pick_no_matches">No matching models</string>
+    <string name="model_pick_apply">Apply selection</string>
+    <string name="model_remove">Remove %1$s from the model list</string>
     <string name="model_fetch_failed">Couldn\'t fetch models. The list is kept, and you can still add models by hand.</string>
     <string name="model_fetch_connection_changed">The connection changed; fetch the models again.</string>
     <string name="model_fetching">Fetching…</string>
     <string name="model_fetch">Fetch models from the service</string>
     <string name="model_add_by_hand">Add a model name by hand</string>
     <string name="model_add_model">Add model</string>
-    <string name="model_list_hint">Manage the model list and context limits here; choose the model to use beside the message box.</string>
+    <string name="model_list_hint">Save the models you want to see in the chat picker.</string>
     <string name="model_context_limit">Context limit (tokens)</string>
     <string name="model_context_default">Default %1$s</string>
     <string name="model_context_default_compacts">Default %1$s · compacts at 80%%</string>

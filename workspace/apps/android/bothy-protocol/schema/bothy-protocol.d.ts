@@ -1295,6 +1295,8 @@ export interface ProviderProfileOption {
   model: string;
   selected: boolean;
   canDelete: boolean;
+  models?: Array<string>;
+  ready?: boolean;
 }
 
 export interface ProviderSaveParams {

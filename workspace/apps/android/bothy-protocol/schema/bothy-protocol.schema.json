@@ -6614,6 +6614,15 @@
         },
         "canDelete": {
           "type": "boolean"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ready": {
+          "type": "boolean"
         }
       },
       "required": [

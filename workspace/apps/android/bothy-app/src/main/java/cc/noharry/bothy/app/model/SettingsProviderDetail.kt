@@ -11,8 +11,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -72,6 +76,7 @@ internal fun ProviderDetail(
     LaunchedEffect(initial.id, initial.modelOptions) { form.syncModelOptions(initial) }
     ServiceChoiceEffect(form, services, isNew)
     ModelSettingsEffect(form, initial, isNew)
+    form.upstream?.let { UpstreamModelPicker(it, form::confirmFetchedModels, form::dismissFetchedModels) }
     var notice by remember(initial.id) { mutableStateOf("") }
     Column(modifier.fillMaxSize()) {
         Text(
@@ -93,7 +98,7 @@ internal fun ProviderDetail(
         if (notice.isNotBlank()) Text(notice, style = ConsoleType.meta, color = ConsoleColors.accent)
         HorizontalDivider(color = ConsoleColors.borderSubtle)
         ProviderDetailActions(form.toDraft(initial), actions, isNew, form.service != null && form.canSave(isNew), onDone) {
-            form.addPendingModel()
+            form.prepareSave()
             val draft = form.toDraft(initial)
             saveProviderConnection(form, draft, actions, isNew, refused = { notice = resources.words(it) }) { id ->
                 val editor = draft.toEditor().copy(profileId = id)
@@ -234,17 +239,12 @@ private fun ProviderModelFields(form: ProviderFormState, actions: ConsoleActions
     }
 }
 
-/** The fetched list taken into [form], in words: how many, the selected model it dropped, or why none came. */
+/** A successful fetch opens a picker. A failed or empty one leaves the existing list intact. */
 private fun android.content.res.Resources.fetchedWords(form: ProviderFormState, result: Result<List<String>>): String =
     result.fold(
         onSuccess = { fetched ->
-            val unselected = form.useFetchedModels(fetched)
-            val count = form.modelOptions.size
-            when {
-                fetched.none { it.isNotBlank() } -> getString(R.string.model_fetch_empty)
-                unselected != null -> getQuantityString(R.plurals.model_fetched_unselected, count, count, unselected)
-                else -> getQuantityString(R.plurals.model_fetched, count, count)
-            }
+            form.offerFetchedModels(fetched)
+            if (form.upstream == null) getString(R.string.model_fetch_empty) else ""
         },
         onFailure = { failed -> (failed as? JsonRpcException)?.finding()?.let { this.words(it) } ?: getString(R.string.model_fetch_failed) },
     )
@@ -262,6 +262,9 @@ private fun ProviderModelRow(form: ProviderFormState, model: String) {
                 Text(model, modifier = Modifier.weight(1f), style = ConsoleType.body, color = ConsoleColors.text)
                 if (width >= MODEL_ROW_ONE_LINE) ModelLimitFields(form, model, fill = false)
                 ModelImageInputSwitch(form, model)
+                IconButton(onClick = { form.removeModel(model) }) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.model_remove, model), tint = ConsoleColors.muted)
+                }
             }
             when {
                 width >= MODEL_ROW_ONE_LINE -> Unit
@@ -462,7 +465,7 @@ internal fun ProviderDraft.toEditor(): ProviderEditState = ProviderEditState(
 internal fun formatTokens(tokens: Long): String = NumberFormat.getIntegerInstance(Locale.US).format(tokens)
 
 /** Wide enough for a model's name, both limits and its image switch on one line. */
-private val MODEL_ROW_ONE_LINE = 760.dp
+private val MODEL_ROW_ONE_LINE = 820.dp
 
 /** Wide enough for the two limits side by side under the model's name. */
 private val MODEL_LIMITS_SIDE_BY_SIDE = 480.dp

@@ -69,4 +69,33 @@ class McpHttpServerTest {
         assertFalse(McpHttpServer.isLocalOrigin("http://localhost.evil.example"))
         assertTrue(send("GET", "/").second.contains("/cabin/mcp"))
     }
+
+    @Test
+    fun benchControlExposesStateAndResetsWithOptionalPatch() {
+        val benchServer = McpHttpServer(0, playgroundEndpoints(store), bench = BenchControl(store)).also { it.start() }
+        try {
+            fun call(method: String, path: String, body: String? = null): Pair<Int, String> {
+                val conn = URL("http://127.0.0.1:${benchServer.boundPort}$path").openConnection() as HttpURLConnection
+                conn.requestMethod = method
+                conn.setRequestProperty("Content-Type", "application/json")
+                if (body != null) {
+                    conn.doOutput = true
+                    conn.outputStream.use { it.write(body.toByteArray()) }
+                }
+                val code = conn.responseCode
+                val text = (if (code < 400) conn.inputStream else conn.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
+                return code to text
+            }
+            val (s1, b1) = call("GET", "/bench/state")
+            assertEquals(200, s1)
+            assertTrue(b1.contains("\"user_at\":\"cabin\""))
+            val (s2, b2) = call("POST", "/bench/reset", """{"user_at":"home","home":{"rooms":{"living":{"light":{"on":true}}}}}""")
+            assertEquals(200, s2)
+            assertTrue(b2.contains("\"user_at\":\"home\""))
+            assertTrue(store.read().home.room(cc.noharry.bothy.playground.home.Room.LIVING).light.on)
+            assertEquals(400, call("POST", "/bench/reset", "not-json").first)
+        } finally {
+            benchServer.close()
+        }
+    }
 }
