@@ -1,6 +1,8 @@
 package cc.noharry.agent.appserver.plans
 import cc.noharry.agent.appserver.console.singleLine
+import cc.noharry.agent.appserver.protocol.CalendarDate
 import cc.noharry.agent.appserver.protocol.DEFAULT_WATCH_POLL_MS
+import cc.noharry.agent.appserver.protocol.UtcOffset
 import cc.noharry.agent.appserver.tools.sensitiveIn
 import cc.noharry.agent.appserver.protocol.Plan
 import cc.noharry.agent.appserver.protocol.PlanAction
@@ -31,12 +33,17 @@ internal fun PlanTrigger.repeats(): Boolean = when (this) {
     else -> this is PlanTrigger.Repeat
 }
 
+/** [this] zone's UTC offset at [epochMillis], for KMP protocol helpers. */
+internal fun ZoneId.utcOffsetAt(epochMillis: Long): UtcOffset =
+    UtcOffset(rules.getOffset(Instant.ofEpochMilli(epochMillis)).totalSeconds)
+
 /** The latest occurrence of [repeat] at or before [now], or null when none is within a week. */
 internal fun lastRepeat(repeat: PlanTrigger.Repeat, now: Long, zone: ZoneId): Long? {
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val offset = zone.utcOffsetAt(now)
     return (0L..WEEK_DAYS).asSequence().map(today::minusDays)
         .filter { it.dayOfWeek.value in repeat.days }
-        .map { repeatAt(repeat, it, zone) }
+        .map { repeatAt(repeat, CalendarDate(it.year, it.monthValue, it.dayOfMonth), offset) }
         .firstOrNull { it <= now }
 }
 

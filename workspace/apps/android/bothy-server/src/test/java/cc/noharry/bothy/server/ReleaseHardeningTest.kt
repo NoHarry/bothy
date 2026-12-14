@@ -13,7 +13,8 @@ class ReleaseHardeningTest {
         val buildFile = File("build.gradle.kts").readText()
         val appBuild = File("../bothy-app/build.gradle.kts").readText()
 
-        assertTrue(buildFile.contains("agent-runtime-android"))
+        assertTrue(buildFile.contains("cc.noharry:agent-runtime"))
+        assertFalse(buildFile.contains("agent-runtime-android"))
         assertTrue(buildFile.contains("sourceCompatibility = JavaVersion.VERSION_17"))
         assertTrue(appBuild.contains("release"))
         assertTrue(appBuild.contains("isMinifyEnabled = false"))

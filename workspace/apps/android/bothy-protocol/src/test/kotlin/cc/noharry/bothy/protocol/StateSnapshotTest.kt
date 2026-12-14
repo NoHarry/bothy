@@ -73,7 +73,6 @@ import cc.noharry.agent.appserver.protocol.view.OfferOption
 import cc.noharry.agent.appserver.protocol.view.SliderOffer
 import cc.noharry.agent.appserver.protocol.view.SwitchOffer
 import cc.noharry.agent.appserver.protocol.view.WidgetCard
-import java.net.URI
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -169,7 +168,7 @@ class StateSnapshotTest {
             tokenUsage = TokenUsageState(requestCount = 1, inputTokens = 1200, totalTokens = 1300),
             mcpProviders = listOf(McpProviderState("m", "Cabin", true, McpServer("m", "Cabin", McpServerKind.HTTP, true, "http://127.0.0.1:8790"))),
             a2aClients = A2aModuleState(
-                profiles = listOf(A2aProfile("a", "NAS", "direct", URI("https://nas.invalid/a2a"), true, false)),
+                profiles = listOf(A2aProfile("a", "NAS", "direct", "https://nas.invalid/a2a", true, false)),
                 enabledProfileIds = setOf("a"),
             ),
             currentRequest = CurrentRequest("req-1", "去世界之窗"),

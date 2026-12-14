@@ -280,6 +280,7 @@ export interface ClientCapabilities {
   trajectory?: boolean;
   presentation?: boolean;
   state?: boolean;
+  interactions?: boolean;
 }
 
 export interface ClientInfo {
@@ -648,6 +649,66 @@ export interface InitializeResult {
   protocolVersion: number;
   serverInfo: ServerInfo;
   snapshot: ServerSnapshot;
+}
+
+export type InteractionDecision = "accept" | "decline" | "cancel";
+
+export type InteractionFieldKind = "string" | "integer" | "number" | "boolean" | "enum";
+
+export interface InteractionFieldSpec {
+  name: string;
+  kind: InteractionFieldKind;
+  title?: string;
+  description?: string;
+  required?: boolean;
+  defaultValue?: unknown | null;
+  options?: Array<string>;
+  optionLabels?: Record<string, string>;
+  format?: string | null;
+  minLength?: number | null;
+  maxLength?: number | null;
+  minimum?: number | null;
+  maximum?: number | null;
+  sensitive?: boolean;
+}
+
+export type InteractionMode = "form" | "url";
+
+export interface InteractionRequest {
+  interactionId: string;
+  threadId: string;
+  turnId?: string | null;
+  mode?: InteractionMode;
+  message: string;
+  title?: string;
+  fields?: Array<InteractionFieldSpec>;
+  url?: string | null;
+  source?: string;
+  createdAtEpochMillis?: number;
+  expiresAtEpochMillis?: number | null;
+}
+
+export interface InteractionRequestedNotification {
+  request: InteractionRequest;
+}
+
+export interface InteractionResolvedNotification {
+  interactionId: string;
+  threadId: string;
+  decision: InteractionDecision;
+  resolvedAtEpochMillis?: number | null;
+  reason?: string | null;
+}
+
+export interface InteractionRespondParams {
+  interactionId: string;
+  response: InteractionResponse;
+}
+
+export interface InteractionResponse {
+  decision: InteractionDecision;
+  values?: Record<string, unknown>;
+  reason?: string | null;
 }
 
 export interface ItemChanged {
@@ -2187,6 +2248,7 @@ export interface ClientRequests {
   "turn/steer": { params: TurnSteerParams; result: Empty };
   "turn/interrupt": { params: TurnInterruptParams; result: Empty };
   "approval/respond": { params: ApprovalRespondParams; result: Empty };
+  "interaction/respond": { params: InteractionRespondParams; result: Empty };
   "tools/setBasic": { params: NameEnabledParams; result: Empty };
   "tools/setAndroidUse": { params: FlagParams; result: Empty };
   "skills/set": { params: EnabledParams; result: Empty };
@@ -2353,6 +2415,8 @@ export interface ServerNotifications {
   "item/moved": { params: ItemMoved };
   "state/changed": { params: StateChanged };
   "approval/resolved": { params: ApprovalResolved };
+  "interaction/requested": { params: InteractionRequestedNotification };
+  "interaction/resolved": { params: InteractionResolvedNotification };
   "presentation/planDue": { params: PlanNoticeEntry };
   "presentation/planRan": { params: PlanRanParams };
   "androidUse/reveal": { params: Empty };

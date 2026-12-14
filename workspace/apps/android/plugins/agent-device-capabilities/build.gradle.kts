@@ -18,7 +18,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        minSdk = 23
+        minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
     }
@@ -50,13 +50,13 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().matching { 
 dependencies {
     val runtimeVersion = providers.gradleProperty("agentRuntimeVersion").get()
     api("cc.noharry:agent-api:$runtimeVersion")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     // The plugin's, compiled against and never carried: an app that wants it on the server has the server itself.
     compileOnly("cc.noharry:agent-app-server:$runtimeVersion")
 
     testImplementation("cc.noharry:agent-app-server:$runtimeVersion")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("org.robolectric:robolectric:4.12.2")
     // The app server keeps conversations in SQLite: under Robolectric, a JVM, through the JDBC driver.
     testRuntimeOnly("org.xerial:sqlite-jdbc:3.50.3.0")

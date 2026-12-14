@@ -59,38 +59,106 @@ def sample_device_pss_kb(serial: str | None, package: str = BOTHY_PACKAGE) -> in
     return sample_device_mem_kb(serial, package)[0]
 
 
-def _compact_pulled_log_db(db_path: Path, thread_id: str) -> None:
+def _dir_size_bytes(path: Path) -> int:
+    if not path.is_dir():
+        return 0
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+
+
+def _sha_hex(raw: Any) -> str | None:
+    if isinstance(raw, (bytes, bytearray, memoryview)):
+        return bytes(raw).hex().lower()
+    if isinstance(raw, str) and raw:
+        return raw.lower()
+    return None
+
+
+def _prune_cas_blobs_dir(blobs_dir: Path, keep_shas: set[str]) -> None:
+    if not blobs_dir.is_dir():
+        return
+    for entry in list(blobs_dir.rglob("*")):
+        if not entry.is_file():
+            continue
+        name = entry.name.lower()
+        rel = entry.relative_to(blobs_dir)
+        is_kept = len(rel.parts) == 2 and name in keep_shas and rel.parts[0].lower() == name[:2]
+        if not is_kept:
+            entry.unlink(missing_ok=True)
+    for directory in sorted((p for p in blobs_dir.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+
+
+def prune_sample_log_db(db_path: Path, thread_id: str) -> bool:
+    """Prune unrelated threads and unreferenced blobs (Format 4 CAS + legacy v1) from a pulled log.db copy."""
+    if not db_path.is_file():
+        return False
+    keep_shas: set[str] | None = None
+    conn = sqlite3.connect(str(db_path))
+    try:
+        row = conn.execute("SELECT log FROM logs WHERE thread = ? ORDER BY log DESC LIMIT 1", (thread_id,)).fetchone()
+        if row is None:
+            return False
+        keep_log = int(row[0])
+        lo = keep_log << 40
+        hi = (keep_log + 1) << 40
+        user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        conn.execute("PRAGMA journal_mode=DELETE")
+        conn.execute("DELETE FROM records WHERE id < ? OR id >= ?", (lo, hi))
+        conn.execute("DELETE FROM logs WHERE log != ?", (keep_log,))
+        if "snapshots" in tables:
+            conn.execute("DELETE FROM snapshots WHERE log != ?", (keep_log,))
+        if "indexes" in tables:
+            conn.execute("DELETE FROM indexes WHERE log != ?", (keep_log,))
+        if user_version >= 2:
+            if "blob_refs" in tables:
+                conn.execute("DELETE FROM blob_refs WHERE log != ?", (keep_log,))
+            if "blob_objects" in tables:
+                if "blob_refs" in tables:
+                    conn.execute("DELETE FROM blob_objects WHERE sha256 NOT IN (SELECT sha256 FROM blob_refs)")
+                else:
+                    conn.execute("DELETE FROM blob_objects")
+            if "blob_gc" in tables:
+                conn.execute("DELETE FROM blob_gc")
+            keep_shas = set()
+            if "blob_refs" in tables:
+                for (raw_sha,) in conn.execute("SELECT DISTINCT sha256 FROM blob_refs").fetchall():
+                    digest = _sha_hex(raw_sha)
+                    if digest:
+                        keep_shas.add(digest)
+        else:
+            if "blob_refs" in tables:
+                conn.execute("DELETE FROM blob_refs WHERE log != ?", (keep_log,))
+            if "blobs" in tables:
+                if "blob_refs" in tables:
+                    conn.execute("DELETE FROM blobs WHERE sha256 NOT IN (SELECT sha256 FROM blob_refs)")
+                else:
+                    conn.execute("DELETE FROM blobs")
+        conn.commit()
+        conn.execute("VACUUM")
+    finally:
+        conn.close()
+    for suffix in ("-wal", "-shm"):
+        p = db_path.with_name(db_path.name + suffix)
+        if p.exists():
+            p.unlink(missing_ok=True)
+    if keep_shas is not None:
+        _prune_cas_blobs_dir(db_path.parent / "blobs", keep_shas)
+    return True
+
+
+def _compact_pulled_log_db(db_path: Path, thread_id: str, *, min_bytes: int = 4 * 1024 * 1024) -> None:
     """Prune unrelated threads and large unreferenced blobs from a per-sample pulled log.db copy."""
-    if not db_path.is_file() or db_path.stat().st_size < 4 * 1024 * 1024:
+    if not db_path.is_file():
+        return
+    total_bytes = db_path.stat().st_size + _dir_size_bytes(db_path.parent / "blobs")
+    if total_bytes < min_bytes:
         return
     try:
-        conn = sqlite3.connect(str(db_path))
-        try:
-            row = conn.execute("SELECT log FROM logs WHERE thread = ? ORDER BY log DESC LIMIT 1", (thread_id,)).fetchone()
-            if row is None:
-                return
-            keep_log = int(row[0])
-            lo = keep_log << 40
-            hi = (keep_log + 1) << 40
-            conn.execute("PRAGMA journal_mode=DELETE")
-            conn.execute("DELETE FROM records WHERE id < ? OR id >= ?", (lo, hi))
-            conn.execute("DELETE FROM logs WHERE log != ?", (keep_log,))
-            for tbl in ("snapshots", "blobs"):
-                exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)).fetchone()
-                if exists:
-                    if tbl == "snapshots":
-                        conn.execute("DELETE FROM snapshots WHERE log != ?", (keep_log,))
-                    else:
-                        conn.execute("DELETE FROM blob_refs WHERE log != ?", (keep_log,))
-                        conn.execute("DELETE FROM blobs WHERE sha256 NOT IN (SELECT sha256 FROM blob_refs)")
-            conn.commit()
-            conn.execute("VACUUM")
-        finally:
-            conn.close()
-        for suffix in ("-wal", "-shm"):
-            p = db_path.with_name(db_path.name + suffix)
-            if p.exists():
-                p.unlink(missing_ok=True)
+        prune_sample_log_db(db_path, thread_id)
     except Exception:
         pass
 

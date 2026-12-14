@@ -136,9 +136,11 @@ internal object VoiceFeature : AppServerPlugin {
         if (loadVoiceConfig(app).overlayWake) ServerLink.assistant.ensureRunning()
     }
 
-    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
-        android.util.Log.w("DebugVoice", "voice feature loop failed: ${error.javaClass.simpleName}")
-    })
+    private val main by lazy {
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("DebugVoice", "voice feature loop failed: ${error.javaClass.simpleName}")
+        })
+    }
 
     /**
      * The reply's loudness at the speaker, sampled while one plays: the overlay's light follows what is heard. A

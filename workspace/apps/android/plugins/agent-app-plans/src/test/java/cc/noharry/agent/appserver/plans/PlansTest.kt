@@ -101,7 +101,7 @@ class PlansTest {
     fun repeatsFindTheirNextAndLastOccurrence() {
         val weekdays = PlanTrigger.Repeat(480, setOf(1, 2, 3, 4, 5))
         // Friday 20:00 → Monday 08:00; Saturday noon looks back to Friday 08:00.
-        assertEquals(at("2026-10-19T08:00"), nextRepeat(weekdays, at("2026-10-16T20:00"), zone))
+        assertEquals(at("2026-10-19T08:00"), nextRepeat(weekdays, at("2026-10-16T20:00"), zone.utcOffsetAt(at("2026-10-16T20:00"))))
         assertEquals(at("2026-10-16T08:00"), lastRepeat(weekdays, at("2026-10-17T12:00"), zone))
         assertEquals(at("2026-10-15T08:00"), lastRepeat(weekdays, at("2026-10-15T08:00"), zone))
     }
@@ -120,9 +120,9 @@ class PlansTest {
         // An occurrence handled once is not handled again, nor one before the plan existed.
         assertNull(daily.copy(lastDueAtMillis = at("2026-10-15T09:55")).dueAt(clock, zone))
         assertNull(daily.copy(createdAtMillis = at("2026-10-15T09:58")).dueAt(clock, zone))
-        assertEquals(at("2026-10-16T09:55"), daily.nextDueMillis(clock, zone))
+        assertEquals(at("2026-10-16T09:55"), daily.nextDueMillis(clock, zone.utcOffsetAt(clock)))
         // A watch never comes due by the clock.
-        assertNull(plan(temperatureWatch(30.0)).nextDueMillis(clock, zone))
+        assertNull(plan(temperatureWatch(30.0)).nextDueMillis(clock, zone.utcOffsetAt(clock)))
     }
 
     @Test
@@ -130,7 +130,7 @@ class PlansTest {
         val daily = plan(PlanTrigger.Repeat(9 * 60 + 55, (1..7).toSet()), createdAt = at("2026-10-14T00:00"))
         // Paused over 09:55 and switched on at 10:00: nothing is reminded late, and tomorrow comes as usual.
         assertNull(daily.copy(enabled = false).resumed(clock).dueAt(clock, zone))
-        assertEquals(at("2026-10-16T09:55"), daily.resumed(clock).nextDueMillis(clock, zone))
+        assertEquals(at("2026-10-16T09:55"), daily.resumed(clock).nextDueMillis(clock, zone.utcOffsetAt(clock)))
         // A one-off whose time passed while paused is given up as such, not reminded late.
         val once = plan(PlanTrigger.Once(at("2026-10-15T09:59"))).copy(enabled = false)
         assertEquals(PlanDue.Miss(at("2026-10-15T09:59"), paused = true), once.resumed(clock).dueAt(clock, zone))

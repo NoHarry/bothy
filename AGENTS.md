@@ -5,7 +5,7 @@
 ## 仓库定位
 - 这是 **Bothy** —— [Android Agent Runtime](https://github.com/NoHarry/android-agent-runtime)（独立的 SDK 仓 `android-agent-runtime`）的平板优先演示 App，公开开源仓库（MIT）。
 - 业务源码统一放在 `workspace/` 下；Gradle workspace 位于 `workspace/apps/android/`：Bothy 在通用协议上加的 `bothy-protocol`、Bothy 的服务端 `bothy-server`（运行时仓的通用服务端加上 Bothy 的插件：语音、本机模型、检查、Playground、自己的设置页）、演示 App 的界面 `bothy-app`（控制台、手机、悬浮窗都是服务端的协议客户端）、语音 `bothy-voice`、本机模型 `bothy-llm`、第二个演示 App `bothy-playground`（虚拟座舱和小家的本机 MCP 服务），通用服务端的第一方插件 `plugins/`（卡片、设备工具、画页面、记忆、画图、计划、A2A，各是一个模块），以及 `tools/agent-relay`、`tools/bothy-protocol`、`tools/voice`。通用协议 `agent-app-protocol`、通用服务端 `agent-app-server`、示例 App 和 `tools/agent-plugin` 在运行时仓。模块地图见 `workspace/apps/android/AGENTS.md`。
-- 运行时不在本仓：`bothy-server`、`bothy-protocol` 和插件通过 `cc.noharry:agent-*` 坐标使用 Maven Central 上的 0.6.1（`gradle.properties` 的 `agentRuntimeVersion`，通用服务端的 `agent-app-protocol`、`agent-app-server` 也在 `agent-bom` 里）。如需使用本地 SDK，传入 `-PagentRuntimeDir=<目录>` 从源码构建，或用 `-PagentRuntimeRepo=<目录>` 读取本地 Maven 仓库里的构件。改运行时的代码去 SDK 仓改、在那里提交。通用服务端的第一方插件是本仓 `workspace/apps/android/plugins/` 下的源码模块（不发布，不依赖 Bothy，见 `CONSTRAINTS.md` L1）。`bothy-playground` 不依赖任何模块。
+- 运行时不在本仓：`bothy-server`、`bothy-protocol` 和插件通过 `cc.noharry:agent-*` 坐标使用运行时（`gradle.properties` 的 `agentRuntimeVersion`，当前 `1.0.0-SNAPSHOT` 默认走 `mavenLocal()`；`agent-app-protocol`、`agent-app-server` 也在 `agent-bom` 里，Android 端直接依赖 KMP `cc.noharry:agent-runtime`）。如需使用本地 SDK，传入 `-PagentRuntimeDir=<目录>` 从源码构建，或用 `-PagentRuntimeRepo=<目录>` 读取本地 Maven 仓库里的构件。改运行时的代码去 SDK 仓改、在那里提交。通用服务端的第一方插件是本仓 `workspace/apps/android/plugins/` 下的源码模块（不发布，不依赖 Bothy，见 `CONSTRAINTS.md` L1）。`bothy-playground` 不依赖任何模块。
 - 本仓是 harness 目标项目；`harness.yaml` 是真实配置资产，模板来源见 `harness_framework.source`。
 - **这是公开仓库**：所有提交必须通过 `scripts/lint_public_hygiene.py` 门禁（身份、密钥模式、本地词表）。
 
@@ -70,7 +70,7 @@ python scripts/validate.py
 - 执行契约：`WORKFLOW.md`；机械约束：`CONSTRAINTS.md`
 
 ## 坑点
-- sample 的 minSdk 是 24，低于 API 26：运行时的工作区和事件日志用 `java.nio.file`，所以 sample 必须用 `desugar_jdk_libs_nio` 做 core library desugaring，不能换回普通的 `desugar_jdk_libs`。
+- 依赖 `cc.noharry:agent-*` 1.0.0 的模块（`bothy-server`、`bothy-app` 及 `plugins/`）使用 `minSdk = 26`，原生支持 `java.nio.file` 与 `java.time`，不再需要 `coreLibraryDesugaring`；运行时 session log 为 Format 4（`user_version = 2`，SQLite + `<root>/blobs/` CAS）。
 - 不要把 build 产物、`local.properties` 或 `harness/.local/` 提交进仓库。
 - `bothy-server` 的 provider 配置 asset 打进 APK，不得含真实 key；真实 key 走 ignored 的 `workspace/apps/android/local.properties`。
 - `bothy-server` 的 `ReleaseHardeningTest` 按模块内相对路径读取服务端和 `../bothy-app` 的构建文件和 Manifest；移动或改名时同步更新。

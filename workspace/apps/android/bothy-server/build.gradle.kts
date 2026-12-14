@@ -105,7 +105,7 @@ android {
     }
 
     defaultConfig {
-        minSdk = 24
+        minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
         buildConfigField("String", "VERSION_NAME", (rootProject.extra["bothyVersionName"] as String).toBuildConfigString())
         val providerConfigSource = providerConfigSource(providerConfigText, providerLocalOverridesText)
@@ -127,7 +127,6 @@ android {
     }
 
     compileOptions {
-        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -171,10 +170,8 @@ listOf("Debug", "Release").forEach { variant ->
 }
 
 dependencies {
-    // The runtime's workspace and event log use java.nio.file, which Android has from API 26 (minSdk here is 24).
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation(platform("cc.noharry:agent-bom:${providers.gradleProperty("agentRuntimeVersion").get()}"))
-    implementation("cc.noharry:agent-runtime-android")
+    implementation("cc.noharry:agent-runtime")
     api(project(":bothy-protocol"))
     implementation(project(":bothy-voice"))
     implementation(project(":bothy-llm"))
@@ -193,15 +190,15 @@ dependencies {
         add(scope, "cc.noharry:agent-a2a")
     }
     implementation("androidx.annotation:annotation:1.9.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.5.0")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testRuntimeOnly("org.xerial:sqlite-jdbc:3.50.3.0")
 }
 

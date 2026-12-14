@@ -73,6 +73,7 @@ import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.console.switchColors
 import cc.noharry.bothy.app.frontend.LocalServer
 import cc.noharry.bothy.app.plans.describeOnScreen
+import cc.noharry.bothy.app.plans.utcOffsetAt
 import cc.noharry.bothy.app.words
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
@@ -99,7 +100,7 @@ internal fun PhonePlans(state: ServerState, actions: ConsoleActions, onBack: () 
             delay(CLOCK_TICK_MS)
         }
     }
-    val ordered = remember(plans, now) { plans.sortedWith(compareBy<Plan>({ it.end != null }, { !it.enabled }, { it.nextDueMillis(now, ZoneId.systemDefault()) ?: Long.MAX_VALUE })) }
+    val ordered = remember(plans, now) { plans.sortedWith(compareBy<Plan>({ it.end != null }, { !it.enabled }, { it.nextDueMillis(now, ZoneId.systemDefault().utcOffsetAt(now)) ?: Long.MAX_VALUE })) }
     PhonePage(stringResource(R.string.plans_title), onBack, action = { RoundButton(Icons.Filled.Add, stringResource(R.string.phone_plan_new)) { making = true } }) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(key = "intro") {

@@ -42,6 +42,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
 /** A task handed to someone's own agent that answered "working": the device follows it until it settles. */
@@ -367,7 +368,7 @@ internal object A2aDelegations : A2aDelegationSink {
             val client = profile?.let { runCatching { config.createClient(it.id) }.getOrNull() }
             if (profile == null || client == null) {
                 settle(owned, d, A2aFollowed(null, "The agent's settings are gone.", finding(FindingCode.A2A_LOST_SETTINGS, d.agentLabel)), null)
-            } else if (owned.own(client)) launchFollower(owned, d, client, RemoteAgentRef(id = profile.id, endpoint = profile.endpoint))
+            } else if (owned.own(client)) launchFollower(owned, d, client, RemoteAgentRef(id = profile.id, endpoint = URI(profile.endpoint)))
             else client.close()
         } }
     }

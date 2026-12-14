@@ -23,6 +23,7 @@ import cc.noharry.agent.spi.ToolPrefetchProvider
 import cc.noharry.agent.spi.ToolPrefetchRequest
 import cc.noharry.agent.spi.ToolPrefetchTrace
 import cc.noharry.agent.spi.mcp.McpClientProvider
+import java.net.URI
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
@@ -164,7 +165,7 @@ class A2aBridgeProvider(
     }
 
     private fun endpointHost(): String =
-        profile.endpoint.host?.takeIf { it.isNotBlank() } ?: profile.endpoint.toString()
+        runCatching { URI(profile.endpoint).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: profile.endpoint
 
     private fun parseArguments(argumentsJson: String): A2aBridgeArguments? {
         val root = runCatching { Json.parseToJsonElement(argumentsJson).jsonObject }.getOrNull() ?: return null
@@ -277,7 +278,7 @@ class A2aBridgeProvider(
     }
 
     private fun A2aProfile.toRemoteAgentRef(): RemoteAgentRef =
-        RemoteAgentRef(id = id, endpoint = endpoint)
+        RemoteAgentRef(id = id, endpoint = URI(endpoint))
 
     private fun A2aMessage.textContent(): String =
         parts.filterIsInstance<A2aPart.Text>().joinToString(TEXT_PART_SEPARATOR) { it.text }

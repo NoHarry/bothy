@@ -270,7 +270,7 @@ internal class PlanToolProvider(private val host: PlanHost) : McpClientProvider,
         put("title", plan.title)
         put("when", plan.trigger.describe(now, host.zone()))
         put("status", planStatus(plan))
-        plan.nextDueMillis(now, host.zone())?.let { put("next", describeMoment(it, now, host.zone())) }
+        plan.nextDueMillis(now, host.zone().utcOffsetAt(now))?.let { put("next", describeMoment(it, now, host.zone())) }
         if (plan.message.isNotBlank()) put("say", plan.message)
         plan.instruction?.let { put("do", it) }
         if (plan.actions.isNotEmpty()) put("actions", plan.actions.joinToString("、") { it.label })
@@ -313,7 +313,7 @@ internal class PlanContext(
         val date = Instant.ofEpochMilli(now).atZone(zone()).toLocalDate()
         val today = RuntimeContextDatum("today", RuntimeContextDatumKind.FACT, modelText("日期", "date"), "today", RuntimeContextScalar.Text(todayText(date)))
         val going = plans().filter { it.end == null }
-            .sortedWith(compareBy<Plan>({ !it.enabled }, { it.nextDueMillis(now, zone()) ?: Long.MAX_VALUE }))
+            .sortedWith(compareBy<Plan>({ !it.enabled }, { it.nextDueMillis(now, zone().utcOffsetAt(now)) ?: Long.MAX_VALUE }))
             .take(MAX_PLAN_FACTS - 1)
         val data = going.map { plan ->
             val parts = listOfNotNull(

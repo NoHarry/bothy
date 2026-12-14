@@ -28,9 +28,11 @@ internal object ServerLink {
     private var plugin: PluginContext? = null
 
     /** Where Bothy's code that does not wait (a broadcast, a port) sends its requests: the main thread, at once. */
-    val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
-        android.util.Log.w("BothyServerLink", "server link task failed: ${error.javaClass.simpleName}")
-    })
+    val main by lazy {
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            android.util.Log.w("BothyServerLink", "server link task failed: ${error.javaClass.simpleName}")
+        })
+    }
 
     /** Before the voice plugin started (a test without the server) nothing runs or speaks, and nothing can start. */
     val turns: Turns get() = plugin?.turns ?: NotStarted

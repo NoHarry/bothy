@@ -24,9 +24,11 @@ import kotlinx.coroutines.launch
 internal object HealthCheckRuns {
     data class Runs(val results: Map<CheckId, CheckResult> = emptyMap(), val active: Int = 0, val checkedAt: Long? = null)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
-        Log.w("HealthCheckRuns", "health check task failed: ${error.javaClass.simpleName}")
-    })
+    private val scope by lazy {
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            Log.w("HealthCheckRuns", "health check task failed: ${error.javaClass.simpleName}")
+        })
+    }
     private val runs = MutableStateFlow(Runs())
     val state: StateFlow<Runs> = runs.asStateFlow()
 

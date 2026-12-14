@@ -399,7 +399,7 @@ class A2aBridgeProviderTest {
             id = id,
             label = "Direct Agent",
             moduleId = DIRECT_MODULE_ID,
-            endpoint = URI("https://a2a.example.com"),
+            endpoint = "https://a2a.example.com",
             enabled = enabled,
             allowLoopbackHttpForDebug = false,
         )

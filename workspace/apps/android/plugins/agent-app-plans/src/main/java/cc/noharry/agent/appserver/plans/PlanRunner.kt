@@ -253,7 +253,7 @@ internal object PlanRunner {
 
     private fun schedule(app: Context, plans: List<Plan>) {
         val now = System.currentTimeMillis()
-        val next = plans.mapNotNull { it.nextDueMillis(now, zone()) }.minOrNull()
+        val next = plans.mapNotNull { it.nextDueMillis(now, zone().utcOffsetAt(now)) }.minOrNull()
         val alarms = app.getSystemService(AlarmManager::class.java) ?: return
         val pending = PendingIntent.getBroadcast(app, 0, Intent(app, PlanAlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         if (next == null) { alarms.cancel(pending); return }

@@ -110,7 +110,7 @@ class A2aModuleConfigTest {
         assertEquals("user-local-box", profile.id)
         assertEquals("Local Box", profile.label)
         assertEquals(OFFICIAL_MODULE_ID, profile.moduleId)
-        assertEquals(URI("http://127.0.0.1:8765"), profile.endpoint)
+        assertEquals("http://127.0.0.1:8765", profile.endpoint)
         assertTrue(profile.allowLoopbackHttpForDebug)
     }
 
@@ -226,7 +226,7 @@ class A2aModuleConfigTest {
         val loaded = A2aModuleConfig.load(context)
         val profile = loaded.state.profiles.single { it.userDefined }
         assertEquals(id, profile.id)
-        assertEquals(URI("https://new.example.com"), profile.endpoint)
+        assertEquals("https://new.example.com", profile.endpoint)
         assertTrue(profile.enabled)
         assertEquals(setOf(id), loaded.state.tokenProfileIds)
     }

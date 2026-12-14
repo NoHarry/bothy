@@ -109,6 +109,14 @@
           "$ref": "#/$defs/Empty"
         }
       },
+      "interaction/respond": {
+        "params": {
+          "$ref": "#/$defs/InteractionRespondParams"
+        },
+        "result": {
+          "$ref": "#/$defs/Empty"
+        }
+      },
       "tools/setBasic": {
         "params": {
           "$ref": "#/$defs/NameEnabledParams"
@@ -1329,6 +1337,16 @@
           "$ref": "#/$defs/ApprovalResolved"
         }
       },
+      "interaction/requested": {
+        "params": {
+          "$ref": "#/$defs/InteractionRequestedNotification"
+        }
+      },
+      "interaction/resolved": {
+        "params": {
+          "$ref": "#/$defs/InteractionResolvedNotification"
+        }
+      },
       "presentation/planDue": {
         "params": {
           "$ref": "#/$defs/PlanNoticeEntry"
@@ -1959,8 +1977,7 @@
           "type": "string"
         },
         "endpoint": {
-          "type": "string",
-          "format": "uri"
+          "type": "string"
         },
         "enabled": {
           "type": "boolean"
@@ -2549,6 +2566,9 @@
           "type": "boolean"
         },
         "state": {
+          "type": "boolean"
+        },
+        "interactions": {
           "type": "boolean"
         }
       }
@@ -4098,6 +4118,285 @@
         "protocolVersion",
         "serverInfo",
         "snapshot"
+      ]
+    },
+    "InteractionDecision": {
+      "type": "string",
+      "enum": [
+        "accept",
+        "decline",
+        "cancel"
+      ]
+    },
+    "InteractionFieldKind": {
+      "type": "string",
+      "enum": [
+        "string",
+        "integer",
+        "number",
+        "boolean",
+        "enum"
+      ]
+    },
+    "InteractionFieldSpec": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/InteractionFieldKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "defaultValue": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "optionLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "format": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minLength": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxLength": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sensitive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ]
+    },
+    "InteractionMode": {
+      "type": "string",
+      "enum": [
+        "form",
+        "url"
+      ]
+    },
+    "InteractionRequest": {
+      "type": "object",
+      "properties": {
+        "interactionId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/InteractionMode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InteractionFieldSpec"
+          }
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "createdAtEpochMillis": {
+          "type": "integer"
+        },
+        "expiresAtEpochMillis": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "interactionId",
+        "threadId",
+        "message"
+      ]
+    },
+    "InteractionRequestedNotification": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/InteractionRequest"
+        }
+      },
+      "required": [
+        "request"
+      ]
+    },
+    "InteractionResolvedNotification": {
+      "type": "object",
+      "properties": {
+        "interactionId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/InteractionDecision"
+        },
+        "resolvedAtEpochMillis": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "interactionId",
+        "threadId",
+        "decision"
+      ]
+    },
+    "InteractionRespondParams": {
+      "type": "object",
+      "properties": {
+        "interactionId": {
+          "type": "string"
+        },
+        "response": {
+          "$ref": "#/$defs/InteractionResponse"
+        }
+      },
+      "required": [
+        "interactionId",
+        "response"
+      ]
+    },
+    "InteractionResponse": {
+      "type": "object",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/InteractionDecision"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "decision"
       ]
     },
     "ItemChanged": {

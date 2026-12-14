@@ -3,6 +3,7 @@ package cc.noharry.bothy.server.a2a
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.appserver.a2a.loadA2aProfiles
+import java.net.URI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +25,6 @@ class BothyA2aPresetsTest {
         assertEquals(listOf("direct-local", "official-local"), profiles.map { it.id })
         assertEquals(listOf("direct-jsonrpc", "official-java-sdk"), profiles.map { it.moduleId })
         assertTrue(profiles.none { it.enabled || it.userDefined })
-        assertTrue(profiles.all { it.allowLoopbackHttpForDebug && it.endpoint.host == "127.0.0.1" })
+        assertTrue(profiles.all { it.allowLoopbackHttpForDebug && URI(it.endpoint).host == "127.0.0.1" })
     }
 }
