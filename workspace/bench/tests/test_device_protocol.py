@@ -1,9 +1,11 @@
 """Device protocol regressions using a recorded-event shape and no Android or model connection."""
 
 import asyncio
+import inspect
 import json
 from types import SimpleNamespace
 
+from inspect_ai.dataset import Sample
 import pytest
 
 from bothy_bench.budget import BudgetLimitReachedError, PRICE_PROFILES_CNY, RunBudgetGuard, estimate_cost_cny
@@ -394,6 +396,19 @@ def test_mcp_save_deduplicated_response_id_is_deleted_on_cleanup(monkeypatch, tm
     fs_root.mkdir()
 
     class DedupResponseClient(Client):
+        async def connect(self, **kwargs):
+            return {
+                "snapshot": {
+                    "sections": [
+                        {"type": "memory", "memory": {"enabled": True}},
+                        {
+                            "type": "mcp",
+                            "mcpProviders": [_make_mcp_provider("occupied_srv", "http://127.0.0.1:18767/mcp", "Occupied")],
+                        },
+                    ]
+                }
+            }
+
         async def request(self, method, params, **kwargs):
             self.calls.append((method, params))
             if method == "mcp/save":
@@ -402,6 +417,8 @@ def test_mcp_save_deduplicated_response_id_is_deleted_on_cleanup(monkeypatch, tm
                     return {"id": "filesystem2"}
                 if pref == "tau2_airline":
                     return {"server": {"id": "tau2_airline2"}}
+                if pref == "occupied_srv":
+                    return {"id": "occupied_srv"}
                 return {}
             return {"threadId": "t"}
 
@@ -425,6 +442,7 @@ def test_mcp_save_deduplicated_response_id_is_deleted_on_cleanup(monkeypatch, tm
             "extra_mcp_servers": [
                 {"id": "tau2_airline", "label": "Tau2 Airline", "port": 18765, "path": "/mcp"},
                 {"id": "fallback_srv", "label": "Fallback", "port": 18766, "path": "/mcp"},
+                {"id": "occupied_srv", "label": "Occupied", "port": 18767, "path": "/mcp"},
             ],
         },
     )
@@ -434,7 +452,19 @@ def test_mcp_save_deduplicated_response_id_is_deleted_on_cleanup(monkeypatch, tm
     asyncio.run(solve(state, None))
 
     deleted = [params["id"] for method, params in client.calls if method == "mcp/delete"]
-    assert deleted == ["filesystem2", "tau2_airline2", "fallback_srv"]
+    assert deleted == ["filesystem2", "tau2_airline2"]
+    assert state.metadata["mcp_cleanup_errors"] == [
+        {
+            "preferred_id": "fallback_srv",
+            "url": "http://127.0.0.1:18766/mcp",
+            "reason": "unresolved",
+        },
+        {
+            "preferred_id": "occupied_srv",
+            "url": "http://127.0.0.1:18767/mcp",
+            "reason": "unresolved",
+        },
+    ]
 
 
 def test_mcp_save_deduplicated_id_resolved_from_live_state_changed_notification(monkeypatch, tmp_path):
@@ -574,6 +604,560 @@ def test_mcp_save_deduplicated_id_resolved_from_live_state_changed_notification(
     assert deleted_ids == ["filesystem2"]
 
 
+def _make_mcp_provider(provider_id: str, url: str, label: str = "Filesystem") -> dict:
+    return {
+        "id": provider_id,
+        "label": label,
+        "enabled": True,
+        "server": {
+            "id": provider_id,
+            "label": label,
+            "kind": "HTTP",
+            "enabled": True,
+            "url": url,
+        },
+    }
+
+
+def _run_live_mcp_protocol_scenario(
+    monkeypatch,
+    tmp_path,
+    *,
+    initial_providers: list[dict],
+    on_mcp_save,
+    metadata: dict,
+    on_turn_start=None,
+):
+    """Run bothy_device_solver against a real local JSON-RPC TCP server to test live MCP lifecycle."""
+    providers = [dict(p) for p in initial_providers]
+    deleted_ids: list[str] = []
+    initialize_count = 0
+
+    async def run_test():
+        nonlocal initialize_count
+
+        async def handle_conn(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            nonlocal initialize_count
+
+            async def send(obj: dict) -> None:
+                writer.write((json.dumps(obj) + "\n").encode("utf-8"))
+                await writer.drain()
+
+            try:
+                while True:
+                    line = await reader.readline()
+                    if not line:
+                        break
+                    msg = json.loads(line.decode("utf-8"))
+                    method = msg.get("method")
+                    req_id = msg.get("id")
+                    params = msg.get("params") or {}
+                    if req_id is None:
+                        continue
+                    if method == "initialize":
+                        initialize_count += 1
+                        await send({
+                            "id": req_id,
+                            "result": {
+                                "serverInfo": {"name": "bothy-stub"},
+                                "snapshot": {
+                                    "sections": [
+                                        {"type": "mcp", "mcpProviders": list(providers)},
+                                        {"type": "preferences", "preferences": {"androidUse": {"enabled": False, "state": "OFF"}}},
+                                    ]
+                                },
+                            },
+                        })
+                    elif method == "mcp/save":
+                        keep_open = await on_mcp_save(req_id, params, providers, send)
+                        if keep_open is False:
+                            break
+                    elif method == "thread/start":
+                        await send({"id": req_id, "result": {"threadId": "t-live"}})
+                    elif method == "turn/start":
+                        if on_turn_start is not None:
+                            await on_turn_start(providers, send)
+                        await send({"id": req_id, "result": {}})
+                        await send({"method": "turn/started", "params": {"threadId": "t-live", "requestId": "r1"}})
+                        await send({
+                            "method": "item/started",
+                            "params": {
+                                "threadId": "t-live",
+                                "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "done", "final": True},
+                            },
+                        })
+                        await send({
+                            "method": "turn/completed",
+                            "params": {"threadId": "t-live", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
+                        })
+                    elif method == "mcp/delete":
+                        deleted_ids.append(params["id"])
+                        providers[:] = [p for p in providers if p.get("id") != params["id"]]
+                        await send({"id": req_id, "result": {}})
+                    else:
+                        await send({"id": req_id, "result": {}})
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+
+        server = await asyncio.start_server(handle_conn, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+
+        async def fake_socket(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(bothy_device, "_adb", lambda *args, **kwargs: "")
+        monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+        monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+
+        state = SimpleNamespace(
+            sample_id="mcp_live_scenario",
+            input_text="check files",
+            messages=[],
+            metadata=dict(metadata),
+        )
+        solve = bothy_device.bothy_device_solver(
+            serial="emulator-5554",
+            port=port,
+            android_use=False,
+            use_playground=False,
+            pull_log=False,
+            artifacts_dir=str(tmp_path),
+        )
+        error: Exception | None = None
+        try:
+            await solve(state, None)
+        except Exception as exc:
+            error = exc
+        finally:
+            server.close()
+            await server.wait_closed()
+        return state, error
+
+    state, error = asyncio.run(run_test())
+    return state, error, deleted_ids, [p["id"] for p in providers], initialize_count
+
+
+def test_mcp_cleanup_delayed_state_changed_after_deadline_deletes_only_new_id(monkeypatch, tmp_path):
+    """R6-05 scenario 2a: delayed state/changed after wait deadline must not delete preexisting 'filesystem'."""
+    fs_root = tmp_path / "fs_delayed"
+    fs_root.mkdir()
+    monkeypatch.setattr(bothy_device, "_MCP_STATE_WAIT_SECONDS", 0.02)
+    pending_entry: list[dict] = []
+
+    async def on_save(req_id, params, _providers, send):
+        await send({"id": req_id, "result": {}})
+        pending_entry.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+
+    async def on_turn_start(providers, send):
+        # Arrives well after _save_temp_mcp_server's wait deadline, during turn execution.
+        providers.extend(pending_entry)
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+
+    state, error, deleted_ids, remaining_ids, _init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        on_turn_start=on_turn_start,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert error is None
+    assert deleted_ids == ["filesystem2"]
+    assert remaining_ids == ["filesystem"]
+    assert "mcp_cleanup_errors" not in state.metadata
+
+
+def test_mcp_cleanup_reconciles_via_refreshed_snapshot_when_notification_never_arrives(monkeypatch, tmp_path):
+    """R6-05 scenario 2b: if state/changed never arrives, cleanup reconnects for a fresh snapshot."""
+    fs_root = tmp_path / "fs_refresh"
+    fs_root.mkdir()
+    monkeypatch.setattr(bothy_device, "_MCP_STATE_WAIT_SECONDS", 0.02)
+
+    async def on_save(req_id, params, providers, send):
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        await send({"id": req_id, "result": {}})
+
+    state, error, deleted_ids, remaining_ids, init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert error is None
+    assert init_count == 2
+    assert deleted_ids == ["filesystem2"]
+    assert remaining_ids == ["filesystem"]
+    assert "mcp_cleanup_errors" not in state.metadata
+
+
+def test_mcp_cleanup_ignores_unrelated_provider_appearing_first_during_wait(monkeypatch, tmp_path):
+    """R6-05 scenario 3: unrelated provider with different URL appearing first must never be deleted."""
+    fs_root = tmp_path / "fs_unrelated"
+    fs_root.mkdir()
+
+    async def on_save(req_id, params, providers, send):
+        await send({"id": req_id, "result": {}})
+        providers.append(_make_mcp_provider("unrelated", "http://127.0.0.1:49999/mcp", label="Other"))
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+        await asyncio.sleep(0.02)
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+
+    state, error, deleted_ids, remaining_ids, _init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert error is None
+    assert deleted_ids == ["filesystem2"]
+    assert remaining_ids == ["filesystem", "unrelated"]
+    assert "mcp_cleanup_errors" not in state.metadata
+
+
+def test_mcp_cleanup_preserves_preexisting_provider_sharing_same_url(monkeypatch, tmp_path):
+    """R6-05 scenario 4: preexisting provider sharing the exact temp URL must never be deleted."""
+    shared_port = 18777
+    shared_url = f"http://127.0.0.1:{shared_port}/mcp"
+
+    async def on_save(req_id, params, providers, send):
+        assert params["url"] == shared_url
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        await send({"id": req_id, "result": {}})
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+
+    state, error, deleted_ids, remaining_ids, _init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", shared_url)],
+        on_mcp_save=on_save,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "extra_mcp_servers": [
+                {"id": "filesystem", "label": "Filesystem", "port": shared_port, "path": "/mcp"},
+            ],
+        },
+    )
+    assert error is None
+    assert deleted_ids == ["filesystem2"]
+    assert remaining_ids == ["filesystem"]
+    assert "mcp_cleanup_errors" not in state.metadata
+
+
+def test_mcp_cleanup_leaves_ambiguous_new_providers_untouched_and_records_error(monkeypatch, tmp_path):
+    """R6-05 ambiguity safety: two new providers matching the same temp URL are left untouched and reported."""
+    shared_port = 18778
+    shared_url = f"http://127.0.0.1:{shared_port}/mcp"
+    monkeypatch.setattr(bothy_device, "_MCP_STATE_WAIT_SECONDS", 0.02)
+
+    async def on_save(req_id, params, providers, send):
+        providers.append(_make_mcp_provider("dup_a", params["url"], params["label"]))
+        providers.append(_make_mcp_provider("dup_b", params["url"], params["label"]))
+        await send({"id": req_id, "result": {}})
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+
+    state, error, deleted_ids, remaining_ids, _init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "extra_mcp_servers": [
+                {"id": "filesystem", "label": "Filesystem", "port": shared_port, "path": "/mcp"},
+            ],
+        },
+    )
+    assert error is None
+    assert deleted_ids == []
+    assert remaining_ids == ["filesystem", "dup_a", "dup_b"]
+    assert state.metadata["mcp_cleanup_errors"] == [
+        {
+            "preferred_id": "filesystem",
+            "url": shared_url,
+            "reason": "ambiguous",
+            "candidate_ids": ["dup_a", "dup_b"],
+        }
+    ]
+
+
+def test_mcp_save_timeout_reconciles_and_deletes_leaked_temp_server(monkeypatch, tmp_path):
+    """R6-07: if mcp/save persists a server and times out before replying, cleanup still deletes ONLY it."""
+    fs_root = tmp_path / "fs_timeout"
+    fs_root.mkdir()
+    monkeypatch.setattr(bothy_device, "_MCP_SAVE_TIMEOUT_SECONDS", 0.05)
+
+    async def on_save(_req_id, params, providers, send):
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+        # Deliberately omit the JSON-RPC response for mcp/save so client.request times out.
+
+    state, error, deleted_ids, remaining_ids, _init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert isinstance(error, TimeoutError)
+    assert deleted_ids == ["filesystem2"]
+    assert remaining_ids == ["filesystem"]
+    assert "mcp_cleanup_errors" not in state.metadata
+
+
+def test_mcp_save_dropped_connection_reconciles_via_refresh_and_deletes_leaked_server(monkeypatch, tmp_path):
+    """R6-07: if mcp/save persists and drops the socket without replying or notifying, cleanup reconnects and deletes it."""
+    fs_root = tmp_path / "fs_drop"
+    fs_root.mkdir()
+
+    async def on_save(_req_id, params, providers, _send):
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        return False
+
+    state, error, deleted_ids, remaining_ids, init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert isinstance(error, ConnectionError)
+    assert init_count == 2
+    assert deleted_ids == ["filesystem2"]
+    assert remaining_ids == ["filesystem"]
+    assert "mcp_cleanup_errors" not in state.metadata
+
+
+def test_protocol_client_close_and_android_use_recovery_survive_connection_reset(monkeypatch, tmp_path):
+    """R6-06: real BothyProtocolClient + StreamReader.set_exception(ConnectionResetError) closes cleanly and recovers."""
+
+    class ScriptedWriter:
+        def __init__(self, reader: asyncio.StreamReader, on_message):
+            self.reader = reader
+            self.on_message = on_message
+            self.closed = False
+            self.wait_closed_called = False
+            self._buf = bytearray()
+
+        def write(self, data: bytes) -> None:
+            self._buf.extend(data)
+            while b"\n" in self._buf:
+                raw, _, rest = self._buf.partition(b"\n")
+                self._buf = bytearray(rest)
+                self.on_message(json.loads(raw.decode("utf-8")), self.reader)
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+        async def wait_closed(self) -> None:
+            self.wait_closed_called = True
+
+    def feed_json(reader: asyncio.StreamReader, obj: dict) -> None:
+        reader.feed_data((json.dumps(obj) + "\n").encode("utf-8"))
+
+    # Part 1: direct BothyProtocolClient.close() after StreamReader receives ConnectionResetError is clean and idempotent.
+    async def check_direct_close() -> None:
+        reader = asyncio.StreamReader()
+        writer = ScriptedWriter(reader, lambda _msg, _r: None)
+        client = bothy_device.BothyProtocolClient(port=8791)
+        client._reader = reader
+        client._writer = writer
+        client._reader_task = asyncio.create_task(client._read_loop())
+        await asyncio.sleep(0)
+        reader.set_exception(ConnectionResetError(104, "Connection reset by peer"))
+        await asyncio.sleep(0)
+        await client.close()
+        await client.close()
+        assert writer.closed is True
+        assert writer.wait_closed_called is True
+
+    asyncio.run(check_direct_close())
+
+    # Part 2: end-to-end AndroidUse disable recovery when ConnectionResetError hits during tools/setAndroidUse.
+    writers: list[ScriptedWriter] = []
+    adb_calls: list[tuple[str, ...]] = []
+    socket_calls: list[int] = []
+
+    def on_first_conn(msg: dict, reader: asyncio.StreamReader) -> None:
+        method = msg.get("method")
+        req_id = msg.get("id")
+        if method == "initialize":
+            feed_json(reader, {
+                "id": req_id,
+                "result": {
+                    "serverInfo": {"name": "bothy", "version": "before-reset"},
+                    "snapshot": {
+                        "sections": [
+                            {"type": "preferences", "preferences": {"androidUse": {"enabled": True, "state": "CONNECTED"}}},
+                        ]
+                    },
+                },
+            })
+        elif method == "tools/setAndroidUse":
+            reader.set_exception(ConnectionResetError(104, "Connection reset by peer"))
+
+    def on_second_conn(msg: dict, reader: asyncio.StreamReader) -> None:
+        method = msg.get("method")
+        req_id = msg.get("id")
+        if req_id is None:
+            return
+        if method == "initialize":
+            feed_json(reader, {
+                "id": req_id,
+                "result": {
+                    "serverInfo": {"name": "bothy", "version": "after-reset"},
+                    "snapshot": {
+                        "sections": [
+                            {"type": "preferences", "preferences": {"androidUse": {"enabled": False, "state": "OFF"}}},
+                        ]
+                    },
+                },
+            })
+        elif method == "thread/start":
+            feed_json(reader, {"id": req_id, "result": {"threadId": "t-recovered"}})
+        elif method == "turn/start":
+            feed_json(reader, {"id": req_id, "result": {}})
+            feed_json(reader, {"method": "turn/started", "params": {"threadId": "t-recovered", "requestId": "r1"}})
+            feed_json(reader, {
+                "method": "item/started",
+                "params": {
+                    "threadId": "t-recovered",
+                    "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "recovered-ok", "final": True},
+                },
+            })
+            feed_json(reader, {
+                "method": "turn/completed",
+                "params": {"threadId": "t-recovered", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
+            })
+        else:
+            feed_json(reader, {"id": req_id, "result": {}})
+
+    handlers = iter([on_first_conn, on_second_conn])
+
+    async def fake_open_connection(_host, _port, **_kwargs):
+        reader = asyncio.StreamReader()
+        writer = ScriptedWriter(reader, next(handlers))
+        writers.append(writer)
+        return reader, writer
+
+    async def fake_socket(_serial, *, local_port=8791, **_kwargs):
+        socket_calls.append(local_port)
+
+    async def fast_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(bothy_device.asyncio, "open_connection", fake_open_connection)
+    monkeypatch.setattr(bothy_device, "_adb", lambda _serial, *args, **kwargs: (adb_calls.append(args) or ""))
+    monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+    monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+    monkeypatch.setattr(bothy_device.asyncio, "sleep", fast_sleep)
+
+    state = SimpleNamespace(sample_id="reset_recover", input_text="hello", messages=[], metadata={"use_playground": False})
+    solve = bothy_device.bothy_device_solver(
+        serial="emulator-5554",
+        android_use=False,
+        use_playground=False,
+        pull_log=False,
+        artifacts_dir=str(tmp_path),
+    )
+    out = asyncio.run(solve(state, None))
+
+    assert len(writers) == 2
+    assert all(w.closed and w.wait_closed_called for w in writers)
+    assert len(socket_calls) == 2
+    assert sum(1 for args in adb_calls if "monkey" in args) == 2
+    assert out.output.completion == "recovered-ok"
+    assert out.metadata["bothy_server_info"] == {"name": "bothy", "version": "after-reset"}
+
+
+def test_solver_finally_removes_reverse_ports_and_stops_local_servers_when_close_fails(monkeypatch, tmp_path):
+    """R6-06: ADB reverse removal and local MCP server shutdown must run even if client.close() raises."""
+    fs_root = tmp_path / "fs_teardown"
+    fs_root.mkdir()
+    adb_calls: list[tuple[str, ...]] = []
+    started_servers: list[object] = []
+
+    class BrokenCloseClient(Client):
+        async def close(self):
+            raise RuntimeError("broken close")
+
+    real_make_fs = bothy_device.make_filesystem_mcp_server
+
+    def tracking_make_fs(*args, **kwargs):
+        srv = real_make_fs(*args, **kwargs)
+        started_servers.append(srv)
+        return srv
+
+    async def fake_socket(*args, **kwargs):
+        return None
+
+    client = BrokenCloseClient([item(1, "done", final=True), ("turn/completed", {"result": {"outcome": "completed"}})])
+    monkeypatch.setattr(bothy_device, "BothyProtocolClient", lambda **kwargs: client)
+    monkeypatch.setattr(bothy_device, "_adb", lambda _serial, *args, **kwargs: (adb_calls.append(args) or ""))
+    monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+    monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+    monkeypatch.setattr(bothy_device, "make_filesystem_mcp_server", tracking_make_fs)
+
+    state = SimpleNamespace(
+        sample_id="teardown_guard",
+        input_text="hello",
+        messages=[],
+        metadata={"use_playground": False, "filesystem_root": str(fs_root)},
+    )
+    solve = bothy_device.bothy_device_solver(
+        serial="emulator-5554",
+        ollama_port=11434,
+        use_playground=False,
+        pull_log=False,
+        artifacts_dir=str(tmp_path),
+    )
+    with pytest.raises(RuntimeError, match="broken close"):
+        asyncio.run(solve(state, None))
+
+    assert len(started_servers) == 1
+    srv = started_servers[0]
+    assert srv._httpd is None
+    removed_ports = [args[-1] for args in adb_calls if len(args) >= 3 and args[0] == "reverse" and args[1] == "--remove"]
+    assert "tcp:11434" in removed_ports
+    assert len(removed_ports) == 2
+
+
 def test_budget_zero_cost_qwen4_and_local_profiles(tmp_path):
     metrics = {"tokens": {"uncached_input": 200_000, "cache_read": 800_000, "output": 50_000}}
     assert "qwen4" in PRICE_PROFILES_CNY
@@ -594,6 +1178,7 @@ def test_budget_zero_cost_qwen4_and_local_profiles(tmp_path):
 
 
 def test_external_tasks_forward_price_profile(monkeypatch):
+    """R6-08 & R6-09: price_profile forwarding works without external/ datasets and preserves positional order."""
     seen: dict[str, dict] = {}
 
     def capture(name: str):
@@ -602,6 +1187,14 @@ def test_external_tasks_forward_price_profile(monkeypatch):
             return lambda state, _gen: state
 
         return fake_solver
+
+    def fake_samples(prefix: str):
+        return lambda *_args, **_kwargs: [Sample(id=f"{prefix}_1", input="stub", metadata={})]
+
+    monkeypatch.setattr(mcpmark_external, "discover_mcpmark_filesystem_samples", fake_samples("mcpmark"))
+    monkeypatch.setattr(beam_external, "discover_beam_samples", fake_samples("beam"))
+    monkeypatch.setattr(aw, "discover_android_world_samples", fake_samples("aw"))
+    monkeypatch.setattr(tau2_external, "discover_tau2_samples", fake_samples("tau2"))
 
     monkeypatch.setattr(mcpmark_external, "bothy_device_solver", capture("mcpmark_filesystem"))
     monkeypatch.setattr(beam_external, "bothy_device_solver", capture("beam_100k"))
@@ -624,6 +1217,26 @@ def test_external_tasks_forward_price_profile(monkeypatch):
     tau2_external.tau2_bench(suite="smoke")
     for task_name in ("mcpmark_filesystem", "beam_100k", "android_world", "tau2_bench"):
         assert seen[task_name]["price_profile"] == "deepseek-flash"
+
+    # R6-09: price_profile must be last so pre-existing positional call sites stay backward-compatible.
+    for fn in (
+        mcpmark_external.mcpmark_filesystem,
+        beam_external.beam_100k,
+        aw.android_world,
+        tau2_external.tau2_bench,
+    ):
+        assert list(inspect.signature(fn).parameters)[-1] == "price_profile"
+
+    seen.clear()
+    mcpmark_external.mcpmark_filesystem("smoke", "s1", 8791, "pkg", "prof", "mod", "var", 100.0, 11434, "/tmp/m", 321.0)
+    beam_external.beam_100k("smoke", "s1", 8791, "pkg", "prof", "mod", "var", 100.0, 11434, "/tmp/b", 321.0, "lexical_fallback", 65536)
+    aw.android_world("smoke", 30, "s1", 8554, 8791, "pkg", "prof", "mod", "var", 100.0, 11434, "/tmp/a", 321.0)
+    tau2_external.tau2_bench("smoke", "s1", 8791, "pkg", "prof", "mod", "var", 100.0, 11434, "/tmp/t", 321.0, None, 6)
+    for task_name in ("mcpmark_filesystem", "beam_100k", "android_world", "tau2_bench"):
+        assert seen[task_name]["ollama_port"] == 11434
+        assert seen[task_name]["turn_timeout_seconds"] == 321.0
+        assert seen[task_name]["price_profile"] == "deepseek-flash"
+    assert seen["tau2_bench"]["max_user_replies"] == 6
 
 
 def test_tau2_episode_forwards_price_profile_to_device_solver(monkeypatch, tmp_path):

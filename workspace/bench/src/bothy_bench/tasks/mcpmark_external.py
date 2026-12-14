@@ -192,10 +192,10 @@ def mcpmark_filesystem(
     model_name: str | None = None,
     variant: str | None = None,
     max_cost_cny: float | None = 200.0,
-    price_profile: str = "deepseek-flash",
     ollama_port: int | None = None,
     artifacts_dir: str | None = None,
     turn_timeout_seconds: float = 480.0,
+    price_profile: str = "deepseek-flash",
 ) -> Task:
     """Official MCPMark Filesystem benchmark (10 easy + 30 standard = 40 tasks) running on Bothy."""
     samples = discover_mcpmark_filesystem_samples(suite=suite)

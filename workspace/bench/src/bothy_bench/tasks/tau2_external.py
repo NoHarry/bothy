@@ -162,12 +162,12 @@ def tau2_bench(
     model_name: str | None = None,
     variant: str | None = None,
     max_cost_cny: float | None = 500.0,
-    price_profile: str = "deepseek-flash",
     ollama_port: int | None = None,
     artifacts_dir: str | None = None,
     turn_timeout_seconds: float = 360.0,
     user_model: str | None = None,
     max_user_replies: int = 12,
+    price_profile: str = "deepseek-flash",
 ) -> Task:
     """Official sierra-research/tau2-bench (airline=50, retail=114, all=164) on live Bothy."""
     samples = discover_tau2_samples(suite=suite)

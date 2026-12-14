@@ -377,12 +377,12 @@ def beam_100k(
     model_name: str | None = None,
     variant: str | None = None,
     max_cost_cny: float | None = 500.0,
-    price_profile: str = "deepseek-flash",
     ollama_port: int | None = None,
     artifacts_dir: str | None = None,
     turn_timeout_seconds: float = 480.0,
     judge: str = "lexical_fallback",
     max_batch_bytes: int = DEFAULT_BATCH_BYTES,
+    price_profile: str = "deepseek-flash",
 ) -> Task:
     """Official BEAM 100K long-context memory benchmark (20 conversations x 20 probes = 400 questions) on live Bothy."""
     samples = discover_beam_samples(suite=suite)

@@ -295,10 +295,10 @@ def android_world(
     model_name: str | None = None,
     variant: str | None = None,
     max_cost_cny: float | None = 500.0,
-    price_profile: str = "deepseek-flash",
     ollama_port: int | None = None,
     artifacts_dir: str | None = None,
     turn_timeout_seconds: float = 420.0,
+    price_profile: str = "deepseek-flash",
 ) -> Task:
     """Official Google AndroidWorld benchmark (116 Android GUI tasks across 20 apps) on emulator + Bothy."""
     samples = discover_android_world_samples(suite=suite, seed=seed)
