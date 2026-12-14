@@ -171,6 +171,7 @@ def run_android_world_episode(
     artifacts_dir: str | None = None,
     turn_timeout_seconds: float = 420.0,
     max_cost_cny: float | None = 500.0,
+    price_profile: str = "deepseek-flash",
     ollama_port: int | None = None,
 ) -> Solver:
     """Atomically serialize AndroidWorld init -> Bothy live execution -> official task.is_successful(env) eval."""
@@ -188,6 +189,7 @@ def run_android_world_episode(
         artifacts_dir=artifacts_dir,
         turn_timeout_seconds=turn_timeout_seconds,
         max_cost_cny=max_cost_cny,
+        price_profile=price_profile,
         ollama_port=ollama_port,
         defer_post_sample_restart=True,
     )
@@ -293,6 +295,7 @@ def android_world(
     model_name: str | None = None,
     variant: str | None = None,
     max_cost_cny: float | None = 500.0,
+    price_profile: str = "deepseek-flash",
     ollama_port: int | None = None,
     artifacts_dir: str | None = None,
     turn_timeout_seconds: float = 420.0,
@@ -314,6 +317,7 @@ def android_world(
                 artifacts_dir=artifacts_dir,
                 turn_timeout_seconds=turn_timeout_seconds,
                 max_cost_cny=max_cost_cny,
+                price_profile=price_profile,
                 ollama_port=ollama_port,
             ),
         ],

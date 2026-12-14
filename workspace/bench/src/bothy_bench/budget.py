@@ -14,6 +14,8 @@ PRICE_PROFILES_CNY: dict[str, dict[str, float]] = {
     "deepseek-flash-offpeak": {"uncached_input": 1.0, "cache_read": 0.02, "output": 4.0},
     "deepseek-v4-pro": {"uncached_input": 9.0, "cache_read": 0.30, "output": 27.0},
     "ollama": {"uncached_input": 0.0, "cache_read": 0.0, "output": 0.0},
+    "qwen4": {"uncached_input": 0.0, "cache_read": 0.0, "output": 0.0},
+    "local": {"uncached_input": 0.0, "cache_read": 0.0, "output": 0.0},
     "mock": {"uncached_input": 0.0, "cache_read": 0.0, "output": 0.0},
 }
 

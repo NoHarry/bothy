@@ -177,7 +177,9 @@ class BothyProtocolClient:
         self._notifications: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
         self._on_approval: Any = None
         self.initialize_result: dict[str, Any] = {}
-        self.model_editor = {}
+        self.model_editor: dict[str, Any] = {}
+        self.mcp_providers: list[dict[str, Any]] = []
+        self._mcp_changed = asyncio.Event()
 
     async def connect(self, *, approvals: bool = True, on_approval: Any = None) -> dict[str, Any]:
         self._on_approval = on_approval
@@ -194,6 +196,8 @@ class BothyProtocolClient:
                 "capabilities": {"approvals": approvals},
             },
         )
+        self.mcp_providers = _extract_mcp_providers(self.initialize_result)
+        self._mcp_changed.clear()
         await self.notify("initialized", {})
         return self.initialize_result
 
@@ -258,6 +262,9 @@ class BothyProtocolClient:
                         section = params.get("section") or {}
                         if section.get("type") == "model":
                             self.model_editor = section.get("configEditor") or {}
+                        elif section.get("type") == "mcp":
+                            self.mcp_providers = list(section.get("mcpProviders") or section.get("servers") or [])
+                            self._mcp_changed.set()
                     await self._notifications.put((str(msg["method"]), params))
                 elif "id" in msg:
                     fut = self._pending.pop(msg["id"], None)
@@ -273,6 +280,177 @@ class BothyProtocolClient:
             self._pending.clear()
 
 
+def _launch_bothy_activity(serial: str | None, package: str = BOTHY_PACKAGE) -> None:
+    """Start Bothy's launcher activity so the process holds an active foreground task."""
+    _adb(serial, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1", check=False)
+
+
+def _index_sections(init_res: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    return {
+        s["type"]: s
+        for s in ((init_res or {}).get("snapshot") or {}).get("sections", [])
+        if isinstance(s, dict) and "type" in s
+    }
+
+
+def _extract_mcp_providers(init_res: dict[str, Any] | None) -> list[dict[str, Any]]:
+    mcp = _index_sections(init_res).get("mcp") or {}
+    return list(mcp.get("mcpProviders") or mcp.get("servers") or [])
+
+
+def _android_use_already_off(sections: dict[str, dict[str, Any]]) -> bool:
+    prefs = (sections.get("preferences") or {}).get("preferences") or {}
+    view = prefs.get("androidUse")
+    if not isinstance(view, dict):
+        return False
+    return view.get("enabled") is False and str(view.get("state") or "").upper() == "OFF"
+
+
+async def _configure_android_use(
+    client: Any,
+    init_res: dict[str, Any],
+    *,
+    want_on: bool,
+    serial: str | None,
+    port: int,
+    package: str,
+    on_approval: Any,
+    foreground_settle_seconds: float = 0.5,
+) -> tuple[Any, dict[str, Any]]:
+    """Toggle tools/setAndroidUse safely, preventing or recovering from taskless SIGKILL on disable."""
+    sections = _index_sections(init_res)
+    if not want_on and not _android_use_already_off(sections):
+        _launch_bothy_activity(serial, package)
+        if foreground_settle_seconds > 0:
+            await asyncio.sleep(foreground_settle_seconds)
+    try:
+        await client.request("tools/setAndroidUse", {"on": want_on})
+        return client, init_res
+    except (ConnectionError, OSError):
+        if want_on:
+            raise
+    # Disabling AndroidUse unbinds AndroidUseAccessibilityService; if Bothy had no foreground task
+    # (e.g. right after android_world), ActivityManager may SIGKILL it mid-RPC after persisting the switch.
+    await client.close()
+    _launch_bothy_activity(serial, package)
+    await ensure_bothy_socket(serial, local_port=port, package=package)
+    fresh = BothyProtocolClient(port=port)
+    try:
+        fresh_init = await fresh.connect(approvals=True, on_approval=on_approval)
+        await fresh.request("tools/setAndroidUse", {"on": False})
+    except BaseException:
+        await fresh.close()
+        raise
+    return fresh, fresh_init
+
+
+def _extract_saved_mcp_id(result: Any) -> str | None:
+    """Extract a server-assigned MCP id directly from an mcp/save JSON-RPC response, if present."""
+    if not isinstance(result, dict):
+        return None
+    for key in ("id", "serverId"):
+        value = result.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    server = result.get("server")
+    if isinstance(server, dict):
+        value = server.get("id")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _mcp_provider_url(provider: dict[str, Any]) -> str:
+    server = provider.get("server")
+    if isinstance(server, dict) and isinstance(server.get("url"), str):
+        return server["url"].strip()
+    if isinstance(provider.get("url"), str):
+        return provider["url"].strip()
+    return ""
+
+
+def _match_saved_mcp_id_from_providers(
+    providers: list[dict[str, Any]],
+    *,
+    before_ids: set[str],
+    url: str,
+    label: str,
+) -> str | None:
+    """Resolve the server-assigned MCP id from live mcpProviders state after mcp/save."""
+    target_url = url.strip()
+    added = [p for p in providers if isinstance(p, dict) and p.get("id") and str(p["id"]) not in before_ids]
+    for provider in added:
+        if target_url and _mcp_provider_url(provider) == target_url:
+            return str(provider["id"])
+    if len(added) == 1:
+        return str(added[0]["id"])
+    for provider in added:
+        if str(provider.get("label") or "").strip() == label.strip():
+            return str(provider["id"])
+    for provider in providers:
+        if isinstance(provider, dict) and provider.get("id") and target_url and _mcp_provider_url(provider) == target_url:
+            return str(provider["id"])
+    return None
+
+
+async def _save_temp_mcp_server(
+    client: Any,
+    *,
+    preferred_id: str,
+    label: str,
+    url: str,
+    known_ids: set[str],
+    state_wait_seconds: float = 0.5,
+) -> str:
+    """Register a temporary HTTP MCP server and return the actual server-assigned id for cleanup."""
+    before_ids = set(known_ids)
+    current_providers = getattr(client, "mcp_providers", None)
+    if isinstance(current_providers, list):
+        before_ids.update(str(p["id"]) for p in current_providers if isinstance(p, dict) and p.get("id"))
+    mcp_changed = getattr(client, "_mcp_changed", None)
+
+    res = await client.request(
+        "mcp/save",
+        {
+            "preferredId": preferred_id,
+            "label": label,
+            "kind": "HTTP",
+            "url": url,
+        },
+    )
+    if isinstance(res, dict) and res.get("error"):
+        raise RuntimeError(f"mcp/save rejected {preferred_id!r}: {res['error']}")
+
+    assigned_id = _extract_saved_mcp_id(res)
+    if assigned_id is None and isinstance(getattr(client, "mcp_providers", None), list):
+        assigned_id = _match_saved_mcp_id_from_providers(
+            client.mcp_providers,
+            before_ids=before_ids,
+            url=url,
+            label=label,
+        )
+        if assigned_id is None and isinstance(mcp_changed, asyncio.Event) and state_wait_seconds > 0:
+            deadline = time.monotonic() + state_wait_seconds
+            while assigned_id is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                mcp_changed.clear()
+                try:
+                    await asyncio.wait_for(mcp_changed.wait(), timeout=remaining)
+                except TimeoutError:
+                    break
+                assigned_id = _match_saved_mcp_id_from_providers(
+                    client.mcp_providers,
+                    before_ids=before_ids,
+                    url=url,
+                    label=label,
+                )
+    resolved = assigned_id or preferred_id
+    known_ids.add(resolved)
+    return resolved
+
+
 def _restart_bothy_preserving_accessibility(serial: str | None, package: str = BOTHY_PACKAGE) -> None:
     """Cleanly restart Bothy when wedged/timed-out/high-PSS while preserving AndroidUse & AndroidWorld accessibility."""
     cur_acc = _adb(
@@ -283,7 +461,7 @@ def _restart_bothy_preserving_accessibility(serial: str | None, package: str = B
     if cur_acc and cur_acc != "null":
         _adb(serial, "shell", "settings", "put", "secure", "enabled_accessibility_services", cur_acc, check=False)
         _adb(serial, "shell", "settings", "put", "secure", "accessibility_enabled", "1", check=False)
-    _adb(serial, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1", check=False)
+    _launch_bothy_activity(serial, package)
 
 
 def maybe_restart_bothy_if_unhealthy(
@@ -343,7 +521,7 @@ async def ensure_bothy_socket(
 
     if await probe():
         return
-    _adb(serial, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1", check=False)
+    _launch_bothy_activity(serial, package)
     first_deadline = time.monotonic() + min(6.0, wait_seconds)
     while time.monotonic() < first_deadline:
         if await probe():
@@ -411,6 +589,7 @@ def bothy_device_solver(
         local_servers: list[LocalMcpServer] = []
         reversed_ports: list[int] = []
         registered_mcp_ids: list[str] = []
+        registered_mcp_urls: set[str] = set()
 
         if ollama_port:
             _adb(serial, "reverse", f"tcp:{ollama_port}", f"tcp:{ollama_port}")
@@ -439,7 +618,18 @@ def bothy_device_solver(
 
         try:
             init_res = await client.connect(approvals=True, on_approval=handle_server_request)
-            sections = {s["type"]: s for s in (init_res.get("snapshot") or {}).get("sections", []) if "type" in s}
+            effective_android_use = meta.get("android_use", android_use)
+            if effective_android_use is not None:
+                client, init_res = await _configure_android_use(
+                    client,
+                    init_res,
+                    want_on=bool(effective_android_use),
+                    serial=serial,
+                    port=port,
+                    package=package,
+                    on_approval=handle_server_request,
+                )
+            sections = _index_sections(init_res)
             editor = (sections.get("model") or {}).get("configEditor") or {}
             if meta.get("isolate_user_memory"):
                 memory = sections.get("memory")
@@ -453,9 +643,10 @@ def bothy_device_solver(
                     state.metadata["user_memory_isolation"] = "already_disabled"
             existing_mcps = {
                 str(s.get("id")): bool(s.get("enabled", True))
-                for s in ((sections.get("mcp") or {}).get("mcpProviders") or (sections.get("mcp") or {}).get("servers", []))
+                for s in _extract_mcp_providers(init_res)
                 if s.get("id")
             }
+            known_mcp_ids = set(existing_mcps)
             want_pg = bool(use_playground and meta.get("use_playground", True))
             if want_pg:
                 for pg_id, pg_label, pg_path in (
@@ -472,6 +663,7 @@ def bothy_device_solver(
                                 "url": f"http://127.0.0.1:8790{pg_path}",
                             },
                         )
+                        known_mcp_ids.add(pg_id)
                     elif not existing_mcps[pg_id]:
                         await client.request("mcp/setEnabled", {"id": pg_id, "enabled": True})
             else:
@@ -492,16 +684,16 @@ def bothy_device_solver(
                 _adb(serial, "reverse", f"tcp:{srv_port}", f"tcp:{srv_port}")
                 reversed_ports.append(srv_port)
                 mcp_id = str(meta.get("crud_server_id") or "bench_crud")
-                await client.request(
-                    "mcp/save",
-                    {
-                        "preferredId": mcp_id,
-                        "label": "Bench MCP",
-                        "kind": "HTTP",
-                        "url": f"http://127.0.0.1:{srv_port}/mcp",
-                    },
+                mcp_url = f"http://127.0.0.1:{srv_port}/mcp"
+                saved_id = await _save_temp_mcp_server(
+                    client,
+                    preferred_id=mcp_id,
+                    label="Bench MCP",
+                    url=mcp_url,
+                    known_ids=known_mcp_ids,
                 )
-                registered_mcp_ids.append(mcp_id)
+                registered_mcp_ids.append(saved_id)
+                registered_mcp_urls.add(mcp_url)
 
             if meta.get("filesystem_root"):
                 fs_srv = make_filesystem_mcp_server(meta["filesystem_root"], server_name="filesystem").start()
@@ -511,16 +703,16 @@ def bothy_device_solver(
                 _adb(serial, "reverse", f"tcp:{fs_port}", f"tcp:{fs_port}")
                 reversed_ports.append(fs_port)
                 fs_id = str(meta.get("filesystem_server_id") or "filesystem")
-                await client.request(
-                    "mcp/save",
-                    {
-                        "preferredId": fs_id,
-                        "label": "Filesystem",
-                        "kind": "HTTP",
-                        "url": f"http://127.0.0.1:{fs_port}/mcp",
-                    },
+                fs_url = f"http://127.0.0.1:{fs_port}/mcp"
+                saved_fs_id = await _save_temp_mcp_server(
+                    client,
+                    preferred_id=fs_id,
+                    label="Filesystem",
+                    url=fs_url,
+                    known_ids=known_mcp_ids,
                 )
-                registered_mcp_ids.append(fs_id)
+                registered_mcp_ids.append(saved_fs_id)
+                registered_mcp_urls.add(fs_url)
 
             for extra_srv in meta.get("extra_mcp_servers") or []:
                 ext_port = int(extra_srv["port"])
@@ -529,16 +721,16 @@ def bothy_device_solver(
                 ext_label = str(extra_srv.get("label") or ext_id)
                 _adb(serial, "reverse", f"tcp:{ext_port}", f"tcp:{ext_port}")
                 reversed_ports.append(ext_port)
-                await client.request(
-                    "mcp/save",
-                    {
-                        "preferredId": ext_id,
-                        "label": ext_label,
-                        "kind": "HTTP",
-                        "url": f"http://127.0.0.1:{ext_port}{ext_path}",
-                    },
+                ext_url = f"http://127.0.0.1:{ext_port}{ext_path}"
+                saved_ext_id = await _save_temp_mcp_server(
+                    client,
+                    preferred_id=ext_id,
+                    label=ext_label,
+                    url=ext_url,
+                    known_ids=known_mcp_ids,
                 )
-                registered_mcp_ids.append(ext_id)
+                registered_mcp_ids.append(saved_ext_id)
+                registered_mcp_urls.add(ext_url)
 
             if profile_id or model_name or variant:
                 select_params: dict[str, Any] = {}
@@ -550,9 +742,6 @@ def bothy_device_solver(
                     select_params["variant"] = variant
                 await client.request("model/select", select_params)
                 editor = {**editor, **select_params}
-            effective_android_use = meta.get("android_use", android_use)
-            if effective_android_use is not None:
-                await client.request("tools/setAndroidUse", {"on": bool(effective_android_use)})
 
             started = await client.request("thread/start", {})
             thread_id = str(started["threadId"])
@@ -577,7 +766,15 @@ def bothy_device_solver(
                     await client.request("memory/setEnabled", {"on": True}, timeout=5)
                 except (TimeoutError, ConnectionError, RuntimeError) as error:
                     state.metadata["user_memory_restore_error"] = str(error)
-            for mcp_id in registered_mcp_ids:
+            cleanup_ids = list(dict.fromkeys(registered_mcp_ids))
+            current_providers = getattr(client, "mcp_providers", None)
+            if registered_mcp_urls and isinstance(current_providers, list):
+                for provider in current_providers:
+                    if isinstance(provider, dict) and provider.get("id") and _mcp_provider_url(provider) in registered_mcp_urls:
+                        pid = str(provider["id"])
+                        if pid not in cleanup_ids:
+                            cleanup_ids.append(pid)
+            for mcp_id in cleanup_ids:
                 try:
                     await client.request("mcp/delete", {"id": mcp_id}, timeout=5.0)
                 except Exception:

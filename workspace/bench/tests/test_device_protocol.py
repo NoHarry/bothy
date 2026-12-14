@@ -6,10 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from bothy_bench.budget import BudgetLimitReachedError, RunBudgetGuard
+from bothy_bench.budget import BudgetLimitReachedError, PRICE_PROFILES_CNY, RunBudgetGuard, estimate_cost_cny
 from bothy_bench.environments.android_world_worker import _evaluate
 from bothy_bench.solvers import bothy_device, device_turns
-from bothy_bench.tasks import android_world_external as aw
+from bothy_bench.tasks import (
+    android_world_external as aw,
+    beam_external,
+    mcpmark_external,
+    tau2_external,
+)
 
 
 def item(item_id, content, role="ASSISTANT", **kwargs):
@@ -198,3 +203,468 @@ def test_prior_turn_snapshot_cannot_replace_the_current_answer():
     turn = stream.summary(False)
     assert turn["final_answer"] == "current"
     assert turn["runtime_status"] == "WAITING_FOR_ANSWER"
+
+
+def test_disable_android_use_launches_activity_and_orders_before_setup(monkeypatch, tmp_path):
+    events: list[object] = []
+
+    class RecordingClient(Client):
+        async def connect(self, **kwargs):
+            return {
+                "snapshot": {
+                    "sections": [
+                        {"type": "memory", "memory": {"enabled": True}},
+                        {"type": "preferences", "preferences": {"androidUse": {"enabled": True, "state": "CONNECTED"}}},
+                    ]
+                }
+            }
+
+        async def request(self, method, params, **kwargs):
+            events.append((method, params))
+            return await super().request(method, params, **kwargs)
+
+    async def fake_socket(*args, **kwargs):
+        return None
+
+    async def fast_sleep(_delay):
+        return None
+
+    def fake_adb(serial, *args, **kwargs):
+        events.append(("adb", serial, args))
+        return ""
+
+    client = RecordingClient([item(1, "ok", final=True), ("turn/completed", {"result": {"outcome": "completed"}})])
+    monkeypatch.setattr(bothy_device, "BothyProtocolClient", lambda **kwargs: client)
+    monkeypatch.setattr(bothy_device, "_adb", fake_adb)
+    monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+    monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+    monkeypatch.setattr(bothy_device.asyncio, "sleep", fast_sleep)
+
+    state = SimpleNamespace(
+        sample_id="after_aw",
+        input_text="hello",
+        messages=[],
+        metadata={"android_use": False, "isolate_user_memory": True, "use_playground": False},
+    )
+    solve = bothy_device.bothy_device_solver(
+        serial="emulator-5554",
+        profile_id="third_party",
+        model_name="qwen4",
+        android_use=False,
+        use_playground=False,
+        pull_log=False,
+        artifacts_dir=str(tmp_path),
+    )
+    asyncio.run(solve(state, None))
+
+    monkey_idx = next(i for i, e in enumerate(events) if e[0] == "adb" and "monkey" in e[2])
+    set_idx = next(i for i, e in enumerate(events) if e == ("tools/setAndroidUse", {"on": False}))
+    mem_idx = next(i for i, e in enumerate(events) if e == ("memory/setEnabled", {"on": False}))
+    sel_idx = next(i for i, e in enumerate(events) if e[0] == "model/select")
+    assert monkey_idx < set_idx < mem_idx < sel_idx
+
+
+def test_disable_android_use_skips_activity_launch_when_already_off(monkeypatch, tmp_path):
+    adb_calls: list[tuple[str, ...]] = []
+
+    class AlreadyOffClient(Client):
+        async def connect(self, **kwargs):
+            return {
+                "snapshot": {
+                    "sections": [
+                        {"type": "preferences", "preferences": {"androidUse": {"enabled": False, "state": "OFF"}}},
+                    ]
+                }
+            }
+
+    async def fake_socket(*args, **kwargs):
+        return None
+
+    client = AlreadyOffClient([item(1, "ok", final=True), ("turn/completed", {"result": {"outcome": "completed"}})])
+    monkeypatch.setattr(bothy_device, "BothyProtocolClient", lambda **kwargs: client)
+    monkeypatch.setattr(bothy_device, "_adb", lambda _serial, *args, **kwargs: (adb_calls.append(args) or ""))
+    monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+    monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+
+    state = SimpleNamespace(sample_id="already_off", input_text="hello", messages=[], metadata={"use_playground": False})
+    solve = bothy_device.bothy_device_solver(
+        serial="emulator-5554", android_use=False, use_playground=False, pull_log=False, artifacts_dir=str(tmp_path),
+    )
+    asyncio.run(solve(state, None))
+
+    assert not any("monkey" in args for args in adb_calls)
+    assert ("tools/setAndroidUse", {"on": False}) in client.calls
+
+
+def test_disable_android_use_recovers_after_mid_rpc_connection_close(monkeypatch, tmp_path):
+    socket_calls: list[tuple[str | None, int]] = []
+    adb_calls: list[tuple[str, ...]] = []
+
+    class KilledOnDisableClient(Client):
+        def __init__(self):
+            super().__init__([])
+            self.closed = False
+
+        async def connect(self, **kwargs):
+            return {
+                "snapshot": {
+                    "sections": [
+                        {"type": "preferences", "preferences": {"androidUse": {"enabled": True, "state": "CONNECTED"}}},
+                    ]
+                }
+            }
+
+        async def request(self, method, params, **kwargs):
+            self.calls.append((method, params))
+            if method == "tools/setAndroidUse" and params == {"on": False}:
+                raise ConnectionError("Bothy protocol connection closed")
+            return {}
+
+    class RecoveredClient(Client):
+        def __init__(self):
+            super().__init__([item(1, "recovered", final=True), ("turn/completed", {"result": {"outcome": "completed"}})])
+            self.closed = False
+
+        async def connect(self, **kwargs):
+            return {
+                "serverInfo": {"name": "bothy", "version": "recovered"},
+                "snapshot": {
+                    "sections": [
+                        {"type": "preferences", "preferences": {"androidUse": {"enabled": False, "state": "OFF"}}},
+                    ]
+                },
+            }
+
+    first_client = KilledOnDisableClient()
+    second_client = RecoveredClient()
+    clients = iter([first_client, second_client])
+
+    async def fake_socket(serial, *, local_port=8791, **_kwargs):
+        socket_calls.append((serial, local_port))
+
+    async def fast_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(bothy_device, "BothyProtocolClient", lambda **kwargs: next(clients))
+    monkeypatch.setattr(bothy_device, "_adb", lambda _serial, *args, **kwargs: (adb_calls.append(args) or ""))
+    monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+    monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+    monkeypatch.setattr(bothy_device.asyncio, "sleep", fast_sleep)
+
+    state = SimpleNamespace(sample_id="recover", input_text="hello", messages=[], metadata={"use_playground": False})
+    solve = bothy_device.bothy_device_solver(
+        serial="emulator-5554", android_use=False, use_playground=False, pull_log=False, artifacts_dir=str(tmp_path),
+    )
+    out = asyncio.run(solve(state, None))
+
+    assert first_client.closed is True
+    assert second_client.closed is True
+    assert len(socket_calls) == 2
+    assert sum(1 for args in adb_calls if "monkey" in args) == 2
+    assert ("tools/setAndroidUse", {"on": False}) in second_client.calls
+    assert out.output.completion == "recovered"
+    assert out.metadata["bothy_server_info"] == {"name": "bothy", "version": "recovered"}
+
+
+def test_enable_android_use_does_not_swallow_connection_error(monkeypatch, tmp_path):
+    class FailingEnableClient(Client):
+        async def request(self, method, params, **kwargs):
+            self.calls.append((method, params))
+            if method == "tools/setAndroidUse":
+                raise ConnectionError("Bothy protocol connection closed")
+            return {}
+
+    async def fake_socket(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(bothy_device, "BothyProtocolClient", lambda **kwargs: FailingEnableClient([]))
+    monkeypatch.setattr(bothy_device, "_adb", lambda *args, **kwargs: "")
+    monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+
+    state = SimpleNamespace(sample_id="fail_enable", input_text="hello", messages=[], metadata={"use_playground": False})
+    solve = bothy_device.bothy_device_solver(
+        serial="emulator-5554", android_use=True, use_playground=False, pull_log=False, artifacts_dir=str(tmp_path),
+    )
+    with pytest.raises(ConnectionError, match="Bothy protocol connection closed"):
+        asyncio.run(solve(state, None))
+
+
+def test_mcp_save_deduplicated_response_id_is_deleted_on_cleanup(monkeypatch, tmp_path):
+    fs_root = tmp_path / "fs"
+    fs_root.mkdir()
+
+    class DedupResponseClient(Client):
+        async def request(self, method, params, **kwargs):
+            self.calls.append((method, params))
+            if method == "mcp/save":
+                pref = params.get("preferredId")
+                if pref == "filesystem":
+                    return {"id": "filesystem2"}
+                if pref == "tau2_airline":
+                    return {"server": {"id": "tau2_airline2"}}
+                return {}
+            return {"threadId": "t"}
+
+    async def fake_socket(*args, **kwargs):
+        return None
+
+    client = DedupResponseClient([item(1, "done", final=True), ("turn/completed", {"result": {"outcome": "completed"}})])
+    monkeypatch.setattr(bothy_device, "BothyProtocolClient", lambda **kwargs: client)
+    monkeypatch.setattr(bothy_device, "_adb", lambda *args, **kwargs: "")
+    monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+    monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+
+    state = SimpleNamespace(
+        sample_id="mcp_dedup_resp",
+        input_text="work",
+        messages=[],
+        metadata={
+            "use_playground": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+            "extra_mcp_servers": [
+                {"id": "tau2_airline", "label": "Tau2 Airline", "port": 18765, "path": "/mcp"},
+                {"id": "fallback_srv", "label": "Fallback", "port": 18766, "path": "/mcp"},
+            ],
+        },
+    )
+    solve = bothy_device.bothy_device_solver(
+        serial="emulator-5554", use_playground=False, pull_log=False, artifacts_dir=str(tmp_path),
+    )
+    asyncio.run(solve(state, None))
+
+    deleted = [params["id"] for method, params in client.calls if method == "mcp/delete"]
+    assert deleted == ["filesystem2", "tau2_airline2", "fallback_srv"]
+
+
+def test_mcp_save_deduplicated_id_resolved_from_live_state_changed_notification(monkeypatch, tmp_path):
+    """Live agent-app-server returns SaveResult(error=null) ({}) and publishes the assigned id via state/changed."""
+    fs_root = tmp_path / "fs_live"
+    fs_root.mkdir()
+    deleted_ids: list[str] = []
+
+    async def run_test() -> None:
+        async def handle_conn(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            providers = [
+                {
+                    "id": "filesystem",
+                    "label": "Filesystem",
+                    "enabled": True,
+                    "server": {
+                        "id": "filesystem",
+                        "label": "Filesystem",
+                        "kind": "HTTP",
+                        "enabled": True,
+                        "url": "http://127.0.0.1:41111/mcp",
+                    },
+                }
+            ]
+
+            async def send(obj: dict) -> None:
+                writer.write((json.dumps(obj) + "\n").encode("utf-8"))
+                await writer.drain()
+
+            try:
+                while True:
+                    line = await reader.readline()
+                    if not line:
+                        break
+                    msg = json.loads(line.decode("utf-8"))
+                    method = msg.get("method")
+                    req_id = msg.get("id")
+                    params = msg.get("params") or {}
+                    if req_id is None:
+                        continue
+                    if method == "initialize":
+                        await send({
+                            "id": req_id,
+                            "result": {
+                                "serverInfo": {"name": "bothy-stub"},
+                                "snapshot": {
+                                    "sections": [
+                                        {"type": "mcp", "mcpProviders": list(providers)},
+                                        {"type": "preferences", "preferences": {"androidUse": {"enabled": False, "state": "OFF"}}},
+                                    ]
+                                },
+                            },
+                        })
+                    elif method == "mcp/save":
+                        # First reply {} (SaveResult(error=null)), send an unrelated mcp state/changed,
+                        # and then push the trailing state/changed containing deduplicated "filesystem2".
+                        await send({"id": req_id, "result": {}})
+                        await send({
+                            "method": "state/changed",
+                            "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}},
+                        })
+                        new_entry = {
+                            "id": "filesystem2",
+                            "label": params["label"],
+                            "enabled": True,
+                            "server": {
+                                "id": "filesystem2",
+                                "label": params["label"],
+                                "kind": params["kind"],
+                                "enabled": True,
+                                "url": params["url"],
+                            },
+                        }
+                        providers.append(new_entry)
+                        await asyncio.sleep(0.02)
+                        await send({
+                            "method": "state/changed",
+                            "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}},
+                        })
+                    elif method == "thread/start":
+                        await send({"id": req_id, "result": {"threadId": "t-live"}})
+                    elif method == "turn/start":
+                        await send({"id": req_id, "result": {}})
+                        await send({"method": "turn/started", "params": {"threadId": "t-live", "requestId": "r1"}})
+                        await send({
+                            "method": "item/started",
+                            "params": {
+                                "threadId": "t-live",
+                                "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "done", "final": True},
+                            },
+                        })
+                        await send({
+                            "method": "turn/completed",
+                            "params": {"threadId": "t-live", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
+                        })
+                    elif method == "mcp/delete":
+                        deleted_ids.append(params["id"])
+                        await send({"id": req_id, "result": {}})
+                    else:
+                        await send({"id": req_id, "result": {}})
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        server = await asyncio.start_server(handle_conn, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+
+        async def fake_socket(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(bothy_device, "_adb", lambda *args, **kwargs: "")
+        monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+        monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+
+        state = SimpleNamespace(
+            sample_id="mcp_live_state",
+            input_text="check files",
+            messages=[],
+            metadata={
+                "use_playground": False,
+                "android_use": False,
+                "filesystem_root": str(fs_root),
+                "filesystem_server_id": "filesystem",
+            },
+        )
+        solve = bothy_device.bothy_device_solver(
+            serial="emulator-5554", port=port, android_use=False, use_playground=False, pull_log=False, artifacts_dir=str(tmp_path),
+        )
+        try:
+            out = await solve(state, None)
+            assert out.output.completion == "done"
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    asyncio.run(run_test())
+    assert deleted_ids == ["filesystem2"]
+
+
+def test_budget_zero_cost_qwen4_and_local_profiles(tmp_path):
+    metrics = {"tokens": {"uncached_input": 200_000, "cache_read": 800_000, "output": 50_000}}
+    assert "qwen4" in PRICE_PROFILES_CNY
+    assert "local" in PRICE_PROFILES_CNY
+    assert estimate_cost_cny(metrics, "qwen4") == 0.0
+    assert estimate_cost_cny(metrics, "local") == 0.0
+    assert estimate_cost_cny(metrics, "ollama") == 0.0
+    assert estimate_cost_cny(metrics, "deepseek-flash") > 0.0
+
+    ledger = tmp_path / "budget_ledger.json"
+    guard = RunBudgetGuard(max_cost_cny=1.0, ledger_path=ledger, price_profile="qwen4")
+    sample_cny, total_cny = guard.record_sample("s1", metrics)
+    assert (sample_cny, total_cny) == (0.0, 0.0)
+    guard.check_before_sample("s2")
+    saved = json.loads(ledger.read_text(encoding="utf-8"))
+    assert saved["price_profile"] == "qwen4"
+    assert saved["total_cny"] == 0.0
+
+
+def test_external_tasks_forward_price_profile(monkeypatch):
+    seen: dict[str, dict] = {}
+
+    def capture(name: str):
+        def fake_solver(**kwargs):
+            seen[name] = kwargs
+            return lambda state, _gen: state
+
+        return fake_solver
+
+    monkeypatch.setattr(mcpmark_external, "bothy_device_solver", capture("mcpmark_filesystem"))
+    monkeypatch.setattr(beam_external, "bothy_device_solver", capture("beam_100k"))
+    monkeypatch.setattr(aw, "bothy_device_solver", capture("android_world"))
+    monkeypatch.setattr(tau2_external, "run_tau2_episode", capture("tau2_bench"))
+
+    mcpmark_external.mcpmark_filesystem(suite="smoke", price_profile="qwen4")
+    beam_external.beam_100k(suite="smoke", price_profile="qwen4")
+    aw.android_world(suite="smoke", price_profile="qwen4")
+    tau2_external.tau2_bench(suite="smoke", price_profile="qwen4")
+
+    for task_name in ("mcpmark_filesystem", "beam_100k", "android_world", "tau2_bench"):
+        assert seen[task_name]["price_profile"] == "qwen4"
+
+    # Also verify default matches bothy_full ("deepseek-flash").
+    seen.clear()
+    mcpmark_external.mcpmark_filesystem(suite="smoke")
+    beam_external.beam_100k(suite="smoke")
+    aw.android_world(suite="smoke")
+    tau2_external.tau2_bench(suite="smoke")
+    for task_name in ("mcpmark_filesystem", "beam_100k", "android_world", "tau2_bench"):
+        assert seen[task_name]["price_profile"] == "deepseek-flash"
+
+
+def test_tau2_episode_forwards_price_profile_to_device_solver(monkeypatch, tmp_path):
+    tau2_device_kwargs: dict = {}
+
+    class FakeSession:
+        policy = "policy"
+        transferred = False
+
+        def __init__(self, _domain, _task):
+            pass
+
+        def start(self):
+            return 19876
+
+        def stop(self):
+            pass
+
+        def evaluate(self, _text):
+            return True, {"db_match": True}
+
+    def fake_tau2_device_solver(**kwargs):
+        tau2_device_kwargs.update(kwargs)
+
+        async def inner(state, _gen):
+            state.metadata["turn_records"] = [{"final_answer": "ok"}]
+            return state
+
+        return inner
+
+    monkeypatch.setattr(tau2_external, "load_tau2_domain", lambda _d: (None, [SimpleNamespace(user_scenario="s")]))
+    monkeypatch.setattr(tau2_external, "Tau2McpSession", FakeSession)
+    monkeypatch.setattr(tau2_external, "ScenarioUser", lambda _s: SimpleNamespace(opening="hi"))
+    monkeypatch.setattr(tau2_external, "bothy_device_solver", fake_tau2_device_solver)
+
+    solve = tau2_external.run_tau2_episode(
+        user_model=None,
+        max_user_replies=2,
+        artifacts_dir=str(tmp_path),
+        price_profile="qwen4",
+    )
+    state = SimpleNamespace(metadata={"domain": "airline", "tau2_task_index": 0})
+    asyncio.run(solve(state, None))
+    assert tau2_device_kwargs["price_profile"] == "qwen4"
