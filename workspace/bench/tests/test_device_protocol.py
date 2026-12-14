@@ -627,6 +627,10 @@ def _run_live_mcp_protocol_scenario(
     on_mcp_save,
     metadata: dict,
     on_turn_start=None,
+    on_mcp_delete=None,
+    on_thread_start=None,
+    memory_state: dict[str, bool] | None = None,
+    providers_out: list[dict] | None = None,
 ):
     """Run bothy_device_solver against a real local JSON-RPC TCP server to test live MCP lifecycle."""
     providers = [dict(p) for p in initial_providers]
@@ -656,24 +660,36 @@ def _run_live_mcp_protocol_scenario(
                         continue
                     if method == "initialize":
                         initialize_count += 1
+                        sections = [
+                            {"type": "mcp", "mcpProviders": list(providers)},
+                            {"type": "preferences", "preferences": {"androidUse": {"enabled": False, "state": "OFF"}}},
+                        ]
+                        if memory_state is not None:
+                            sections.append({"type": "memory", "memory": {"enabled": memory_state["enabled"]}})
                         await send({
                             "id": req_id,
                             "result": {
                                 "serverInfo": {"name": "bothy-stub"},
                                 "snapshot": {
-                                    "sections": [
-                                        {"type": "mcp", "mcpProviders": list(providers)},
-                                        {"type": "preferences", "preferences": {"androidUse": {"enabled": False, "state": "OFF"}}},
-                                    ]
+                                    "sections": sections,
                                 },
                             },
                         })
+                    elif method == "memory/setEnabled":
+                        if memory_state is not None:
+                            memory_state["enabled"] = bool(params.get("on"))
+                        await send({"id": req_id, "result": {}})
                     elif method == "mcp/save":
                         keep_open = await on_mcp_save(req_id, params, providers, send)
                         if keep_open is False:
                             break
                     elif method == "thread/start":
-                        await send({"id": req_id, "result": {"threadId": "t-live"}})
+                        if on_thread_start is not None:
+                            keep_open = await on_thread_start(req_id, params, providers, send, initialize_count)
+                            if keep_open is False:
+                                break
+                        else:
+                            await send({"id": req_id, "result": {"threadId": "t-live"}})
                     elif method == "turn/start":
                         if on_turn_start is not None:
                             await on_turn_start(providers, send)
@@ -691,9 +707,14 @@ def _run_live_mcp_protocol_scenario(
                             "params": {"threadId": "t-live", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
                         })
                     elif method == "mcp/delete":
-                        deleted_ids.append(params["id"])
-                        providers[:] = [p for p in providers if p.get("id") != params["id"]]
-                        await send({"id": req_id, "result": {}})
+                        if on_mcp_delete is not None:
+                            keep_open = await on_mcp_delete(req_id, params, providers, send, initialize_count)
+                            if keep_open is False:
+                                break
+                        else:
+                            deleted_ids.append(params["id"])
+                            providers[:] = [p for p in providers if p.get("id") != params["id"]]
+                            await send({"id": req_id, "result": {}})
                     else:
                         await send({"id": req_id, "result": {}})
             finally:
@@ -738,6 +759,8 @@ def _run_live_mcp_protocol_scenario(
         return state, error
 
     state, error = asyncio.run(run_test())
+    if providers_out is not None:
+        providers_out[:] = list(providers)
     return state, error, deleted_ids, [p["id"] for p in providers], initialize_count
 
 
@@ -1281,3 +1304,411 @@ def test_tau2_episode_forwards_price_profile_to_device_solver(monkeypatch, tmp_p
     state = SimpleNamespace(metadata={"domain": "airline", "tau2_task_index": 0})
     asyncio.run(solve(state, None))
     assert tau2_device_kwargs["price_profile"] == "qwen4"
+
+
+def test_mcp_cleanup_skips_delete_when_temp_provider_replaced_before_cleanup(monkeypatch, tmp_path):
+    """R7-01 repro 1: replacing filesystem2 with a different URL before cleanup must issue 0 deletes."""
+    fs_root = tmp_path / "fs_replaced"
+    fs_root.mkdir()
+    replacement_url = "https://user-replacement.example.com/mcp"
+    saved_url: list[str] = []
+    providers_out: list[dict] = []
+
+    async def on_save(req_id, params, providers, send):
+        saved_url.append(params["url"])
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        await send({"id": req_id, "result": {}})
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+
+    async def on_turn_start(providers, send):
+        providers[:] = [
+            _make_mcp_provider("filesystem2", replacement_url, "User Replacement")
+            if p.get("id") == "filesystem2"
+            else p
+            for p in providers
+        ]
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+
+    state, error, deleted_ids, remaining_ids, init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        on_turn_start=on_turn_start,
+        providers_out=providers_out,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert error is None
+    assert init_count == 1
+    assert deleted_ids == []
+    assert remaining_ids == ["filesystem", "filesystem2"]
+    fs2 = next(p for p in providers_out if p["id"] == "filesystem2")
+    assert fs2["server"]["url"] == replacement_url
+    assert state.metadata["mcp_cleanup_errors"] == [
+        {
+            "id": "filesystem2",
+            "preferred_id": "filesystem",
+            "url": saved_url[0],
+            "observed_url": replacement_url,
+            "reason": "ownership_changed",
+        }
+    ]
+
+
+def test_mcp_cleanup_skips_retry_delete_when_reconnected_provider_url_changed(monkeypatch, tmp_path):
+    """R7-01 repro 2: if first mcp/delete drops and reconnect sees a different URL at filesystem2, do not retry delete."""
+    fs_root = tmp_path / "fs_retry_replaced"
+    fs_root.mkdir()
+    replacement_url = "https://user-replacement.example.com/mcp"
+    saved_url: list[str] = []
+    delete_attempts: list[tuple[int, str]] = []
+    providers_out: list[dict] = []
+
+    async def on_save(req_id, params, providers, send):
+        saved_url.append(params["url"])
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        await send({"id": req_id, "result": {}})
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+
+    async def on_delete(req_id, params, providers, send, conn_num):
+        delete_attempts.append((conn_num, params["id"]))
+        if conn_num == 1:
+            providers[:] = [
+                _make_mcp_provider("filesystem2", replacement_url, "User Replacement")
+                if p.get("id") == "filesystem2"
+                else p
+                for p in providers
+            ]
+            return False
+        providers[:] = [p for p in providers if p.get("id") != params["id"]]
+        await send({"id": req_id, "result": {}})
+        return True
+
+    state, error, _deleted_ids, remaining_ids, init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        on_mcp_delete=on_delete,
+        providers_out=providers_out,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert error is None
+    assert init_count == 2
+    assert delete_attempts == [(1, "filesystem2")]
+    assert remaining_ids == ["filesystem", "filesystem2"]
+    fs2 = next(p for p in providers_out if p["id"] == "filesystem2")
+    assert fs2["server"]["url"] == replacement_url
+    assert state.metadata["mcp_cleanup_errors"] == [
+        {
+            "id": "filesystem2",
+            "preferred_id": "filesystem",
+            "url": saved_url[0],
+            "observed_url": replacement_url,
+            "reason": "ownership_changed",
+        }
+    ]
+
+
+def test_mcp_cleanup_treats_absent_provider_on_reconnect_as_cleanly_gone(monkeypatch, tmp_path):
+    """R7-01: if first mcp/delete actually deleted filesystem2 before dropping, reconnect skips retry with no error."""
+    fs_root = tmp_path / "fs_retry_absent"
+    fs_root.mkdir()
+    delete_attempts: list[tuple[int, str]] = []
+
+    async def on_save(req_id, params, providers, send):
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        await send({"id": req_id, "result": {}})
+        await send({"method": "state/changed", "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}}})
+
+    async def on_delete(req_id, params, providers, send, conn_num):
+        delete_attempts.append((conn_num, params["id"]))
+        providers[:] = [p for p in providers if p.get("id") != params["id"]]
+        if conn_num == 1:
+            return False
+        await send({"id": req_id, "result": {}})
+        return True
+
+    state, error, _deleted_ids, remaining_ids, init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        on_mcp_delete=on_delete,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert error is None
+    assert init_count == 2
+    assert delete_attempts == [(1, "filesystem2")]
+    assert remaining_ids == ["filesystem"]
+    assert "mcp_cleanup_errors" not in state.metadata
+
+
+def test_protocol_client_truncated_eof_frame_closes_cleanly_and_recovers_android_use(monkeypatch, tmp_path):
+    """R7-06: truncated JSON-RPC frame at EOF fails pending request with ConnectionError, closes cleanly, and recovers."""
+
+    class ScriptedWriter:
+        def __init__(self, reader: asyncio.StreamReader, on_message):
+            self.reader = reader
+            self.on_message = on_message
+            self.closed = False
+            self.wait_closed_called = False
+            self._buf = bytearray()
+
+        def write(self, data: bytes) -> None:
+            self._buf.extend(data)
+            while b"\n" in self._buf:
+                raw, _, rest = self._buf.partition(b"\n")
+                self._buf = bytearray(rest)
+                self.on_message(json.loads(raw.decode("utf-8")), self.reader)
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+        async def wait_closed(self) -> None:
+            self.wait_closed_called = True
+
+    def feed_json(reader: asyncio.StreamReader, obj: dict) -> None:
+        reader.feed_data((json.dumps(obj) + "\n").encode("utf-8"))
+
+    # Part 1: direct BothyProtocolClient fed truncated JSON-RPC frame + EOF fails pending request with ConnectionError
+    # and closes cleanly without raising JSONDecodeError.
+    async def check_direct_truncated_eof() -> None:
+        reader = asyncio.StreamReader()
+
+        def on_msg(_msg: dict, r: asyncio.StreamReader) -> None:
+            r.feed_data(b'{"id": 1, "res')
+            r.feed_eof()
+
+        writer = ScriptedWriter(reader, on_msg)
+        client = bothy_device.BothyProtocolClient(port=8791)
+        client._reader = reader
+        client._writer = writer
+        client._reader_task = asyncio.create_task(client._read_loop())
+        with pytest.raises(ConnectionError, match="Truncated JSON-RPC frame at EOF"):
+            await client.request("tools/setAndroidUse", {"on": False})
+        await client.close()
+        await client.close()
+        assert writer.closed is True
+        assert writer.wait_closed_called is True
+
+    asyncio.run(check_direct_truncated_eof())
+
+    # Part 2: end-to-end AndroidUse disable recovery when peer disconnects mid-line during tools/setAndroidUse.
+    writers: list[ScriptedWriter] = []
+    adb_calls: list[tuple[str, ...]] = []
+    socket_calls: list[int] = []
+
+    def on_first_conn(msg: dict, reader: asyncio.StreamReader) -> None:
+        method = msg.get("method")
+        req_id = msg.get("id")
+        if method == "initialize":
+            feed_json(reader, {
+                "id": req_id,
+                "result": {
+                    "serverInfo": {"name": "bothy", "version": "before-truncated-eof"},
+                    "snapshot": {
+                        "sections": [
+                            {"type": "preferences", "preferences": {"androidUse": {"enabled": True, "state": "CONNECTED"}}},
+                        ]
+                    },
+                },
+            })
+        elif method == "tools/setAndroidUse":
+            reader.feed_data(b'{"id": 1, "res')
+            reader.feed_eof()
+
+    def on_second_conn(msg: dict, reader: asyncio.StreamReader) -> None:
+        method = msg.get("method")
+        req_id = msg.get("id")
+        if req_id is None:
+            return
+        if method == "initialize":
+            feed_json(reader, {
+                "id": req_id,
+                "result": {
+                    "serverInfo": {"name": "bothy", "version": "after-truncated-eof"},
+                    "snapshot": {
+                        "sections": [
+                            {"type": "preferences", "preferences": {"androidUse": {"enabled": False, "state": "OFF"}}},
+                        ]
+                    },
+                },
+            })
+        elif method == "thread/start":
+            feed_json(reader, {"id": req_id, "result": {"threadId": "t-recovered"}})
+        elif method == "turn/start":
+            feed_json(reader, {"id": req_id, "result": {}})
+            feed_json(reader, {"method": "turn/started", "params": {"threadId": "t-recovered", "requestId": "r1"}})
+            feed_json(reader, {
+                "method": "item/started",
+                "params": {
+                    "threadId": "t-recovered",
+                    "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "recovered-truncated", "final": True},
+                },
+            })
+            feed_json(reader, {
+                "method": "turn/completed",
+                "params": {"threadId": "t-recovered", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
+            })
+        else:
+            feed_json(reader, {"id": req_id, "result": {}})
+
+    handlers = iter([on_first_conn, on_second_conn])
+
+    async def fake_open_connection(_host, _port, **_kwargs):
+        reader = asyncio.StreamReader()
+        writer = ScriptedWriter(reader, next(handlers))
+        writers.append(writer)
+        return reader, writer
+
+    async def fake_socket(_serial, *, local_port=8791, **_kwargs):
+        socket_calls.append(local_port)
+
+    async def fast_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(bothy_device.asyncio, "open_connection", fake_open_connection)
+    monkeypatch.setattr(bothy_device, "_adb", lambda _serial, *args, **kwargs: (adb_calls.append(args) or ""))
+    monkeypatch.setattr(bothy_device, "ensure_bothy_socket", fake_socket)
+    monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
+    monkeypatch.setattr(bothy_device.asyncio, "sleep", fast_sleep)
+
+    state = SimpleNamespace(sample_id="truncated_recover", input_text="hello", messages=[], metadata={"use_playground": False})
+    solve = bothy_device.bothy_device_solver(
+        serial="emulator-5554",
+        android_use=False,
+        use_playground=False,
+        pull_log=False,
+        artifacts_dir=str(tmp_path),
+    )
+    out = asyncio.run(solve(state, None))
+
+    assert len(writers) == 2
+    assert all(w.closed and w.wait_closed_called for w in writers)
+    assert len(socket_calls) == 2
+    assert sum(1 for args in adb_calls if "monkey" in args) == 2
+    assert out.output.completion == "recovered-truncated"
+    assert out.metadata["bothy_server_info"] == {"name": "bothy", "version": "after-truncated-eof"}
+
+
+def test_protocol_client_malformed_complete_line_surfaces_json_decode_error_and_closes_writer():
+    """R7-06 control: a malformed complete newline-terminated frame must still report JSONDecodeError and close writer."""
+
+    class RecordingWriter:
+        def __init__(self, reader: asyncio.StreamReader) -> None:
+            self.reader = reader
+            self.closed = False
+            self.wait_closed_called = False
+
+        def write(self, _data: bytes) -> None:
+            self.reader.feed_data(b"not-json\n")
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+        async def wait_closed(self) -> None:
+            self.wait_closed_called = True
+
+    async def run_check() -> None:
+        reader = asyncio.StreamReader()
+        writer = RecordingWriter(reader)
+        client = bothy_device.BothyProtocolClient(port=8791)
+        client._reader = reader
+        client._writer = writer
+        client._reader_task = asyncio.create_task(client._read_loop())
+        with pytest.raises(json.JSONDecodeError):
+            await client.request("ping", {})
+        with pytest.raises(json.JSONDecodeError):
+            await client.close()
+        assert writer.closed is True
+        assert writer.wait_closed_called is True
+
+    asyncio.run(run_check())
+
+
+def test_cleanup_reconnects_once_to_restore_memory_and_delete_leaked_temp_mcp(monkeypatch, tmp_path):
+    """R7-07 repro 1: dropped mcp/save reconnects ONCE to restore user memory and delete the leaked temp MCP server."""
+    fs_root = tmp_path / "fs_mem_drop"
+    fs_root.mkdir()
+    memory_state = {"enabled": True}
+
+    async def on_save(_req_id, params, providers, _send):
+        assert memory_state["enabled"] is False
+        providers.append(_make_mcp_provider("filesystem2", params["url"], params["label"]))
+        return False
+
+    state, error, deleted_ids, remaining_ids, init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[_make_mcp_provider("filesystem", "http://127.0.0.1:41111/mcp")],
+        on_mcp_save=on_save,
+        memory_state=memory_state,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "isolate_user_memory": True,
+            "filesystem_root": str(fs_root),
+            "filesystem_server_id": "filesystem",
+        },
+    )
+    assert isinstance(error, ConnectionError)
+    assert init_count == 2
+    assert memory_state["enabled"] is True
+    assert "user_memory_restore_error" not in state.metadata
+    assert deleted_ids == ["filesystem2"]
+    assert remaining_ids == ["filesystem"]
+    assert "mcp_cleanup_errors" not in state.metadata
+
+
+def test_cleanup_reconnects_to_restore_memory_with_zero_temp_mcps(monkeypatch, tmp_path):
+    """R7-07 repro 2: connection drop with zero temp MCP registrations still reconnects to restore user memory."""
+    memory_state = {"enabled": True}
+
+    async def on_save(_req_id, _params, _providers, _send):
+        raise AssertionError("No mcp/save should be issued when there are zero temporary MCP registrations")
+
+    async def on_thread_start(_req_id, _params, _providers, _send, _conn_num):
+        assert memory_state["enabled"] is False
+        return False
+
+    state, error, deleted_ids, remaining_ids, init_count = _run_live_mcp_protocol_scenario(
+        monkeypatch,
+        tmp_path,
+        initial_providers=[],
+        on_mcp_save=on_save,
+        on_thread_start=on_thread_start,
+        memory_state=memory_state,
+        metadata={
+            "use_playground": False,
+            "android_use": False,
+            "isolate_user_memory": True,
+        },
+    )
+    assert isinstance(error, ConnectionError)
+    assert init_count == 2
+    assert memory_state["enabled"] is True
+    assert "user_memory_restore_error" not in state.metadata
+    assert deleted_ids == []
+    assert remaining_ids == []
