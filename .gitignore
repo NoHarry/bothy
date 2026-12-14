@@ -53,3 +53,30 @@ workspace/apps/android/tools/voice/.cache/
 # Signing keys never go in the repository (BOTHY_SIGNING_* in local.properties points at one outside it).
 *.jks
 *.keystore
+
+# Flutter / Dart / iOS generated artifacts (keep pubspec.lock tracked)
+.dart_tool/
+**/.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+**/.pub-cache/
+**/.pub/
+**/ephemeral/
+**/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/.last_build_id
+**/ios/Flutter/App.framework
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+**/coverage/
+app.*.symbols
+app.*.map.json

@@ -41,6 +41,7 @@ if (agentRuntimeDir.isNotEmpty() && file(agentRuntimeDir).resolve("settings.grad
 
 include(":bothy-protocol")
 include(":bothy-server")
+include(":bothy-mobile-server")
 include(":bothy-app")
 include(":bothy-voice")
 include(":bothy-llm")
