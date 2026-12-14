@@ -186,6 +186,7 @@ class BothyProtocolClient:
         self.model_editor: dict[str, Any] = {}
         self.mcp_providers: list[dict[str, Any]] = []
         self.has_mcp_snapshot: bool = False
+        self._mcp_generation: int = 0
         self._mcp_changed = asyncio.Event()
 
     @property
@@ -199,6 +200,10 @@ class BothyProtocolClient:
             self.port,
             limit=64 * 1024 * 1024,
         )
+        self.mcp_providers = []
+        self.has_mcp_snapshot = False
+        self._mcp_generation = 0
+        self._mcp_changed.clear()
         self._reader_task = asyncio.create_task(self._read_loop())
         try:
             self.initialize_result = await self.request(
@@ -208,9 +213,10 @@ class BothyProtocolClient:
                     "capabilities": {"approvals": approvals},
                 },
             )
-            self.has_mcp_snapshot = "mcp" in _index_sections(self.initialize_result)
-            self.mcp_providers = _extract_mcp_providers(self.initialize_result)
-            self._mcp_changed.clear()
+            if self._mcp_generation == 0:
+                self.has_mcp_snapshot = "mcp" in _index_sections(self.initialize_result)
+                self.mcp_providers = _extract_mcp_providers(self.initialize_result)
+                self._mcp_changed.clear()
             await self.notify("initialized", {})
             return self.initialize_result
         except BaseException:
@@ -313,6 +319,7 @@ class BothyProtocolClient:
                         elif section.get("type") == "mcp":
                             self.has_mcp_snapshot = True
                             self.mcp_providers = list(section.get("mcpProviders") or section.get("servers") or [])
+                            self._mcp_generation += 1
                             self._mcp_changed.set()
                     await self._notifications.put((str(msg["method"]), params))
                 elif "id" in msg:
@@ -629,7 +636,6 @@ class _CleanupSession:
         self.refreshed_providers: list[dict[str, Any]] | None = None
         self.refresh_has_mcp_section = False
         self.refresh_error: Exception | None = None
-        self.same_client_stub = False
 
     def current_refreshed_providers(self) -> list[dict[str, Any]] | None:
         if self.refresh_client is not None:
@@ -638,6 +644,8 @@ class _CleanupSession:
             if getattr(self.refresh_client, "has_mcp_snapshot", False):
                 providers = getattr(self.refresh_client, "mcp_providers", None)
                 if isinstance(providers, list):
+                    self.refresh_has_mcp_section = True
+                    self.refreshed_providers = list(providers)
                     return list(providers)
         return list(self.refreshed_providers) if self.refreshed_providers is not None else None
 
@@ -645,14 +653,10 @@ class _CleanupSession:
         if force_reconnect:
             await self.close_refresh_client()
             self.refresh_error = None
-            self.refreshed_providers = None
-            self.refresh_has_mcp_section = False
         if self.refresh_client is not None and not _is_client_disconnected(self.refresh_client):
             return self.refresh_client
         if self.refresh_client is not None:
             await self.close_refresh_client()
-            self.refreshed_providers = None
-            self.refresh_has_mcp_section = False
         if self.refresh_error is not None:
             return None
         for attempt in range(2):
@@ -660,18 +664,19 @@ class _CleanupSession:
             try:
                 candidate = BothyProtocolClient(port=self.port)
                 if candidate is self.primary_client:
-                    self.same_client_stub = True
-                    init_res = getattr(self.primary_client, "initialize_result", None)
-                    if isinstance(init_res, dict) and "mcp" in _index_sections(init_res):
-                        self.refreshed_providers = _extract_mcp_providers(init_res)
-                        self.refresh_has_mcp_section = True
                     return None
                 refresh_init = await asyncio.wait_for(candidate.connect(approvals=False), timeout=5.0)
                 self.refresh_client = candidate
-                self.refresh_has_mcp_section = "mcp" in _index_sections(refresh_init)
-                self.refreshed_providers = (
-                    _extract_mcp_providers(refresh_init) if self.refresh_has_mcp_section else None
-                )
+                if getattr(candidate, "has_mcp_snapshot", False) and isinstance(
+                    getattr(candidate, "mcp_providers", None), list
+                ):
+                    self.refresh_has_mcp_section = True
+                    self.refreshed_providers = list(candidate.mcp_providers)
+                else:
+                    self.refresh_has_mcp_section = "mcp" in _index_sections(refresh_init)
+                    self.refreshed_providers = (
+                        _extract_mcp_providers(refresh_init) if self.refresh_has_mcp_section else None
+                    )
                 return self.refresh_client
             except Exception as exc:
                 if candidate is not None and candidate is not self.primary_client:
@@ -697,6 +702,8 @@ class _CleanupSession:
     async def close_refresh_client(self) -> None:
         client = self.refresh_client
         self.refresh_client = None
+        self.refreshed_providers = None
+        self.refresh_has_mcp_section = False
         if client is not None and client is not self.primary_client:
             try:
                 await client.close()
@@ -717,7 +724,7 @@ async def _restore_user_memory(
             await primary.request("memory/setEnabled", {"on": True}, timeout=5.0)
             metadata.pop("user_memory_restore_error", None)
             return
-        except (TimeoutError, ConnectionError, OSError, RuntimeError) as exc:
+        except (TimeoutError, ConnectionError, OSError, RuntimeError, json.JSONDecodeError) as exc:
             last_error = exc
     refreshed = await cleanup_session.ensure_refresh_client()
     if refreshed is not None and refreshed is not primary:
@@ -725,7 +732,7 @@ async def _restore_user_memory(
             await refreshed.request("memory/setEnabled", {"on": True}, timeout=5.0)
             metadata.pop("user_memory_restore_error", None)
             return
-        except (TimeoutError, ConnectionError, OSError, RuntimeError) as exc:
+        except (TimeoutError, ConnectionError, OSError, RuntimeError, json.JSONDecodeError) as exc:
             last_error = exc
     elif cleanup_session.refresh_error is not None:
         last_error = cleanup_session.refresh_error
@@ -757,7 +764,7 @@ async def _cleanup_temp_mcp_servers(
         providers = getattr(client, "mcp_providers", None)
         if not isinstance(providers, list):
             return None
-        if not getattr(client, "has_mcp_snapshot", True):
+        if not getattr(client, "has_mcp_snapshot", False):
             return None
         return list(providers)
 
@@ -804,9 +811,8 @@ async def _cleanup_temp_mcp_servers(
         deleted_ids: set[str] = set()
         for reg in registrations:
             if reg.resolved_id is None:
-                latest_providers = session.current_refreshed_providers()
-                if latest_providers is None:
-                    latest_providers = get_live_snapshot()
+                refreshed_now = session.current_refreshed_providers()
+                latest_providers = refreshed_now if refreshed_now is not None else get_live_snapshot()
                 matches = (
                     _find_matching_new_mcp_ids(
                         latest_providers,
@@ -826,7 +832,12 @@ async def _cleanup_temp_mcp_servers(
                             "candidate_ids": matches,
                         }
                     )
-                elif not reg.save_succeeded and session.refresh_has_mcp_section and len(matches) == 0:
+                elif (
+                    not reg.save_succeeded
+                    and refreshed_now is not None
+                    and session.refresh_has_mcp_section
+                    and len(matches) == 0
+                ):
                     continue
                 else:
                     entry: dict[str, Any] = {
@@ -858,11 +869,6 @@ async def _cleanup_temp_mcp_servers(
                     if refreshed_client is not None:
                         target_client = refreshed_client
                         target_snapshot = session.current_refreshed_providers()
-                    elif session.same_client_stub:
-                        target_client = client
-                        target_snapshot = session.current_refreshed_providers()
-                        if target_snapshot is None:
-                            target_snapshot = live_snapshot
                     else:
                         if live_snapshot is not None and reg.observed_in_snapshot:
                             deleted_ids.add(mcp_id)
@@ -879,39 +885,37 @@ async def _cleanup_temp_mcp_servers(
                         continue
 
             if target_snapshot is None:
-                if not session.same_client_stub:
-                    cleanup_errors.append(
-                        {
-                            "id": mcp_id,
-                            "preferred_id": reg.preferred_id,
-                            "url": reg.url,
-                            "reason": "unverified_snapshot",
-                        }
-                    )
-                    continue
-            else:
-                ownership, observed_url = _check_mcp_ownership(
-                    target_snapshot,
-                    mcp_id=mcp_id,
-                    reg=reg,
-                    preexisting_ids=preexisting_ids,
+                cleanup_errors.append(
+                    {
+                        "id": mcp_id,
+                        "preferred_id": reg.preferred_id,
+                        "url": reg.url,
+                        "reason": "unverified_snapshot",
+                    }
                 )
-                if ownership == "absent":
-                    deleted_ids.add(mcp_id)
-                    continue
-                if ownership == "forbidden":
-                    continue
-                if ownership == "ownership_changed":
-                    cleanup_errors.append(
-                        {
-                            "id": mcp_id,
-                            "preferred_id": reg.preferred_id,
-                            "url": reg.url,
-                            "observed_url": observed_url,
-                            "reason": "ownership_changed",
-                        }
-                    )
-                    continue
+                continue
+            ownership, observed_url = _check_mcp_ownership(
+                target_snapshot,
+                mcp_id=mcp_id,
+                reg=reg,
+                preexisting_ids=preexisting_ids,
+            )
+            if ownership == "absent":
+                deleted_ids.add(mcp_id)
+                continue
+            if ownership == "forbidden":
+                continue
+            if ownership == "ownership_changed":
+                cleanup_errors.append(
+                    {
+                        "id": mcp_id,
+                        "preferred_id": reg.preferred_id,
+                        "url": reg.url,
+                        "observed_url": observed_url,
+                        "reason": "ownership_changed",
+                    }
+                )
+                continue
 
             deleted = False
             delete_error: Exception | None = None
@@ -921,11 +925,11 @@ async def _cleanup_temp_mcp_servers(
             except Exception as exc:
                 delete_error = exc
 
-            if not deleted and not session.same_client_stub:
+            if not deleted:
                 retry_client: Any = None
                 if target_client is client:
                     retry_client = await session.ensure_refresh_client(force_reconnect=False)
-                elif isinstance(delete_error, (ConnectionError, OSError, TimeoutError)):
+                elif isinstance(delete_error, (ConnectionError, OSError, TimeoutError, json.JSONDecodeError)):
                     retry_client = await session.ensure_refresh_client(force_reconnect=True)
 
                 if retry_client is not None:
@@ -1182,9 +1186,15 @@ def bothy_device_solver(
                     state.metadata["user_memory_isolation"] = "disabled_for_sample"
                 else:
                     state.metadata["user_memory_isolation"] = "already_disabled"
+            initial_mcp_providers = (
+                list(client.mcp_providers)
+                if getattr(client, "has_mcp_snapshot", False)
+                and isinstance(getattr(client, "mcp_providers", None), list)
+                else _extract_mcp_providers(init_res)
+            )
             existing_mcps = {
                 str(s.get("id")): bool(s.get("enabled", True))
-                for s in _extract_mcp_providers(init_res)
+                for s in initial_mcp_providers
                 if s.get("id")
             }
             known_mcp_ids = set(existing_mcps)
@@ -1321,17 +1331,19 @@ def bothy_device_solver(
                         ),
                     )
                     try:
-                        if restore_memory:
-                            await _restore_user_memory(cleanup_session, metadata=state.metadata)
-                        if temp_mcp_registrations:
-                            await _cleanup_temp_mcp_servers(
-                                client,
-                                port=port,
-                                preexisting_ids=preexisting_mcp_ids,
-                                registrations=temp_mcp_registrations,
-                                metadata=state.metadata,
-                                cleanup_session=cleanup_session,
-                            )
+                        try:
+                            if restore_memory:
+                                await _restore_user_memory(cleanup_session, metadata=state.metadata)
+                        finally:
+                            if temp_mcp_registrations:
+                                await _cleanup_temp_mcp_servers(
+                                    client,
+                                    port=port,
+                                    preexisting_ids=preexisting_mcp_ids,
+                                    registrations=temp_mcp_registrations,
+                                    metadata=state.metadata,
+                                    cleanup_session=cleanup_session,
+                                )
                     finally:
                         await cleanup_session.close_refresh_client()
             finally:
@@ -1339,8 +1351,8 @@ def bothy_device_solver(
                     if client is not None:
                         try:
                             await client.close()
-                        except (OSError, EOFError, asyncio.IncompleteReadError) as error:
-                            logger.warning("BothyProtocolClient.close() transport error during cleanup: %s", error)
+                        except (OSError, EOFError, asyncio.IncompleteReadError, json.JSONDecodeError) as error:
+                            logger.warning("BothyProtocolClient.close() error during cleanup: %s", error)
                 finally:
                     for srv_port in reversed_ports:
                         try:
