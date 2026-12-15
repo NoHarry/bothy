@@ -13,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fixture_transport.dart';
+import 'hardening_store_r2_approvals_cases.dart';
+import 'hardening_store_r2_state_cases.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -237,20 +239,18 @@ void main() {
       );
       await store.connect();
 
-      unawaited(
-        transport.sendReverseRequest(
-          id: 'rev-1',
-          method: 'approval/request',
-          params: <String, Object?>{
-            'threadId': 't1',
-            'itemId': 50,
-            'pendingId': 'pend-fail',
-            'domain': 'files',
-            'mode': 'ASK_EVERY_TIME',
-            'toolName': 'write_file',
-            'argumentsJson': '{"path":"a.txt"}',
-          },
-        ),
+      final reverseFuture = transport.sendReverseRequest(
+        id: 'rev-1',
+        method: 'approval/request',
+        params: <String, Object?>{
+          'threadId': 't1',
+          'itemId': 50,
+          'pendingId': 'pend-fail',
+          'domain': 'files',
+          'mode': 'ASK_EVERY_TIME',
+          'toolName': 'write_file',
+          'argumentsJson': '{"path":"a.txt"}',
+        },
       );
       await Future<void>.delayed(const Duration(milliseconds: 10));
 
@@ -267,12 +267,15 @@ void main() {
       expect(approvalRow.status, ConfirmationStatus.pending);
       expect(store.lastActionError, isNotNull);
 
-      // Explicit user retry routes via approval/respond, still waits for authoritative approval/resolved!
+      // Explicit user retry routes via approval/respond, settles reverse waiter, and still waits for approval/resolved!
       final secondAttempt = await store.decideApproval(
         'pend-fail',
         ApprovalDecision.approve,
       );
       expect(secondAttempt, isTrue);
+      final reverseReply = await reverseFuture;
+      expect((reverseReply['error'] as Map<String, Object?>)['code'], -32002);
+      expect(transport.pendingReverseWaiterCount, 0);
       expect(
         calls.any(((String, Map<String, Object?>) c) =>
             c.$1 == 'approval/respond' &&
@@ -479,9 +482,8 @@ void main() {
       store.dispose();
     });
 
-    test('7. overlapping reconnects never detach newest connection and discard stale generation caches', () async {
+    test('7a. overlapping initialize reconnects never detach newest connection', () async {
       final firstInitGate = Completer<Map<String, Object?>>();
-      final staleServicesGate = Completer<Map<String, Object?>>();
       final created = <FixtureTransport>[];
 
       final store = BothyStore(
@@ -495,7 +497,6 @@ void main() {
                 return sampleInitializeResult(activeThreadId: 'thread-new');
               }
               if (method == 'services/list') {
-                if (index == 0) return staleServicesGate.future;
                 return <String, Object?>{
                   'services': <Map<String, Object?>>[
                     <String, Object?>{'id': 'fresh-svc', 'label': 'Fresh Service'},
@@ -522,13 +523,6 @@ void main() {
       expect(created[1].isClosed, isFalse);
       expect(store.state.connectionPhase, ConnectionPhase.connected);
       expect(store.state.activeThreadId, 'thread-new');
-
-      // Completing late service response from generation 1 must not pollute generation 2!
-      staleServicesGate.complete(<String, Object?>{
-        'services': <Map<String, Object?>>[
-          <String, Object?>{'id': 'stale-svc', 'label': 'Stale Service'},
-        ],
-      });
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(store.services.map((ServiceView s) => s.id).toList(), <String>['fresh-svc']);
 
@@ -785,6 +779,12 @@ void main() {
                 },
               },
               <String, Object?>{
+                'type': 'run',
+                'runningThreads': <String, String>{
+                  'thread-active': 'req-active',
+                },
+              },
+              <String, Object?>{
                 'type': 'offers',
                 'offers': <String, Object?>{
                   'thread-active': <String, Object?>{
@@ -797,7 +797,7 @@ void main() {
                     'reference': 'generated-images/other/pic.png',
                     'prompt': 'Unrelated A2A picture',
                   },
-                  'turn-active': <String, Object?>{
+                  'req-active': <String, Object?>{
                     'reference': 'generated-images/thread-active/hero.png',
                     'prompt': 'Active session picture',
                   },
@@ -813,4 +813,7 @@ void main() {
       expect(state.activeOfferPictures.single.prompt, 'Active session picture');
     });
   });
+
+  registerHardeningStoreR2ApprovalTests();
+  registerHardeningStoreR2StateTests();
 }

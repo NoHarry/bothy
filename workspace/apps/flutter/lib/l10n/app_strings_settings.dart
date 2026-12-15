@@ -140,6 +140,7 @@ extension AppStringsSettings on AppStrings {
   String get editMemory => _t('编辑记忆', 'Edit Memory');
   String get clearAllMemories => _t('清空全部记忆', 'Clear All Memories');
   String get clearMemoryConfirm => _t('确定清空所有已保存的记忆？', 'Clear all saved memories?');
+  String get clearMemoryFailed => _t('清空记忆失败，请重试。', 'Failed to clear memories. Please try again.');
   String get noMemories => _t('还没有保存的记忆', 'No memories saved yet');
   String get memoryCategoryLabel => _t('分类', 'Category');
   String get memoryContentLabel => _t('记忆内容（最多 100 字）', 'Memory content (max 100 chars)');
@@ -171,6 +172,7 @@ extension AppStringsSettings on AppStrings {
   String get clearConversations => _t('清空所有对话', 'Clear All Conversations');
   String get clearAllData => _t('清空对话与记忆', 'Clear Conversations & Memory');
   String get clearDataSuccess => _t('已清空所选数据', 'Selected data cleared');
+  String get clearDataFailed => _t('清空数据失败，请重试。', 'Failed to clear data. Please try again.');
   String get clearConversationsConfirm => _t(
         '将删除本机所有对话历史（保留记忆与模型配置）。',
         'Deletes all local conversation history while keeping memories and provider settings.',

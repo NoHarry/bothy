@@ -36,12 +36,18 @@ class PlatformChannelTransport implements BothyTransport {
       StreamController<String>.broadcast();
   final Completer<void> _doneCompleter = Completer<void>();
   bool _closed = false;
+  bool _connectInFlight = true;
   int? _generation;
+  final List<int?> _bufferedDisconnects = <int?>[];
 
   /// Generation assigned by native `protocol_control` `"connect"`, if supported.
   int? get generation => _generation;
 
   /// Attaches handlers first and requests a fresh native connection via `protocol_control`.
+  ///
+  /// Buffers any `onDisconnected` events arriving while `connect` is in flight so a
+  /// stale generation's disconnect can never close the brand-new transport, and refuses
+  /// to return an already-closed transport.
   static Future<PlatformChannelTransport> open({
     BasicMessageChannel<String>? channel,
     MethodChannel? controlChannel,
@@ -58,25 +64,54 @@ class PlatformChannelTransport implements BothyTransport {
     try {
       final result = await transport._controlChannel.invokeMethod<Object?>('connect');
       if (result == false) {
+        transport._connectInFlight = false;
+        transport._bufferedDisconnects.clear();
         await transport._closeLocalOnly();
         throw const TransportException('Native bridge refused connect request.');
       }
       if (result is num) {
         final gen = result.toInt();
         if (gen <= 0) {
+          transport._connectInFlight = false;
+          transport._bufferedDisconnects.clear();
           await transport._closeLocalOnly();
           throw TransportException(
             'Native bridge returned invalid connection generation: $gen',
           );
         }
         transport._generation = gen;
+        final matchedDisconnect =
+            transport._bufferedDisconnects.any((int? reported) => reported == gen);
+        transport._bufferedDisconnects.clear();
+        transport._connectInFlight = false;
+        if (matchedDisconnect || transport._closed) {
+          await transport._closeLocalOnly();
+          throw TransportException(
+            'Native bridge connection generation $gen closed before connect completed.',
+          );
+        }
+        return transport;
+      }
+      transport._bufferedDisconnects.clear();
+      transport._connectInFlight = false;
+      if (transport._closed) {
+        await transport._closeLocalOnly();
+        throw const TransportException('Transport closed before connect completed.');
       }
       return transport;
     } on PlatformException catch (error) {
+      transport._connectInFlight = false;
+      transport._bufferedDisconnects.clear();
       await transport._closeLocalOnly();
       throw TransportException('Native bridge connect failed', error);
     } on MissingPluginException {
       // Allow hosts/tests without a separate control channel to still use protocol channel.
+      transport._bufferedDisconnects.clear();
+      transport._connectInFlight = false;
+      if (transport._closed) {
+        await transport._closeLocalOnly();
+        throw const TransportException('Transport closed before connect completed.');
+      }
       return transport;
     }
   }
@@ -100,6 +135,10 @@ class PlatformChannelTransport implements BothyTransport {
   Future<Object?> _handleControlCall(MethodCall call) async {
     if (call.method != 'onDisconnected') return null;
     final int? reportedGen = _extractGeneration(call.arguments);
+    if (_connectInFlight) {
+      _bufferedDisconnects.add(reportedGen);
+      return true;
+    }
     if (reportedGen == null || _generation == null || reportedGen == _generation) {
       unawaited(_closeLocalOnly());
     }

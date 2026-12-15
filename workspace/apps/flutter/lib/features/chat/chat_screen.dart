@@ -47,16 +47,34 @@ class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _scrollController = ScrollController();
   bool _isSheetOpen = false;
   bool _isNearBottom = true;
+  bool _userScrolledAway = false;
+  bool _pendingInitialScroll = false;
+  bool _programmaticScroll = false;
+  int _lastConnectionGeneration = 0;
+  int _lastSelectionEpoch = 0;
   int _lastTranscriptRevision = 0;
   String _lastThreadId = '';
 
   @override
   void initState() {
     super.initState();
-    _lastThreadId = widget.store.state.activeThreadId;
+    final state = widget.store.state;
+    _lastConnectionGeneration = state.connectionGeneration;
+    _lastSelectionEpoch = widget.store.selectionEpoch;
+    _lastThreadId = state.activeThreadId;
     _lastTranscriptRevision = widget.store.transcriptRevision;
     widget.store.addListener(_onStoreChanged);
     _scrollController.addListener(_onScroll);
+    if (state.items.isNotEmpty) {
+      _pendingInitialScroll = true;
+      _scheduleScrollToBottom(
+        generation: state.connectionGeneration,
+        threadId: state.activeThreadId,
+        selectionEpoch: widget.store.selectionEpoch,
+        remainingRetries: 4,
+      );
+    }
+    _maybeScheduleNextModal();
   }
 
   @override
@@ -68,10 +86,19 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _onScroll() {
-    if (!_scrollController.hasClients) return;
+    if (_programmaticScroll || !_scrollController.hasClients) return;
     final pos = _scrollController.position;
-    _isNearBottom = (pos.maxScrollExtent - pos.pixels) < 120;
-    if (pos.pixels <= 48 && widget.store.state.canLoadOlder) {
+    final nearBottom = (pos.maxScrollExtent - pos.pixels) < 120;
+    _isNearBottom = nearBottom;
+    if (!nearBottom) {
+      _userScrolledAway = true;
+      _pendingInitialScroll = false;
+    } else {
+      _userScrolledAway = false;
+    }
+    if (!_pendingInitialScroll &&
+        pos.pixels <= 48 &&
+        widget.store.state.canLoadOlder) {
       unawaited(_loadOlderPreservingScroll());
     }
   }
@@ -79,6 +106,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _loadOlderPreservingScroll() async {
     final startThreadId = widget.store.state.activeThreadId;
     final startGeneration = widget.store.state.connectionGeneration;
+    final startSelectionEpoch = widget.store.selectionEpoch;
     final beforeMax = _scrollController.hasClients
         ? _scrollController.position.maxScrollExtent
         : 0.0;
@@ -87,18 +115,20 @@ class _ChatScreenState extends State<ChatScreen> {
     final loaded = await widget.store.loadOlder();
     if (!loaded || !mounted) return;
     if (widget.store.state.activeThreadId != startThreadId ||
-        widget.store.state.connectionGeneration != startGeneration) {
+        widget.store.state.connectionGeneration != startGeneration ||
+        widget.store.selectionEpoch != startSelectionEpoch) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
       if (widget.store.state.activeThreadId != startThreadId ||
-          widget.store.state.connectionGeneration != startGeneration) {
+          widget.store.state.connectionGeneration != startGeneration ||
+          widget.store.selectionEpoch != startSelectionEpoch) {
         return;
       }
       final delta = _scrollController.position.maxScrollExtent - beforeMax;
       if (delta > 0) {
-        _scrollController.jumpTo(
+        _jumpScrollTo(
           (beforePixels + delta).clamp(
             0.0,
             _scrollController.position.maxScrollExtent,
@@ -112,26 +142,60 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted) return;
     final state = widget.store.state;
     final revision = widget.store.transcriptRevision;
+    final selectionEpoch = widget.store.selectionEpoch;
+    final switchedContext =
+        state.connectionGeneration != _lastConnectionGeneration ||
+        state.activeThreadId != _lastThreadId ||
+        selectionEpoch != _lastSelectionEpoch;
 
-    if (state.activeThreadId != _lastThreadId) {
+    if (switchedContext) {
+      _lastConnectionGeneration = state.connectionGeneration;
       _lastThreadId = state.activeThreadId;
+      _lastSelectionEpoch = selectionEpoch;
       _lastTranscriptRevision = revision;
       _isNearBottom = true;
+      _userScrolledAway = false;
+      _pendingInitialScroll = true;
+      if (state.items.isNotEmpty) {
+        _scheduleScrollToBottom(
+          generation: state.connectionGeneration,
+          threadId: state.activeThreadId,
+          selectionEpoch: selectionEpoch,
+          remainingRetries: 4,
+        );
+      }
     } else if (revision != _lastTranscriptRevision) {
       _lastTranscriptRevision = revision;
-      final nearBottomBeforeLayout = _scrollController.hasClients
-          ? (_scrollController.position.maxScrollExtent -
-                  _scrollController.position.pixels) <
-              120
-          : _isNearBottom;
-      _isNearBottom = nearBottomBeforeLayout;
-      if (!state.isLoadingOlderForActive && nearBottomBeforeLayout) {
-        _scrollToBottom();
+      if (_pendingInitialScroll && state.items.isNotEmpty && !_userScrolledAway) {
+        _scheduleScrollToBottom(
+          generation: state.connectionGeneration,
+          threadId: state.activeThreadId,
+          selectionEpoch: selectionEpoch,
+          remainingRetries: 4,
+        );
+      } else {
+        final nearBottomBeforeLayout = _scrollController.hasClients
+            ? (_scrollController.position.maxScrollExtent -
+                    _scrollController.position.pixels) <
+                120
+            : _isNearBottom;
+        _isNearBottom = nearBottomBeforeLayout;
+        if (!state.isLoadingOlderForActive &&
+            nearBottomBeforeLayout &&
+            !_userScrolledAway) {
+          _scheduleScrollToBottom(
+            generation: state.connectionGeneration,
+            threadId: state.activeThreadId,
+            selectionEpoch: selectionEpoch,
+            remainingRetries: 1,
+          );
+        }
       }
     }
 
+    final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
     final actionError = widget.store.lastActionError;
-    if (actionError != null && !_isSheetOpen) {
+    if (actionError != null && !_isSheetOpen && isCurrentRoute) {
       widget.store.clearActionError();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -160,6 +224,7 @@ class _ChatScreenState extends State<ChatScreen> {
         }
         unawaited(_presentApprovalSheet(generation, approval.pendingId));
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
       return;
     }
 
@@ -174,27 +239,81 @@ class _ChatScreenState extends State<ChatScreen> {
         }
         unawaited(_presentInteractionSheet(generation, interaction));
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
     }
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      final pos = _scrollController.position;
-      if (pos.maxScrollExtent > pos.pixels) {
-        _scrollController.jumpTo(pos.maxScrollExtent);
-      }
-    });
+  void _jumpScrollTo(double offset) {
+    if (!_scrollController.hasClients) return;
+    _programmaticScroll = true;
+    try {
+      _scrollController.jumpTo(offset);
+    } finally {
+      _programmaticScroll = false;
+    }
   }
 
-  Future<void> _presentApprovalSheet(int generation, String pendingId) async {
-    try {
+  void _scheduleScrollToBottom({
+    required int generation,
+    required String threadId,
+    required int selectionEpoch,
+    required int remainingRetries,
+  }) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _userScrolledAway) return;
       final state = widget.store.state;
-      if (!state.connected ||
-          state.connectionGeneration != generation ||
-          state.pendingApprovalById(pendingId) == null) {
+      if (state.connectionGeneration != generation ||
+          state.activeThreadId != threadId ||
+          widget.store.selectionEpoch != selectionEpoch) {
         return;
       }
+      if (!_scrollController.hasClients) {
+        if (remainingRetries > 0 && state.items.isNotEmpty) {
+          _scheduleScrollToBottom(
+            generation: generation,
+            threadId: threadId,
+            selectionEpoch: selectionEpoch,
+            remainingRetries: remainingRetries - 1,
+          );
+        }
+        return;
+      }
+      final pos = _scrollController.position;
+      final target = pos.maxScrollExtent;
+      final moved = target > pos.pixels + 0.5;
+      if (moved) {
+        _jumpScrollTo(target);
+      }
+      if (moved && remainingRetries > 0) {
+        _scheduleScrollToBottom(
+          generation: generation,
+          threadId: threadId,
+          selectionEpoch: selectionEpoch,
+          remainingRetries: remainingRetries - 1,
+        );
+      } else {
+        _pendingInitialScroll = false;
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _presentApprovalSheet(
+    int generation,
+    String pendingId, {
+    bool allowResponding = false,
+  }) async {
+    var showed = false;
+    try {
+      final state = widget.store.state;
+      if (!mounted ||
+          !state.connected ||
+          state.connectionGeneration != generation ||
+          state.pendingApprovalById(pendingId) == null ||
+          (!allowResponding && state.respondingApprovalIds.contains(pendingId))) {
+        return;
+      }
+      showed = true;
       await showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
@@ -208,32 +327,38 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     } finally {
       _isSheetOpen = false;
+      if (mounted) {
+        if (showed) {
+          final state = widget.store.state;
+          final stillPending = state.connected &&
+              state.connectionGeneration == generation &&
+              state.pendingApprovalById(pendingId) != null;
+          if (stillPending && !state.respondingApprovalIds.contains(pendingId)) {
+            // Dismissing NEVER approves — leaves persistent banner visible.
+            widget.store.dismissApprovalModal(pendingId);
+          }
+        }
+        _maybeScheduleNextModal();
+      }
     }
-    if (!mounted) return;
-    final state = widget.store.state;
-    final stillPending = state.connected &&
-        state.connectionGeneration == generation &&
-        state.pendingApprovalById(pendingId) != null;
-    if (stillPending && !state.respondingApprovalIds.contains(pendingId)) {
-      // Dismissing NEVER approves — leaves persistent banner visible.
-      widget.store.dismissApprovalModal(pendingId);
-    }
-    _maybeScheduleNextModal();
   }
 
   Future<void> _presentInteractionSheet(
     int generation,
     InteractionRequest request,
   ) async {
+    var showed = false;
     bool? resolved;
     try {
       final state = widget.store.state;
-      if (!state.connected ||
+      if (!mounted ||
+          !state.connected ||
           state.connectionGeneration != generation ||
           !state.pendingInteractions
               .any((InteractionRequest r) => r.interactionId == request.interactionId)) {
         return;
       }
+      showed = true;
       resolved = await showModalBottomSheet<bool>(
         context: context,
         isScrollControlled: true,
@@ -249,19 +374,20 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     } finally {
       _isSheetOpen = false;
-    }
-    if (!mounted) return;
-    if (resolved != true) {
-      final state = widget.store.state;
-      final stillPending = state.connected &&
-          state.connectionGeneration == generation &&
-          state.pendingInteractions
-              .any((InteractionRequest r) => r.interactionId == request.interactionId);
-      if (stillPending) {
-        widget.store.dismissInteractionModal(request.interactionId);
+      if (mounted) {
+        if (showed && resolved != true) {
+          final state = widget.store.state;
+          final stillPending = state.connected &&
+              state.connectionGeneration == generation &&
+              state.pendingInteractions
+                  .any((InteractionRequest r) => r.interactionId == request.interactionId);
+          if (stillPending) {
+            widget.store.dismissInteractionModal(request.interactionId);
+          }
+        }
+        _maybeScheduleNextModal();
       }
     }
-    _maybeScheduleNextModal();
   }
 
   void _reopenApproval(PendingApproval approval) {
@@ -272,6 +398,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _presentApprovalSheet(
           widget.store.state.connectionGeneration,
           approval.pendingId,
+          allowResponding: true,
         ),
       );
     }

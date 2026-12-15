@@ -31,6 +31,9 @@ class FixtureTransport implements BothyTransport {
   @override
   bool get isClosed => _closed;
 
+  /// Number of unsettled reverse-RPC requests waiting for a client reply.
+  int get pendingReverseWaiterCount => _reverseWaiters.length;
+
   /// Pushes a server notification frame to the client.
   void emitNotification(String method, Map<String, Object?> params) {
     if (_closed) return;

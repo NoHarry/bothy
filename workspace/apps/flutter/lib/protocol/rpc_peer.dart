@@ -16,6 +16,84 @@ typedef TrackedReverseRpcHandler = Future<Object?> Function(
 /// Callback invoked synchronously when a server notification arrives.
 typedef NotificationCallback = void Function(JsonRpcNotification notification);
 
+/// Explicit settlement handle for a server-initiated reverse JSON-RPC request.
+///
+/// Unlike a one-shot [Completer], a failed transport send leaves [isSettled]
+/// `false` (unless the peer closed), allowing the caller to retry or explicitly
+/// settle the reverse waiter with an error so no waiter is ever orphaned.
+class ReverseRpcResponder {
+  ReverseRpcResponder._({
+    required this.requestId,
+    required this._sendResponse,
+    required this._isPeerClosed,
+  });
+
+  final JsonRpcId requestId;
+  final Future<Object?> Function(JsonRpcResponse response) _sendResponse;
+  final bool Function() _isPeerClosed;
+
+  bool _settled = false;
+  bool _sending = false;
+
+  /// True once a result or error response has been delivered or the peer closed.
+  bool get isSettled => _settled || _isPeerClosed();
+
+  /// Delivers a JSON-RPC result response for this reverse request.
+  Future<void> respondResult(Object? result) => _deliver(
+        JsonRpcResponse.result(id: requestId, result: result),
+      );
+
+  /// Delivers a JSON-RPC error response for this reverse request.
+  Future<void> respondError(int code, String message, {Object? data}) =>
+      _deliver(
+        JsonRpcResponse.error(
+          id: requestId,
+          error: JsonRpcError(code: code, message: message, data: data),
+        ),
+      );
+
+  Future<void> _deliver(JsonRpcResponse response) async {
+    if (_settled) return;
+    if (_isPeerClosed()) {
+      _settled = true;
+      throw const JsonRpcException(
+        JsonRpcErrorCodes.connectionClosed,
+        'RPC connection closed before reverse response could be sent.',
+      );
+    }
+    if (_sending) {
+      throw const JsonRpcException(
+        JsonRpcErrorCodes.internalError,
+        'Reverse RPC response delivery already in flight.',
+      );
+    }
+    _sending = true;
+    try {
+      final sendError = await _sendResponse(response);
+      if (sendError == null) {
+        _settled = true;
+        return;
+      }
+      if (_isPeerClosed()) {
+        _settled = true;
+      }
+      if (sendError is JsonRpcException) throw sendError;
+      throw JsonRpcException(
+        JsonRpcErrorCodes.internalError,
+        sendError.toString(),
+      );
+    } finally {
+      _sending = false;
+    }
+  }
+}
+
+/// Reverse-RPC handler receiving an explicit [ReverseRpcResponder] for managed settlement.
+typedef ManagedReverseRpcHandler = void Function(
+  JsonRpcRequest request,
+  ReverseRpcResponder responder,
+);
+
 /// Callback invoked when the underlying transport closes or hits a protocol error.
 typedef PeerErrorCallback = void Function(Object error, StackTrace stackTrace);
 
@@ -50,6 +128,8 @@ class RpcPeer {
   final Map<String, Completer<Object?>> _pending = <String, Completer<Object?>>{};
   final Map<String, TrackedReverseRpcHandler> _handlers =
       <String, TrackedReverseRpcHandler>{};
+  final Map<String, ManagedReverseRpcHandler> _managedHandlers =
+      <String, ManagedReverseRpcHandler>{};
   int _nextId = 1;
   bool _closed = false;
 
@@ -60,12 +140,20 @@ class RpcPeer {
 
   /// Registers a reverse-RPC handler for server-initiated [method] requests.
   void registerHandler(String method, ReverseRpcHandler handler) {
+    _managedHandlers.remove(method);
     _handlers[method] = (JsonRpcRequest request, Future<void> _) => handler(request);
   }
 
   /// Registers a reverse-RPC handler with explicit response delivery tracking.
   void registerTrackedHandler(String method, TrackedReverseRpcHandler handler) {
+    _managedHandlers.remove(method);
     _handlers[method] = handler;
+  }
+
+  /// Registers a reverse-RPC handler that explicitly settles [ReverseRpcResponder].
+  void registerManagedHandler(String method, ManagedReverseRpcHandler handler) {
+    _handlers.remove(method);
+    _managedHandlers[method] = handler;
   }
 
   /// Sends a JSON-RPC request and awaits its response under a single bounded timeout
@@ -225,6 +313,34 @@ class RpcPeer {
   }
 
   Future<void> _dispatchReverseRequest(JsonRpcRequest request) async {
+    final managed = _managedHandlers[request.method];
+    if (managed != null) {
+      final responder = ReverseRpcResponder._(
+        requestId: request.id,
+        sendResponse: _sendResponse,
+        isPeerClosed: () => _closed,
+      );
+      try {
+        managed(request, responder);
+      } on JsonRpcException catch (error) {
+        if (!responder.isSettled) {
+          unawaited(
+            responder
+                .respondError(error.code, error.message, data: error.data)
+                .catchError((Object _) {}),
+          );
+        }
+      } catch (error) {
+        if (!responder.isSettled) {
+          unawaited(
+            responder
+                .respondError(JsonRpcErrorCodes.internalError, error.toString())
+                .catchError((Object _) {}),
+          );
+        }
+      }
+      return;
+    }
     final handler = _handlers[request.method];
     if (handler == null) {
       await _sendResponse(

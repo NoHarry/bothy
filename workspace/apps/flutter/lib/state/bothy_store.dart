@@ -8,6 +8,7 @@ import '../protocol/bothy_client.dart';
 import '../protocol/interaction_models.dart';
 import '../protocol/json_rpc.dart';
 import '../protocol/models.dart';
+import '../protocol/rpc_peer.dart';
 import '../protocol/settings_models.dart';
 import '../transport/bothy_transport.dart';
 import '../transport/device_bridge.dart';
@@ -17,21 +18,49 @@ import 'app_preferences.dart';
 import 'bothy_reducer.dart';
 import 'bothy_state.dart';
 
+part 'bothy_store_interactions.dart';
 part 'bothy_store_settings.dart';
 
 /// Factory creating a [BothyTransport] for the current connection attempt.
 typedef BothyTransportFactory = Future<BothyTransport> Function();
 
+/// Test seam factory constructing a [BothyClient] over an opened [BothyTransport].
+typedef BothyClientFactory = BothyClient Function({
+  required BothyTransport transport,
+  required Duration defaultTimeout,
+  required void Function(JsonRpcNotification notification) onNotification,
+  required void Function() onClosed,
+  required PeerErrorCallback onError,
+});
+
 class _PendingReverseApproval {
-  const _PendingReverseApproval({
+  _PendingReverseApproval({
     required this.generation,
-    required this.decision,
-    required this.delivered,
+    required this.request,
+    required this.responder,
   });
 
   final int generation;
-  final Completer<ApprovalDecision?> decision;
-  final Future<void> delivered;
+  final ApprovalRequest request;
+  final ReverseRpcResponder responder;
+  bool reverseReplyFailed = false;
+}
+
+class _InFlightOlderPage {
+  _InFlightOlderPage({
+    required this.token,
+    required this.generation,
+    required this.selectionEpoch,
+    required this.snapshotEpoch,
+    required this.beforeItemId,
+  });
+
+  final int token;
+  final int generation;
+  final int selectionEpoch;
+  final int snapshotEpoch;
+  final int beforeItemId;
+  final List<JsonRpcNotification> missed = <JsonRpcNotification>[];
 }
 
 /// Reactive application store owning the protocol client, server-authoritative state,
@@ -43,12 +72,21 @@ class BothyStore extends ChangeNotifier {
     DeviceBridge? deviceBridge,
     this._preferences,
     this._requestTimeout = const Duration(seconds: 20),
+    this._approvalResponseTimeout = const Duration(seconds: 8),
+    this._streamConfirmTimeout = const Duration(seconds: 5),
+    @visibleForTesting this._clientFactory,
   }) : _deviceBridge = deviceBridge ?? MethodChannelDeviceBridge();
+
+  static const String clearDataFailedError = 'Failed to clear local data.';
+  static const String clearMemoryFailedError = 'Failed to clear memories.';
 
   final BothyTransportFactory? _transportFactory;
   final DeviceBridge _deviceBridge;
   final AppPreferencesStore? _preferences;
   final Duration _requestTimeout;
+  final Duration _approvalResponseTimeout;
+  final Duration _streamConfirmTimeout;
+  final BothyClientFactory? _clientFactory;
 
   BothyClient? _client;
   BothyClient? _connectingClient;
@@ -64,17 +102,24 @@ class BothyStore extends ChangeNotifier {
 
   int _connectGeneration = 0;
   int _selectionEpoch = 0;
+  int _dataEpoch = 0;
   int _transcriptRevision = 0;
+  int _pagingToken = 0;
   Future<void> _lifecycleQueue = Future<void>.value();
 
   bool _streamToggleInFlight = false;
+  bool? _pendingStreamTarget;
   bool? _desiredStreamTarget;
+  Completer<bool>? _streamConfirmCompleter;
+  Timer? _streamConfirmTimer;
 
   final Map<String, int> _threadTranscriptRevision = <String, int>{};
-  final Map<String, List<JsonRpcNotification>> _pagingBuffers =
-      <String, List<JsonRpcNotification>>{};
+  final Map<String, int> _threadSnapshotEpoch = <String, int>{};
+  final Map<String, _InFlightOlderPage> _inFlightOlderPages =
+      <String, _InFlightOlderPage>{};
   final Map<String, _PendingReverseApproval> _approvalHandles =
       <String, _PendingReverseApproval>{};
+  final Map<String, Timer> _approvalRecoveryTimers = <String, Timer>{};
   final LinkedHashMap<String, String> _pageCache = LinkedHashMap<String, String>();
   final LinkedHashMap<String, Uint8List> _pictureCache =
       LinkedHashMap<String, Uint8List>();
@@ -88,8 +133,11 @@ class BothyStore extends ChangeNotifier {
   UsageData? get usageData => _usageData;
   String? get lastActionError => _lastActionError;
   int get connectionGeneration => _connectGeneration;
+  int get selectionEpoch => _selectionEpoch;
+  int get dataEpoch => _dataEpoch;
   int get transcriptRevision => _transcriptRevision;
   bool get isStreamToggleInFlight => _streamToggleInFlight;
+  bool get effectiveStream => _pendingStreamTarget ?? _state.stream;
 
   void clearActionError() {
     if (_lastActionError == null) return;
@@ -124,8 +172,7 @@ class BothyStore extends ChangeNotifier {
       if (_disposed || generation != _connectGeneration) return;
       _clearGenerationCaches();
       _selectionEpoch++;
-      _streamToggleInFlight = false;
-      _desiredStreamTarget = null;
+      _resetStreamToggleState();
       _state = BothyState(
         connectionPhase: ConnectionPhase.disconnected,
         connectionGeneration: generation,
@@ -154,8 +201,7 @@ class BothyStore extends ChangeNotifier {
 
     _clearGenerationCaches();
     _selectionEpoch++;
-    _streamToggleInFlight = false;
-    _desiredStreamTarget = null;
+    _resetStreamToggleState();
 
     _state = BothyState(
       connectionPhase: ConnectionPhase.connecting,
@@ -173,21 +219,13 @@ class BothyStore extends ChangeNotifier {
         return;
       }
 
-      client = BothyClient(
+      client = _createClient(
         transport: transport,
-        defaultTimeout: _requestTimeout,
-        onNotification: (JsonRpcNotification n) =>
-            _onServerNotification(generation, n),
-        onClosed: () => _onClientClosed(generation),
-        onError: (Object error, StackTrace _) {
-          if (_disposed || generation != _connectGeneration) return;
-          _lastActionError = _describeError(error);
-          _notifyNow();
-        },
+        generation: generation,
       );
-      client.onTrackedApprovalRequest =
-          (ApprovalRequest request, Future<void> delivered) =>
-              _onReverseApproval(generation, request, delivered);
+      client.onManagedApprovalRequest =
+          (ApprovalRequest request, ReverseRpcResponder responder) =>
+              _onReverseApproval(generation, request, responder);
       _connectingClient = client;
       _client = client;
 
@@ -200,19 +238,21 @@ class BothyStore extends ChangeNotifier {
       final preInitReverse = _state.connectionGeneration == generation
           ? Map<String, ApprovalRequest>.from(_state.reverseApprovals)
           : const <String, ApprovalRequest>{};
+      final preInitTerminal = _state.connectionGeneration == generation
+          ? Set<String>.from(_state.terminalApprovalIds)
+          : const <String>{};
       var next = BothyState.fromInitialize(
         handshake.initializeResult,
         connectionGeneration: generation,
         initialReverseApprovals: preInitReverse,
+        initialTerminalApprovalIds: preInitTerminal,
       );
       for (final early in handshake.earlyNotifications) {
-        if (early.method == 'approval/resolved') {
-          final resolved = ApprovalResolved.fromJson(asJsonMap(early.params));
-          _cancelApprovalHandle(resolved.pendingId);
-        }
         next = next.applyNotification(early);
       }
       _state = next;
+      _reconcileApprovalHandlesWithState();
+      _bumpSnapshotEpoch(_state.activeThreadId);
       _bumpTranscriptRevision(_state.activeThreadId);
       _notifyNow();
 
@@ -272,6 +312,38 @@ class BothyStore extends ChangeNotifier {
     await client.close();
   }
 
+  BothyClient _createClient({
+    required BothyTransport transport,
+    required int generation,
+  }) {
+    final factory = _clientFactory;
+    void onNotification(JsonRpcNotification n) =>
+        _onServerNotification(generation, n);
+    void onClosed() => _onClientClosed(generation);
+    void onError(Object error, StackTrace _) {
+      if (_disposed || generation != _connectGeneration) return;
+      _lastActionError = _describeError(error);
+      _notifyNow();
+    }
+
+    if (factory != null) {
+      return factory(
+        transport: transport,
+        defaultTimeout: _requestTimeout,
+        onNotification: onNotification,
+        onClosed: onClosed,
+        onError: onError,
+      );
+    }
+    return BothyClient(
+      transport: transport,
+      defaultTimeout: _requestTimeout,
+      onNotification: onNotification,
+      onClosed: onClosed,
+      onError: onError,
+    );
+  }
+
   Future<BothyTransport> _openTransport() async {
     final custom = _transportFactory;
     if (custom != null) return custom();
@@ -321,7 +393,13 @@ class BothyStore extends ChangeNotifier {
       if (epoch != _selectionEpoch) return;
       final currentTargetRev = _threadTranscriptRevision[snapshot.threadId] ?? 0;
       if (currentTargetRev != targetRevBefore) return;
+      final previousThreadId = _state.activeThreadId;
       _state = _state.withThreadSelected(snapshot);
+      _reconcileApprovalHandlesWithState();
+      if (previousThreadId.isNotEmpty && previousThreadId != snapshot.threadId) {
+        _invalidateOlderPageForThread(previousThreadId);
+      }
+      _bumpSnapshotEpoch(snapshot.threadId);
       _bumpTranscriptRevision(snapshot.threadId);
       _notifyNow();
     });
@@ -342,8 +420,15 @@ class BothyStore extends ChangeNotifier {
           _state.activeThreadId != threadId) {
         return;
       }
-      if ((_threadTranscriptRevision[threadId] ?? 0) != revBefore) return;
+      if ((_threadTranscriptRevision[threadId] ?? 0) != revBefore) {
+        _state = _state.reconcileSnapshotApprovals(snapshot);
+        _reconcileApprovalHandlesWithState();
+        _notifyNow();
+        return;
+      }
       _state = _state.withThreadSelected(snapshot);
+      _reconcileApprovalHandlesWithState();
+      _bumpSnapshotEpoch(snapshot.threadId);
       _bumpTranscriptRevision(snapshot.threadId);
       _notifyNow();
     });
@@ -380,21 +465,31 @@ class BothyStore extends ChangeNotifier {
         ),
       );
 
-  /// Single-flight `thread/readOlder` with generation ownership, concurrent notification
-  /// buffering, and cross-boundary moves.
+  /// Single-flight `thread/readOlder` guarded by `(generation, selectionEpoch,
+  /// snapshotEpoch, beforeItemId)` with concurrent notification buffering and
+  /// cross-boundary move replay.
   Future<bool> loadOlder({int limit = 200}) async {
     final client = _client;
     final generation = _connectGeneration;
     final threadId = _state.activeThreadId;
+    final selectionEpoch = _selectionEpoch;
+    final snapshotEpoch = _threadSnapshotEpoch[threadId] ?? 0;
     if (client == null ||
         !_state.connected ||
         threadId.isEmpty ||
         !_state.canLoadOlder ||
-        _pagingBuffers.containsKey(threadId)) {
+        _inFlightOlderPages.containsKey(threadId)) {
       return false;
     }
     final beforeItemId = _state.items.first.id;
-    _pagingBuffers[threadId] = <JsonRpcNotification>[];
+    final entry = _InFlightOlderPage(
+      token: ++_pagingToken,
+      generation: generation,
+      selectionEpoch: selectionEpoch,
+      snapshotEpoch: snapshotEpoch,
+      beforeItemId: beforeItemId,
+    );
+    _inFlightOlderPages[threadId] = entry;
     _state = _state.copyWith(
       loadingOlderThreads: <String>{..._state.loadingOlderThreads, threadId},
     );
@@ -406,24 +501,40 @@ class BothyStore extends ChangeNotifier {
         beforeItemId: beforeItemId,
         limit: limit,
       );
-      if (_disposed || generation != _connectGeneration) return false;
-      final missed = List<JsonRpcNotification>.from(
-        _pagingBuffers[threadId] ?? const <JsonRpcNotification>[],
-      );
-      if (page.threadId == threadId && _state.activeThreadId == threadId) {
-        _state = _state.withOlderPage(page, missed);
-        _bumpTranscriptRevision(threadId);
-        return page.items.isNotEmpty;
+      if (_disposed ||
+          generation != _connectGeneration ||
+          selectionEpoch != _selectionEpoch ||
+          snapshotEpoch != (_threadSnapshotEpoch[threadId] ?? 0) ||
+          !identical(_inFlightOlderPages[threadId], entry) ||
+          page.threadId != threadId ||
+          _state.activeThreadId != threadId) {
+        return false;
       }
-      return false;
+      final boundaryIntact = _state.items.any(
+            (ConversationItem item) => item.id == beforeItemId,
+          ) ||
+          entry.missed.any(
+            (JsonRpcNotification n) =>
+                n.method == 'item/removed' &&
+                asInt(asJsonMap(n.params)['itemId']) == beforeItemId,
+          );
+      if (!boundaryIntact) return false;
+      final missed = List<JsonRpcNotification>.from(entry.missed);
+      _state = _state.withOlderPage(page, missed);
+      _threadSnapshotEpoch[threadId] = (_threadSnapshotEpoch[threadId] ?? 0) + 1;
+      _bumpTranscriptRevision(threadId);
+      return page.items.isNotEmpty;
     } catch (error) {
-      if (!_disposed && generation == _connectGeneration) {
+      if (!_disposed &&
+          generation == _connectGeneration &&
+          identical(_inFlightOlderPages[threadId], entry)) {
         _lastActionError = _describeError(error);
       }
       return false;
     } finally {
-      if (generation == _connectGeneration) {
-        _pagingBuffers.remove(threadId);
+      if (generation == _connectGeneration &&
+          identical(_inFlightOlderPages[threadId], entry)) {
+        _inFlightOlderPages.remove(threadId);
         if (!_disposed) {
           final nextLoading = Set<String>.from(_state.loadingOlderThreads)
             ..remove(threadId);
@@ -441,156 +552,45 @@ class BothyStore extends ChangeNotifier {
     _notifyNow();
   }
 
-  // --- Approvals, Questions & Interactions ---
-
-  /// Hides the approval sheet while keeping the approval pending in the banner (NEVER approves!).
-  void dismissApprovalModal(String pendingId) {
-    if (_state.dismissedApprovalIds.contains(pendingId)) return;
-    _state = _state.copyWith(
-      dismissedApprovalIds: <String>{..._state.dismissedApprovalIds, pendingId},
-    );
-    _notifyNow();
-  }
-
-  void reopenApprovalModal(String pendingId) {
-    if (!_state.dismissedApprovalIds.contains(pendingId)) return;
-    final next = Set<String>.from(_state.dismissedApprovalIds)..remove(pendingId);
-    _state = _state.copyWith(dismissedApprovalIds: next);
-    _notifyNow();
-  }
-
-  /// Explicitly approves or denies [pendingId], routing to reverse RPC or fallback `approval/respond`.
-  ///
-  /// NEVER optimistically synthesizes `approved` or `denied`: waits for authoritative
-  /// `approval/resolved` (or refreshed transcript) and keeps the approval recoverable
-  /// if transport delivery fails or times out.
-  Future<bool> decideApproval(
-    String pendingId,
-    ApprovalDecision decision, {
-    int? expectedGeneration,
-  }) async {
-    if (_disposed || !_state.connected) return false;
-    final generation = _connectGeneration;
-    if (expectedGeneration != null && expectedGeneration != generation) {
-      return false;
-    }
-    if (_state.respondingApprovalIds.contains(pendingId)) return false;
-    if (_state.pendingApprovalById(pendingId) == null) return false;
-
-    _state = _state.copyWith(
-      respondingApprovalIds: <String>{..._state.respondingApprovalIds, pendingId},
-    );
-    _notifyNow();
-
-    final handle = _approvalHandles.remove(pendingId);
-    if (handle != null &&
-        handle.generation == generation &&
-        !handle.decision.isCompleted) {
-      handle.decision.complete(decision);
-      try {
-        await handle.delivered;
-        return !_disposed && generation == _connectGeneration;
-      } catch (error) {
-        if (!_disposed && generation == _connectGeneration) {
-          final nextResponding = Set<String>.from(_state.respondingApprovalIds)
-            ..remove(pendingId);
-          _lastActionError = _describeError(error);
-          _state = _state.copyWith(respondingApprovalIds: nextResponding);
-          _notifyNow();
-        }
-        return false;
-      }
-    }
-
-    try {
-      await _requireClient()
-          .respondApproval(pendingId: pendingId, decision: decision);
-      return !_disposed && generation == _connectGeneration;
-    } catch (error) {
-      if (!_disposed && generation == _connectGeneration) {
-        final nextResponding = Set<String>.from(_state.respondingApprovalIds)
-          ..remove(pendingId);
-        _lastActionError = _describeError(error);
-        _state = _state.copyWith(respondingApprovalIds: nextResponding);
-        _notifyNow();
-      }
-      return false;
-    }
-  }
-
-  Future<bool> answerQuestion(UserQuestion question, String text) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return false;
-    return _guardAction(
-      () => _requireClient().answerQuestion(question: question, text: trimmed),
-    );
-  }
-
-  void dismissInteractionModal(String interactionId) {
-    if (_state.dismissedInteractionIds.contains(interactionId)) return;
-    _state = _state.copyWith(
-      dismissedInteractionIds: <String>{
-        ..._state.dismissedInteractionIds,
-        interactionId,
-      },
-    );
-    _notifyNow();
-  }
-
-  void reopenInteractionModal(String interactionId) {
-    if (!_state.dismissedInteractionIds.contains(interactionId)) return;
-    final next = Set<String>.from(_state.dismissedInteractionIds)
-      ..remove(interactionId);
-    _state = _state.copyWith(dismissedInteractionIds: next);
-    _notifyNow();
-  }
-
-  Future<bool> respondInteraction(
-    String interactionId,
-    InteractionResponse response,
-  ) =>
-      _guardAction(() async {
-        await _requireClient().respondInteraction(
-          interactionId: interactionId,
-          response: response,
-        );
-        if (_disposed) return;
-        final nextList = _state.pendingInteractions
-            .where((InteractionRequest r) => r.interactionId != interactionId)
-            .toList();
-        final nextDismissed = Set<String>.from(_state.dismissedInteractionIds)
-          ..remove(interactionId);
-        _state = _state.copyWith(
-          pendingInteractions: nextList,
-          dismissedInteractionIds: nextDismissed,
-        );
-        _notifyNow();
-      });
-
   // --- Internal Event Handling ---
 
   void _onServerNotification(int generation, JsonRpcNotification notification) {
     if (_disposed || generation != _connectGeneration) return;
 
     final itemThread = threadIdOfNotification(notification);
-    if (itemThread != null && _pagingBuffers.containsKey(itemThread)) {
-      _pagingBuffers[itemThread]!.add(notification);
-    }
-
-    if (notification.method == 'approval/resolved') {
-      final resolved = ApprovalResolved.fromJson(asJsonMap(notification.params));
-      _cancelApprovalHandle(resolved.pendingId);
+    if (itemThread != null) {
+      final paging = _inFlightOlderPages[itemThread];
+      if (paging != null &&
+          paging.generation == generation &&
+          paging.selectionEpoch == _selectionEpoch &&
+          paging.snapshotEpoch == (_threadSnapshotEpoch[itemThread] ?? 0)) {
+        paging.missed.add(notification);
+      }
     }
 
     final previousThreadId = _state.activeThreadId;
     _state = _state.applyNotification(notification);
+    _reconcileApprovalHandlesWithState();
+
+    if (notification.method == 'state/changed') {
+      _checkStreamConfirmation();
+    }
 
     if (notification.method == 'thread/selected') {
       _selectionEpoch++;
+      if (previousThreadId.isNotEmpty &&
+          previousThreadId != _state.activeThreadId) {
+        _invalidateOlderPageForThread(previousThreadId);
+      }
+      _bumpSnapshotEpoch(_state.activeThreadId);
       _bumpTranscriptRevision(_state.activeThreadId);
     } else if (notification.method == 'thread/list/changed' &&
         _state.activeThreadId != previousThreadId) {
       _selectionEpoch++;
+      if (previousThreadId.isNotEmpty) {
+        _invalidateOlderPageForThread(previousThreadId);
+      }
+      _bumpSnapshotEpoch(_state.activeThreadId);
       _bumpTranscriptRevision(_state.activeThreadId);
     } else if (itemThread != null) {
       _bumpTranscriptRevision(itemThread);
@@ -603,42 +603,13 @@ class BothyStore extends ChangeNotifier {
     }
   }
 
-  Future<ApprovalDecision?> _onReverseApproval(
-    int generation,
-    ApprovalRequest request,
-    Future<void> responseDelivered,
-  ) {
-    if (_disposed || generation != _connectGeneration) {
-      return Future<ApprovalDecision?>.value(null);
-    }
-    final completer = Completer<ApprovalDecision?>();
-    _cancelApprovalHandle(request.pendingId);
-    _approvalHandles[request.pendingId] = _PendingReverseApproval(
-      generation: generation,
-      decision: completer,
-      delivered: responseDelivered,
-    );
-
-    final nextReverse = Map<String, ApprovalRequest>.from(_state.reverseApprovals)
-      ..[request.pendingId] = request;
-    final nextDismissed = Set<String>.from(_state.dismissedApprovalIds)
-      ..remove(request.pendingId);
-    _state = _state.copyWith(
-      reverseApprovals: nextReverse,
-      dismissedApprovalIds: nextDismissed,
-    );
-    _notifyNow();
-    return completer.future;
-  }
-
   void _onClientClosed(int generation) {
     if (_disposed || generation != _connectGeneration) return;
     _client = null;
     _connectingClient = null;
     _cancelPendingApprovalsWithoutApproving();
-    _pagingBuffers.clear();
-    _streamToggleInFlight = false;
-    _desiredStreamTarget = null;
+    _inFlightOlderPages.clear();
+    _resetStreamToggleState();
     if (_state.connectionPhase != ConnectionPhase.error) {
       _state = _state.copyWith(
         connectionPhase: ConnectionPhase.disconnected,
@@ -650,29 +621,32 @@ class BothyStore extends ChangeNotifier {
     }
   }
 
-  void _cancelApprovalHandle(String pendingId) {
-    final existing = _approvalHandles.remove(pendingId);
-    if (existing != null && !existing.decision.isCompleted) {
-      existing.decision.complete(null);
+  void _invalidateOlderPageForThread(String threadId) {
+    if (threadId.isEmpty) return;
+    _inFlightOlderPages.remove(threadId);
+    if (_state.loadingOlderThreads.contains(threadId)) {
+      final nextLoading = Set<String>.from(_state.loadingOlderThreads)
+        ..remove(threadId);
+      _state = _state.copyWith(loadingOlderThreads: nextLoading);
     }
   }
 
-  void _cancelPendingApprovalsWithoutApproving() {
-    final pending = _approvalHandles.values.toList();
-    _approvalHandles.clear();
-    for (final handle in pending) {
-      if (!handle.decision.isCompleted) handle.decision.complete(null);
-    }
+  void _bumpSnapshotEpoch(String threadId) {
+    if (threadId.isEmpty) return;
+    _threadSnapshotEpoch[threadId] = (_threadSnapshotEpoch[threadId] ?? 0) + 1;
+    _invalidateOlderPageForThread(threadId);
   }
 
   void _clearGenerationCaches() {
+    _dataEpoch++;
     _services = const <ServiceView>[];
     _mcpStatus = const McpStatusView();
     _usageData = null;
     _pageCache.clear();
     _pictureCache.clear();
-    _pagingBuffers.clear();
+    _inFlightOlderPages.clear();
     _threadTranscriptRevision.clear();
+    _threadSnapshotEpoch.clear();
   }
 
   void _bumpTranscriptRevision(String threadId) {
@@ -685,7 +659,8 @@ class BothyStore extends ChangeNotifier {
 
   Future<void> _tearDownClient() async {
     _cancelPendingApprovalsWithoutApproving();
-    _pagingBuffers.clear();
+    _resetStreamToggleState();
+    _inFlightOlderPages.clear();
     final old = _client;
     final oldConnecting = _connectingClient;
     _client = null;

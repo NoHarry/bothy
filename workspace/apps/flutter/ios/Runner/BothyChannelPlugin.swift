@@ -59,6 +59,10 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
       instance.handleControlCall(call, result: result)
     }
     protocolChannel.setMessageHandler { [weak instance] message, reply in
+      guard let instance else {
+        reply("error:detached")
+        return
+      }
       guard
         let frame = message as? String,
         !frame.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -66,8 +70,12 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
         reply("error:empty_frame")
         return
       }
+      guard instance.activeGeneration != nil else {
+        reply("error:not_connected")
+        return
+      }
       reply("ok")
-      instance?.handleProtocolFrame(frame)
+      instance.handleProtocolFrame(frame)
     }
   }
 
@@ -115,6 +123,7 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
 
   private func handleProtocolFrame(_ frame: String) {
     guard
+      let frameGeneration = activeGeneration,
       let data = frame.data(using: .utf8),
       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let method = json["method"] as? String,
@@ -142,7 +151,8 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
       return
     }
     DispatchQueue.main.async { [weak self] in
-      self?.protocolChannel.sendMessage(responseText)
+      guard let self, self.activeGeneration == frameGeneration else { return }
+      self.protocolChannel.sendMessage(responseText)
     }
   }
 }

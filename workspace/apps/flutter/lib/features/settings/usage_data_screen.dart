@@ -275,10 +275,13 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
         final err = widget.store.lastActionError;
         if (err != null) {
           widget.store.clearActionError();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(err)),
-          );
         }
+        final message = (err == null || err == BothyStore.clearDataFailedError)
+            ? strings.clearDataFailed
+            : err;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
       }
     }
   }

@@ -27,18 +27,54 @@ class SavedPictureCard extends StatefulWidget {
 
 class _SavedPictureCardState extends State<SavedPictureCard> {
   late Future<Uint8List?> _future;
+  late int _loadedDataEpoch;
+  late int _loadedGeneration;
 
   @override
   void initState() {
     super.initState();
-    _future = widget.store.loadPictureBytes(widget.reference);
+    _loadedDataEpoch = widget.store.dataEpoch;
+    _loadedGeneration = widget.store.connectionGeneration;
+    _future = _startLoad();
+    widget.store.addListener(_onStoreChanged);
   }
 
   @override
   void didUpdateWidget(covariant SavedPictureCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.reference != widget.reference) {
-      _future = widget.store.loadPictureBytes(widget.reference);
+    if (!identical(oldWidget.store, widget.store)) {
+      oldWidget.store.removeListener(_onStoreChanged);
+      widget.store.addListener(_onStoreChanged);
+    }
+    if (oldWidget.reference != widget.reference ||
+        !identical(oldWidget.store, widget.store) ||
+        widget.store.dataEpoch != _loadedDataEpoch ||
+        widget.store.connectionGeneration != _loadedGeneration) {
+      _loadedDataEpoch = widget.store.dataEpoch;
+      _loadedGeneration = widget.store.connectionGeneration;
+      _future = _startLoad();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    super.dispose();
+  }
+
+  Future<Uint8List?> _startLoad() => widget.store.state.connected
+      ? widget.store.loadPictureBytes(widget.reference)
+      : Future<Uint8List?>.value(null);
+
+  void _onStoreChanged() {
+    if (!mounted) return;
+    if (widget.store.dataEpoch != _loadedDataEpoch ||
+        widget.store.connectionGeneration != _loadedGeneration) {
+      setState(() {
+        _loadedDataEpoch = widget.store.dataEpoch;
+        _loadedGeneration = widget.store.connectionGeneration;
+        _future = _startLoad();
+      });
     }
   }
 

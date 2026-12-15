@@ -206,7 +206,7 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
                     Divider(color: colors.borderSubtle),
                     SwitchListTile(
                       title: Text(strings.streamingReplyLabel),
-                      value: state.stream,
+                      value: widget.store.effectiveStream,
                       onChanged: state.connected &&
                               !widget.store.isStreamToggleInFlight
                           ? (bool next) => widget.store.setStreamEnabled(next)

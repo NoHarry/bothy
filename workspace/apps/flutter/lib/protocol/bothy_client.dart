@@ -20,6 +20,12 @@ typedef TrackedApprovalRequestHandler = Future<ApprovalDecision?> Function(
   Future<void> responseDelivered,
 );
 
+/// Reverse RPC `approval/request` handler receiving an explicit [ReverseRpcResponder].
+typedef ManagedApprovalRequestHandler = void Function(
+  ApprovalRequest request,
+  ReverseRpcResponder responder,
+);
+
 /// Result of [BothyClient.startHandshake], returning the initial snapshot plus
 /// early notifications buffered while `initialize` was in flight.
 class ConnectHandshake {
@@ -61,7 +67,7 @@ class BothyClient {
       onError: onError,
       defaultTimeout: defaultTimeout,
     );
-    _peer.registerTrackedHandler('approval/request', _handleApprovalRequest);
+    _peer.registerManagedHandler('approval/request', _handleManagedApprovalRequest);
   }
 
   final ClientInfo clientInfo;
@@ -77,6 +83,9 @@ class BothyClient {
 
   /// Handler answering reverse RPC `approval/request` prompts with delivery feedback.
   TrackedApprovalRequestHandler? onTrackedApprovalRequest;
+
+  /// Handler answering reverse RPC `approval/request` prompts via [ReverseRpcResponder].
+  ManagedApprovalRequestHandler? onManagedApprovalRequest;
 
   bool get isClosed => _peer.isClosed;
 
@@ -108,29 +117,71 @@ class BothyClient {
     _externalOnNotification?.call(notification);
   }
 
-  Future<Object?> _handleApprovalRequest(
+  void _handleManagedApprovalRequest(
     JsonRpcRequest request,
-    Future<void> responseDelivered,
+    ReverseRpcResponder responder,
+  ) {
+    final managedHandler = onManagedApprovalRequest;
+    if (managedHandler != null) {
+      final ask = ApprovalRequest.fromJson(asJsonMap(request.params));
+      managedHandler(ask, responder);
+      return;
+    }
+    unawaited(_handleLegacyApprovalRequest(request, responder));
+  }
+
+  Future<void> _handleLegacyApprovalRequest(
+    JsonRpcRequest request,
+    ReverseRpcResponder responder,
   ) async {
     final trackedHandler = onTrackedApprovalRequest;
     final simpleHandler = onApprovalRequest;
     if (trackedHandler == null && simpleHandler == null) {
-      throw const JsonRpcException(
-        JsonRpcErrorCodes.methodNotFound,
-        'No approval handler registered.',
-      );
+      await responder
+          .respondError(
+            JsonRpcErrorCodes.methodNotFound,
+            'No approval handler registered.',
+          )
+          .catchError((Object _) {});
+      return;
     }
-    final ask = ApprovalRequest.fromJson(asJsonMap(request.params));
-    final decision = trackedHandler != null
-        ? await trackedHandler(ask, responseDelivered)
-        : await simpleHandler!(ask);
-    if (decision == null) {
-      throw const JsonRpcException(
-        JsonRpcErrorCodes.rejected,
-        'Approval not decided locally.',
-      );
+    final delivery = Completer<void>();
+    unawaited(delivery.future.then<void>((_) {}, onError: (Object _) {}));
+    try {
+      final ask = ApprovalRequest.fromJson(asJsonMap(request.params));
+      final decision = trackedHandler != null
+          ? await trackedHandler(ask, delivery.future)
+          : await simpleHandler!(ask);
+      if (decision == null) {
+        await responder
+            .respondError(
+              JsonRpcErrorCodes.rejected,
+              'Approval not decided locally.',
+            )
+            .catchError((Object _) {});
+        if (!delivery.isCompleted) {
+          delivery.completeError(
+            const JsonRpcException(
+              JsonRpcErrorCodes.rejected,
+              'Approval not decided locally.',
+            ),
+          );
+        }
+        return;
+      }
+      await responder.respondResult(<String, Object?>{'decision': decision.wire});
+      if (!delivery.isCompleted) delivery.complete();
+    } on JsonRpcException catch (error) {
+      await responder
+          .respondError(error.code, error.message, data: error.data)
+          .catchError((Object _) {});
+      if (!delivery.isCompleted) delivery.completeError(error);
+    } catch (error) {
+      await responder
+          .respondError(JsonRpcErrorCodes.internalError, error.toString())
+          .catchError((Object _) {});
+      if (!delivery.isCompleted) delivery.completeError(error);
     }
-    return <String, Object?>{'decision': decision.wire};
   }
 
   Future<void> close() => _peer.close();

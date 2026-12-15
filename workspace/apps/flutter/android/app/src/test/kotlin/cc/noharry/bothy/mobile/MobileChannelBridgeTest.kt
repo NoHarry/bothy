@@ -238,9 +238,39 @@ class MobileChannelBridgeTest {
         harness.bridge.detach()
     }
 
+    @Test
+    fun queuedStaleOnDisconnectedIsSuppressedOnceNewerGenerationConnects() = runTest {
+        val pendingMainActions = ArrayDeque<() -> Unit>()
+        val harness = BridgeHarness(
+            scope = this,
+            ackTimeoutMs = 5_000L,
+            customMainRunner = { action -> pendingMainActions.addLast(action) },
+        )
+        while (pendingMainActions.isNotEmpty()) pendingMainActions.removeFirst().invoke()
+
+        val gen1 = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
+        assertEquals(1L, gen1)
+        runCurrent()
+        // Close gen 1 server stream -> queues notifyDisconnected(gen=1) on main thread without running yet.
+        harness.connections[0].close()
+        runCurrent()
+        assertTrue(pendingMainActions.isNotEmpty())
+
+        // Connect gen 2 BEFORE gen 1's main-thread disconnect notification executes!
+        val gen2 = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
+        assertEquals(2L, gen2)
+        while (pendingMainActions.isNotEmpty()) pendingMainActions.removeFirst().invoke()
+
+        assertTrue("Stale gen 1 disconnect must be suppressed after gen 2 connects", harness.controlPort.invokedMethods.isEmpty())
+        assertTrue(harness.bridge.hasActiveConnectionForTest())
+        harness.bridge.detach()
+        while (pendingMainActions.isNotEmpty()) pendingMainActions.removeFirst().invoke()
+    }
+
     private class BridgeHarness(
         scope: TestScope,
         ackTimeoutMs: Long,
+        customMainRunner: ((() -> Unit) -> Unit)? = null,
     ) {
         val dispatcher = StandardTestDispatcher(scope.testScheduler)
         val framePort = FakeProtocolFramePort()
@@ -255,7 +285,7 @@ class MobileChannelBridgeTest {
             mainDispatcher = dispatcher,
             mainThreadRunner = { action ->
                 mainThreadDispatches.incrementAndGet()
-                action()
+                if (customMainRunner != null) customMainRunner(action) else action()
             },
             ackTimeoutMs = ackTimeoutMs,
             warnLog = {},

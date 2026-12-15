@@ -6,21 +6,7 @@ import 'bothy_state.dart';
 /// Applies a single [StateSection] snapshot to [state].
 BothyState applySectionToState(BothyState state, StateSection section) {
   return switch (section) {
-    RunSection() => state.copyWith(
-        activity: section.activity,
-        activityTool: section.tool,
-        runtimeStatus: section.runtimeStatus,
-        isRunning: section.isRunning,
-        currentRequest: section.currentRequest,
-        clearCurrentRequest: section.currentRequest == null,
-        runStartedAtEpochMillis: section.runStartedAtEpochMillis,
-        clearRunStartedAt: section.runStartedAtEpochMillis == null,
-        lastRun: section.lastRun,
-        clearLastRun: section.lastRun == null,
-        activeSessionCount: section.activeSessionCount,
-        maxActiveSessions: section.maxActiveSessions,
-        runningThreads: section.runningThreads,
-      ),
+    RunSection() => _applyRunSection(state, section),
     ModelSection() => state.copyWith(
         providerLabel: section.providerLabel,
         stream: section.stream,
@@ -41,7 +27,7 @@ BothyState applySectionToState(BothyState state, StateSection section) {
         offers: section.offers,
         offerPictures: section.pictures,
       ),
-    TrajectorySection() => state.copyWith(trajectory: section.trajectory),
+    TrajectorySection() => _applyTrajectorySection(state, section),
     ExtensionSection() => state.copyWith(
         extensions: <String, ExtensionSection>{
           ...state.extensions,
@@ -49,6 +35,73 @@ BothyState applySectionToState(BothyState state, StateSection section) {
         },
       ),
     UnknownStateSection() => state,
+  };
+}
+
+BothyState _applyRunSection(BothyState state, RunSection section) {
+  var nextSessionRequests = state.sessionRequestIds;
+  for (final entry in section.runningThreads.entries) {
+    nextSessionRequests = _recordSessionRequestId(
+      nextSessionRequests,
+      entry.key,
+      entry.value,
+    );
+  }
+  final curReqId = section.currentRequest?.requestId ?? '';
+  if (curReqId.isNotEmpty &&
+      state.activeThreadId.isNotEmpty &&
+      (section.runningThreads.isEmpty ||
+          section.runningThreads[state.activeThreadId] == curReqId)) {
+    nextSessionRequests = _recordSessionRequestId(
+      nextSessionRequests,
+      state.activeThreadId,
+      curReqId,
+    );
+  }
+  return state.copyWith(
+    activity: section.activity,
+    activityTool: section.tool,
+    runtimeStatus: section.runtimeStatus,
+    isRunning: section.isRunning,
+    currentRequest: section.currentRequest,
+    clearCurrentRequest: section.currentRequest == null,
+    runStartedAtEpochMillis: section.runStartedAtEpochMillis,
+    clearRunStartedAt: section.runStartedAtEpochMillis == null,
+    lastRun: section.lastRun,
+    clearLastRun: section.lastRun == null,
+    activeSessionCount: section.activeSessionCount,
+    maxActiveSessions: section.maxActiveSessions,
+    runningThreads: section.runningThreads,
+    sessionRequestIds: nextSessionRequests,
+  );
+}
+
+BothyState _applyTrajectorySection(BothyState state, TrajectorySection section) {
+  var nextSessionRequests = state.sessionRequestIds;
+  for (final group in section.trajectory.runGroups) {
+    nextSessionRequests = _recordSessionRequestId(
+      nextSessionRequests,
+      group.sessionId,
+      group.runId,
+    );
+  }
+  return state.copyWith(
+    trajectory: section.trajectory,
+    sessionRequestIds: nextSessionRequests,
+  );
+}
+
+Map<String, Set<String>> _recordSessionRequestId(
+  Map<String, Set<String>> current,
+  String sessionId,
+  String requestId,
+) {
+  if (sessionId.isEmpty || requestId.isEmpty) return current;
+  final existing = current[sessionId];
+  if (existing != null && existing.contains(requestId)) return current;
+  return <String, Set<String>>{
+    ...current,
+    sessionId: <String>{...?existing, requestId},
   };
 }
 
@@ -66,12 +119,32 @@ BothyState applyNotificationToState(
     case 'thread/list/changed':
       final changed = ThreadListResult.fromJson(params);
       final switched = changed.activeThreadId != state.activeThreadId;
+      var nextReverse = state.reverseApprovals;
+      var nextDismissed = state.dismissedApprovalIds;
+      var nextResponding = state.respondingApprovalIds;
+      if (switched && nextReverse.isNotEmpty) {
+        final dropped = <String>{};
+        nextReverse = Map<String, ApprovalRequest>.from(nextReverse)
+          ..removeWhere((String id, ApprovalRequest req) {
+            final keep = req.threadId == changed.activeThreadId ||
+                state.followedThreads.containsKey(req.threadId);
+            if (!keep) dropped.add(id);
+            return !keep;
+          });
+        if (dropped.isNotEmpty) {
+          nextDismissed = Set<String>.from(nextDismissed)..removeAll(dropped);
+          nextResponding = Set<String>.from(nextResponding)..removeAll(dropped);
+        }
+      }
       return state.copyWith(
         sessions: changed.threads,
         sessionsLoading: changed.loading,
         activeThreadId: changed.activeThreadId,
         items: switched ? const <ConversationItem>[] : state.items,
         folded: switched ? const <int, bool>{} : state.folded,
+        reverseApprovals: nextReverse,
+        dismissedApprovalIds: nextDismissed,
+        respondingApprovalIds: nextResponding,
       );
     case 'thread/selected':
       return state.withThreadSelected(ThreadSnapshot.fromJson(params));
@@ -234,9 +307,15 @@ BothyState _applyTurnStarted(BothyState state, Map<String, Object?> params) {
   final startedAt = asInt(params['startedAtEpochMillis']);
   final nextRunning = <String, String>{...state.runningThreads};
   if (threadId.isNotEmpty) nextRunning[threadId] = requestId;
+  final nextSessionRequests = _recordSessionRequestId(
+    state.sessionRequestIds,
+    threadId,
+    requestId,
+  );
   final isActive = threadId == state.activeThreadId;
   return state.copyWith(
     runningThreads: nextRunning,
+    sessionRequestIds: nextSessionRequests,
     isRunning: isActive ? true : state.isRunning,
     runStartedAtEpochMillis: isActive ? startedAt : state.runStartedAtEpochMillis,
   );
@@ -244,7 +323,13 @@ BothyState _applyTurnStarted(BothyState state, Map<String, Object?> params) {
 
 BothyState _applyTurnCompleted(BothyState state, Map<String, Object?> params) {
   final threadId = params['threadId']?.toString() ?? '';
+  final requestId = params['requestId']?.toString() ?? '';
   final nextRunning = <String, String>{...state.runningThreads}..remove(threadId);
+  final nextSessionRequests = _recordSessionRequestId(
+    state.sessionRequestIds,
+    threadId,
+    requestId,
+  );
   final rawResult = params['result'];
   final result = rawResult is Map<Object?, Object?>
       ? RunResult.fromJson(asJsonMap(rawResult))
@@ -252,6 +337,7 @@ BothyState _applyTurnCompleted(BothyState state, Map<String, Object?> params) {
   final isActive = threadId == state.activeThreadId;
   return state.copyWith(
     runningThreads: nextRunning,
+    sessionRequestIds: nextSessionRequests,
     isRunning: isActive ? false : state.isRunning,
     lastRun: isActive && result != null ? result : state.lastRun,
   );
@@ -279,6 +365,7 @@ BothyState _applyItemNotification(
 
   var nextFolded = state.folded;
   var nextReverse = state.reverseApprovals;
+  var nextTerminal = state.terminalApprovalIds;
   var nextDismissed = state.dismissedApprovalIds;
   var nextResponding = state.respondingApprovalIds;
   if (notification.method == 'item/removed') {
@@ -292,6 +379,9 @@ BothyState _applyItemNotification(
     if (rawItem is Map<Object?, Object?>) {
       final parsed = ConversationItem.fromJson(asJsonMap(rawItem));
       if (parsed is ApprovalItem && parsed.status != ConfirmationStatus.pending) {
+        if (!nextTerminal.contains(parsed.pendingId)) {
+          nextTerminal = <String>{...nextTerminal, parsed.pendingId};
+        }
         if (nextReverse.containsKey(parsed.pendingId)) {
           nextReverse = Map<String, ApprovalRequest>.from(nextReverse)
             ..remove(parsed.pendingId);
@@ -312,6 +402,7 @@ BothyState _applyItemNotification(
     followedThreads: nextFollowed,
     folded: nextFolded,
     reverseApprovals: nextReverse,
+    terminalApprovalIds: nextTerminal,
     dismissedApprovalIds: nextDismissed,
     respondingApprovalIds: nextResponding,
   );

@@ -166,8 +166,12 @@ class MemoryScreen extends StatelessWidget {
         final err = store.lastActionError;
         if (err != null) {
           store.clearActionError();
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
         }
+        final message = (err == null || err == BothyStore.clearMemoryFailedError)
+            ? strings.clearMemoryFailed
+            : err;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       }
     }
   }

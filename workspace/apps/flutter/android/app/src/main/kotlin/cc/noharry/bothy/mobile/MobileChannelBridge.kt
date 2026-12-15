@@ -380,9 +380,9 @@ class MobileChannelBridge internal constructor(
     }
 
     private fun notifyDisconnected(closedGeneration: Long, reason: String) {
-        if (detached.get()) return
+        if (detached.get() || generation.get() != closedGeneration) return
         mainThreadRunner {
-            if (!detached.get()) {
+            if (!detached.get() && generation.get() == closedGeneration) {
                 runCatching {
                     controlPort.invokeMethod(
                         METHOD_ON_DISCONNECTED,

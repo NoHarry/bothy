@@ -20,20 +20,23 @@ Standalone Mobile Phone Edition of Bothy (`cc.noharry.bothy.mobile`), built with
 
 ## Verify
 
-Run the portable verification script (resolves `flutter` from `PATH`; pass `--skip-apk` for fast test-only checks):
+Run the portable verification script (resolves `flutter` from `PATH`, uses the tracked `workspace/apps/android/gradlew` wrapper so it works cleanly on a fresh checkout without untracked `flutter/android/gradlew`; pass `--skip-apk` for fast test-only checks or `--apk-only` for APK builds only):
 
 ```bash
 cd workspace/apps/flutter
 ./scripts/verify.sh
 ```
 
-Or run individual steps:
+Or run individual steps (clean-checkout safe):
 
 ```bash
 cd workspace/apps/flutter
+flutter pub get
 flutter analyze
 flutter test
-(cd android && ./gradlew :app:testDebugUnitTest)
+../../android/gradlew -p android :app:testDebugUnitTest
 flutter build apk --debug
 flutter build apk --release
 ```
+
+Mobile verification is also registered under `platforms.flutter` in root `harness.yaml`.

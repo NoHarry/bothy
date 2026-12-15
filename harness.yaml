@@ -38,6 +38,10 @@ platforms:
       - ":bothy-voice"
       - ":bothy-llm"
       - ":bothy-playground"
+  flutter:
+    path: "workspace/apps/flutter"
+    build: "./scripts/verify.sh --apk-only"
+    test: "./scripts/verify.sh --skip-apk"
 
 doc:
   path: "doc"

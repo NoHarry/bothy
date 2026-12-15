@@ -144,8 +144,9 @@ extension BothyStoreSettings on BothyStore {
       );
 
   /// Drives streaming state toward [desired], serializing in-flight toggles,
-  /// deduplicating rapid taps against the latest desired target, and never
-  /// blindly retrying failed RPCs.
+  /// awaiting authoritative `ModelSection` confirmation before releasing busy state,
+  /// coalescing repeated/opposite requests against the pending target, and never
+  /// sending an automatic second toggle on timeout or RPC error.
   Future<bool> setStreamEnabled(bool desired) async {
     if (_disposed || !_state.connected) return false;
     _desiredStreamTarget = desired;
@@ -159,39 +160,85 @@ extension BothyStoreSettings on BothyStore {
     _streamToggleInFlight = true;
     _notifyNow();
 
-    var observedStream = _state.stream;
     var ok = true;
     try {
       while (!_disposed &&
           generation == _connectGeneration &&
           _state.connected &&
           _desiredStreamTarget != null &&
-          observedStream != _desiredStreamTarget) {
+          _state.stream != _desiredStreamTarget) {
         final targetForStep = _desiredStreamTarget!;
+        _pendingStreamTarget = targetForStep;
+        _notifyNow();
         final sent = await _guardAction(
           () => _requireClient().setRunSettings(toggleStream: true),
         );
         if (!sent || _disposed || generation != _connectGeneration) {
           ok = false;
-          _desiredStreamTarget = null;
           break;
         }
-        // Server accepted one toggle; update expected state (or take authoritative notification if already arrived).
-        observedStream = _state.stream == targetForStep
-            ? _state.stream
-            : !observedStream;
+        if (_state.stream != targetForStep) {
+          final confirmed = await _waitForStreamConfirmation(
+            generation,
+            targetForStep,
+          );
+          if (!confirmed || _disposed || generation != _connectGeneration) {
+            ok = false;
+            break;
+          }
+        }
       }
-      return ok;
+      return ok && !_disposed && generation == _connectGeneration;
     } finally {
       if (generation == _connectGeneration) {
+        _completeStreamConfirmWait(false);
         _streamToggleInFlight = false;
+        _pendingStreamTarget = null;
         _desiredStreamTarget = null;
         if (!_disposed) _notifyNow();
       }
     }
   }
 
-  Future<bool> toggleStream() => setStreamEnabled(!_state.stream);
+  Future<bool> toggleStream() => setStreamEnabled(!effectiveStream);
+
+  void _checkStreamConfirmation() {
+    final target = _pendingStreamTarget;
+    if (target != null && _state.stream == target) {
+      _completeStreamConfirmWait(true);
+    }
+  }
+
+  Future<bool> _waitForStreamConfirmation(int generation, bool target) {
+    if (_disposed || generation != _connectGeneration || !_state.connected) {
+      return Future<bool>.value(false);
+    }
+    if (_state.stream == target) return Future<bool>.value(true);
+    _completeStreamConfirmWait(false);
+    final completer = Completer<bool>();
+    _streamConfirmCompleter = completer;
+    _streamConfirmTimer = Timer(_streamConfirmTimeout, () {
+      _completeStreamConfirmWait(false);
+    });
+    return completer.future;
+  }
+
+  void _completeStreamConfirmWait(bool confirmed) {
+    _streamConfirmTimer?.cancel();
+    _streamConfirmTimer = null;
+    final completer = _streamConfirmCompleter;
+    _streamConfirmCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(confirmed);
+    }
+  }
+
+  void _resetStreamToggleState() {
+    _completeStreamConfirmWait(false);
+    _streamToggleInFlight = false;
+    _pendingStreamTarget = null;
+    _desiredStreamTarget = null;
+  }
 
   Future<bool> setBasicTool(String name, {required bool enabled}) =>
       _guardAction(
@@ -348,37 +395,55 @@ extension BothyStoreSettings on BothyStore {
     final ok = await _guardAction(() async {
       done = await _requireClient().clearMemory();
     });
+    if (ok && !done && !_disposed) {
+      _lastActionError = BothyStore.clearMemoryFailedError;
+      _notifyNow();
+    }
     return ok && done;
   }
 
   Future<bool> refreshUsage() async {
     final client = _client;
     final generation = _connectGeneration;
+    final epoch = _dataEpoch;
     if (client == null || !_state.connected) return false;
     return _guardAction(() async {
       final data = await client.readUsage();
-      if (_disposed || generation != _connectGeneration) return;
+      if (_disposed ||
+          generation != _connectGeneration ||
+          epoch != _dataEpoch) {
+        return;
+      }
       _usageData = data;
       _notifyNow();
     });
   }
 
   Future<bool> clearData({bool includeMemory = false}) async {
+    final generation = _connectGeneration;
     var cleared = false;
     final ok = await _guardAction(() async {
       cleared = await _requireClient().clearData(
         also: includeMemory ? const <String>['memory'] : const <String>[],
       );
-      if (cleared) {
+      if (cleared && !_disposed && generation == _connectGeneration) {
+        _dataEpoch++;
         _pageCache.clear();
         _pictureCache.clear();
+        _usageData = null;
+        _notifyNow();
       }
     });
+    if (ok && !cleared && !_disposed && generation == _connectGeneration) {
+      _lastActionError = BothyStore.clearDataFailedError;
+      _notifyNow();
+    }
     return ok && cleared;
   }
 
   Future<String?> loadPageHtml(String reference) async {
     final generation = _connectGeneration;
+    final epoch = _dataEpoch;
     final cached = _pageCache.remove(reference);
     if (cached != null) {
       _pageCache[reference] = cached;
@@ -388,7 +453,11 @@ extension BothyStoreSettings on BothyStore {
     if (client == null || !_state.connected) return null;
     try {
       final result = await client.readPage(reference);
-      if (_disposed || generation != _connectGeneration) return null;
+      if (_disposed ||
+          generation != _connectGeneration ||
+          epoch != _dataEpoch) {
+        return null;
+      }
       final html = result.html;
       if (html != null && html.isNotEmpty) {
         _putLru(_pageCache, reference, html);
@@ -401,6 +470,7 @@ extension BothyStoreSettings on BothyStore {
 
   Future<Uint8List?> loadPictureBytes(String reference) async {
     final generation = _connectGeneration;
+    final epoch = _dataEpoch;
     final cached = _pictureCache.remove(reference);
     if (cached != null) {
       _pictureCache[reference] = cached;
@@ -410,7 +480,11 @@ extension BothyStoreSettings on BothyStore {
     if (client == null || !_state.connected) return null;
     try {
       final result = await client.readPicture(reference);
-      if (_disposed || generation != _connectGeneration) return null;
+      if (_disposed ||
+          generation != _connectGeneration ||
+          epoch != _dataEpoch) {
+        return null;
+      }
       final raw = result.base64;
       if (raw == null || raw.isEmpty) return null;
       final bytes = base64Decode(raw);

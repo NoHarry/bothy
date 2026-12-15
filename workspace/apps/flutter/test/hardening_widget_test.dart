@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'fixture_transport.dart';
+import 'hardening_widget_r2_cases.dart';
 
 Widget _wrapTestApp(Widget home) {
   return MaterialApp(
@@ -863,4 +864,6 @@ void main() {
       store.dispose();
     });
   });
+
+  registerHardeningWidgetR2Tests();
 }

@@ -301,6 +301,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.text('Kyoto Itinerary'),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Kyoto Itinerary'), findsOneWidget);
     expect(find.text('Visit Fushimi Inari early.'), findsOneWidget);
 
@@ -318,6 +323,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('Morning'));
+    await tester.pumpAndSettle();
     expect(find.text('Prefer morning or evening?'), findsOneWidget);
     await tester.tap(find.text('Morning'));
     await tester.pumpAndSettle();

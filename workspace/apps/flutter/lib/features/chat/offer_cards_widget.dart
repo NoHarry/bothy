@@ -331,6 +331,9 @@ class _ControlPanelCard extends StatefulWidget {
 class _ControlPanelCardState extends State<_ControlPanelCard> {
   Map<String, Object> _valuesByKey = <String, Object>{};
   List<String> _controlKeys = const <String>[];
+  final Set<String> _editedControlKeys = <String>{};
+  final Map<String, List<String>> _choiceOptionLabelsByKey =
+      <String, List<String>>{};
 
   @override
   void initState() {
@@ -348,11 +351,28 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
 
   void _reconcileControls(List<OfferControl> controls) {
     final keys = _buildStableKeys(controls);
+    final activeKeySet = keys.toSet();
+    _editedControlKeys.removeWhere((String k) => !activeKeySet.contains(k));
+    _choiceOptionLabelsByKey
+        .removeWhere((String k, List<String> _) => !activeKeySet.contains(k));
+
     final nextValues = <String, Object>{};
     for (var i = 0; i < controls.length; i++) {
       final key = keys[i];
       final control = controls[i];
-      nextValues[key] = _reconcileSingleValue(control, _valuesByKey[key]);
+      final isEdited = _editedControlKeys.contains(key);
+      nextValues[key] = _reconcileControlValue(
+        key: key,
+        control: control,
+        existing: _valuesByKey[key],
+        isEdited: isEdited,
+      );
+      if (control is ChoiceControl) {
+        _choiceOptionLabelsByKey[key] =
+            control.options.map((ChoiceOption o) => o.label).toList();
+      } else {
+        _choiceOptionLabelsByKey.remove(key);
+      }
     }
     _controlKeys = keys;
     _valuesByKey = nextValues;
@@ -368,37 +388,104 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
     }).toList();
   }
 
-  static Object _reconcileSingleValue(OfferControl control, Object? existing) {
+  Object _reconcileControlValue({
+    required String key,
+    required OfferControl control,
+    required Object? existing,
+    required bool isEdited,
+  }) {
+    if (!isEdited) {
+      return _defaultControlValue(control);
+    }
     switch (control) {
       case SliderControl():
         if (existing is double && existing.isFinite) {
           return control.snapValue(existing);
         }
+        _editedControlKeys.remove(key);
         return control.snapValue(control.value);
       case SwitchControl():
-        return existing is bool ? existing : control.value;
+        if (existing is bool) return existing;
+        _editedControlKeys.remove(key);
+        return control.value;
       case ChoiceControl():
-        if (existing is List<int>) {
-          final valid = existing
-              .where((int idx) => idx >= 0 && idx < control.options.length)
-              .toSet()
-              .toList()
-            ..sort();
-          if (valid.isNotEmpty) {
-            return control.multiple ? valid : <int>[valid.first];
-          }
-          if (existing.isEmpty) return const <int>[];
-        }
-        final fallback = control.value
-            .where((int idx) => idx >= 0 && idx < control.options.length)
-            .toSet()
-            .toList()
-          ..sort();
-        if (!control.multiple && fallback.length > 1) {
-          return <int>[fallback.first];
-        }
-        return fallback;
+        final mapped = _remapEditedChoice(
+          control: control,
+          existing: existing,
+          previousLabels: _choiceOptionLabelsByKey[key],
+        );
+        if (mapped != null) return mapped;
+        _editedControlKeys.remove(key);
+        return _sanitizedDefaultChoice(control);
     }
+  }
+
+  static Object _defaultControlValue(OfferControl control) {
+    return switch (control) {
+      SliderControl() => control.snapValue(control.value),
+      SwitchControl() => control.value,
+      ChoiceControl() => _sanitizedDefaultChoice(control),
+    };
+  }
+
+  static List<int> _sanitizedDefaultChoice(ChoiceControl control) {
+    final fallback = control.value
+        .where((int idx) => idx >= 0 && idx < control.options.length)
+        .toSet()
+        .toList()
+      ..sort();
+    if (!control.multiple && fallback.length > 1) {
+      return <int>[fallback.first];
+    }
+    return fallback;
+  }
+
+  static List<int>? _remapEditedChoice({
+    required ChoiceControl control,
+    required Object? existing,
+    required List<String>? previousLabels,
+  }) {
+    if (existing is! List<int> || previousLabels == null) return null;
+    final newLabels = control.options.map((ChoiceOption o) => o.label).toList();
+    if (existing.isEmpty) {
+      if (control.multiple && _sameStringList(previousLabels, newLabels)) {
+        return const <int>[];
+      }
+      return null;
+    }
+    final oldCounts = <String, int>{};
+    for (final label in previousLabels) {
+      oldCounts[label] = (oldCounts[label] ?? 0) + 1;
+    }
+    final newCounts = <String, int>{};
+    final newIndexByLabel = <String, int>{};
+    for (var i = 0; i < newLabels.length; i++) {
+      final label = newLabels[i];
+      newCounts[label] = (newCounts[label] ?? 0) + 1;
+      newIndexByLabel[label] = i;
+    }
+    final mapped = <int>{};
+    for (final oldIdx in existing) {
+      if (oldIdx < 0 || oldIdx >= previousLabels.length) return null;
+      final label = previousLabels[oldIdx];
+      if (oldCounts[label] != 1 || newCounts[label] != 1) {
+        // Option was removed or has duplicate labels in old or new list -> ambiguous.
+        return null;
+      }
+      mapped.add(newIndexByLabel[label]!);
+    }
+    final sorted = mapped.toList()..sort();
+    if (sorted.isEmpty) return null;
+    if (!control.multiple) return <int>[sorted.first];
+    return sorted;
+  }
+
+  static bool _sameStringList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override
@@ -422,10 +509,8 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
                 onPressed: () {
                   final orderedValues = <Object>[
                     for (var i = 0; i < widget.controls.length; i++)
-                      _reconcileSingleValue(
-                        widget.controls[i],
-                        _valuesByKey[_controlKeys[i]],
-                      ),
+                      _valuesByKey[_controlKeys[i]] ??
+                          _defaultControlValue(widget.controls[i]),
                   ];
                   final text = OfferReplyFormatter.formatControlPanel(
                     controls: widget.controls,
@@ -480,8 +565,10 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
               min: control.min,
               max: control.max,
               divisions: divisions,
-              onChanged: (double v) =>
-                  setState(() => _valuesByKey[controlKey] = control.snapValue(v)),
+              onChanged: (double v) => setState(() {
+                _editedControlKeys.add(controlKey);
+                _valuesByKey[controlKey] = control.snapValue(v);
+              }),
             ),
           ],
         );
@@ -493,7 +580,10 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
           contentPadding: EdgeInsets.zero,
           title: Text(control.label),
           value: current,
-          onChanged: (bool v) => setState(() => _valuesByKey[controlKey] = v),
+          onChanged: (bool v) => setState(() {
+            _editedControlKeys.add(controlKey);
+            _valuesByKey[controlKey] = v;
+          }),
         );
       case ChoiceControl():
         final raw = _valuesByKey[controlKey];
@@ -520,6 +610,7 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
                       selected: selected.contains(optIdx),
                       onSelected: (bool on) {
                         setState(() {
+                          _editedControlKeys.add(controlKey);
                           if (control.multiple) {
                             final next = List<int>.from(selected);
                             if (on && !next.contains(optIdx)) {
