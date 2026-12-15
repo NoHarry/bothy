@@ -2,10 +2,70 @@ import '../protocol/interaction_models.dart';
 import '../protocol/models.dart';
 import 'bothy_state.dart';
 
+/// Computes the next authoritative live anchor ID for a freshly confirmed live
+/// row [liveRowId], preserving an already-established durable live anchor
+/// (`id > 0`) against an older/ephemeral (`id <= 0`) row.
+int nextLiveAnchorId(ApprovalEvidence? prev, int liveRowId) {
+  final keepDurableLive = prev?.anchorIsLive == true &&
+      prev?.anchorItemId != null &&
+      prev!.anchorItemId! > 0 &&
+      liveRowId <= 0;
+  return keepDurableLive ? prev.anchorItemId! : liveRowId;
+}
+
+/// Upgrades a `PENDING` [ApprovalItem] to its monotonically recorded concrete
+/// [ApprovalEvidence.terminalStatus] when known (never downgrading and never
+/// fabricating a status when the server supplied none).
+ApprovalItem applyTerminalStatusToApprovalItem(
+  ApprovalItem item,
+  Map<String, ApprovalEvidence> evidence,
+) {
+  if (item.status != ConfirmationStatus.pending || item.pendingId.isEmpty) {
+    return item;
+  }
+  final knownStatus = evidence[item.pendingId]?.terminalStatus;
+  if (knownStatus == null || knownStatus == ConfirmationStatus.pending) {
+    return item;
+  }
+  return ApprovalItem(
+    id: item.id,
+    pendingId: item.pendingId,
+    domain: item.domain,
+    mode: item.mode,
+    status: knownStatus,
+    createdAt: item.createdAt,
+    resolvedAt: item.resolvedAt,
+    alwaysAsk: item.alwaysAsk,
+    turnId: item.turnId,
+    at: item.at,
+  );
+}
+
+/// Applies known concrete [ApprovalEvidence.terminalStatus] values across all
+/// [ApprovalItem] rows in [rows], returning [rows] unchanged if nothing updated.
+List<ConversationItem> normalizeTerminalApprovalRows(
+  List<ConversationItem> rows,
+  Map<String, ApprovalEvidence> evidence,
+) {
+  var changed = false;
+  final next = <ConversationItem>[];
+  for (final item in rows) {
+    if (item is ApprovalItem) {
+      final updated = applyTerminalStatusToApprovalItem(item, evidence);
+      if (!identical(updated, item)) changed = true;
+      next.add(updated);
+    } else {
+      next.add(item);
+    }
+  }
+  return changed ? next : rows;
+}
+
 /// Synchronizes connection-generation-scoped [BothyState.approvalEvidence] from
 /// current transcript rows and resolved pending approvals without pruning
-/// unfocused or off-window safety evidence, without unsuspending, and without
-/// ever reverting monotonic terminal evidence.
+/// unfocused or off-window safety evidence, without letting historical rows
+/// replace a live anchor, without mixing tool identity with prior arguments,
+/// without unsuspending, and without ever reverting monotonic terminal evidence.
 BothyState syncApprovalEvidenceForState(BothyState state) {
   final nextEvidence =
       Map<String, ApprovalEvidence>.from(state.approvalEvidence);
@@ -17,6 +77,7 @@ BothyState syncApprovalEvidenceForState(BothyState state) {
         (prev ?? ApprovalEvidence(pendingId: item.pendingId)).markTerminal(
       threadId: threadId,
       anchorItemId: item.id,
+      status: item.status,
     );
   }
 
@@ -48,40 +109,99 @@ BothyState syncApprovalEvidenceForState(BothyState state) {
         (effectiveThreadId.isEmpty || effectiveThreadId == state.activeThreadId)
             ? state.items
             : state.followedThreads[effectiveThreadId];
-    final visibleIdx = findApprovalAnchorIndex(threadRows, id);
+    final histIds = state.historicalItemIdsForThread(effectiveThreadId);
+    final visibleIdx = findApprovalAnchorIndex(
+      threadRows,
+      id,
+      historicalItemIds: histIds,
+      liveAnchorItemId: prev?.liveAnchorItemId,
+    );
+
     final int? nextAnchorId;
+    final bool nextAnchorIsLive;
     if (threadRows != null && visibleIdx >= 0) {
-      nextAnchorId = threadRows[visibleIdx].id;
+      final visibleRow = threadRows[visibleIdx];
+      final isHistorical = histIds.contains(visibleRow.id);
+      if (!isHistorical) {
+        nextAnchorId = nextLiveAnchorId(prev, visibleRow.id);
+        nextAnchorIsLive = true;
+      } else {
+        // Historical row NEVER replaces an existing anchor and NEVER becomes live.
+        nextAnchorId = prev?.anchorItemId ?? visibleRow.id;
+        nextAnchorIsLive = prev?.anchorIsLive ?? false;
+      }
     } else if (prev?.anchorItemId != null) {
       nextAnchorId = prev!.anchorItemId;
+      nextAnchorIsLive = prev.anchorIsLive;
     } else {
       nextAnchorId = approval.itemId != 0 ? approval.itemId : null;
+      nextAnchorIsLive = false;
     }
 
-    final String nextToolName;
-    final String? nextArguments;
+    var nextToolCallId = prev?.observedToolCallId ?? '';
+    var nextToolName = prev?.observedToolName ?? '';
+    var nextArguments = prev?.observedArguments;
     final String nextDomain;
+
     if (approval.contextAmbiguous) {
-      nextToolName = prev?.observedToolName ?? '';
-      nextArguments = prev?.observedArguments;
       nextDomain = (prev != null && prev.observedDomain.isNotEmpty)
           ? prev.observedDomain
           : approval.domain;
     } else {
-      nextToolName = approval.toolName.trim().isNotEmpty
-          ? approval.toolName
-          : (prev?.observedToolName ?? '');
-      nextArguments = hasValidApprovalArguments(approval.argumentsJson)
-          ? approval.argumentsJson
-          : prev?.observedArguments;
       nextDomain = approval.domain.trim().isNotEmpty
           ? approval.domain
           : (prev?.observedDomain ?? '');
+
+      final prevCallId = (prev?.observedToolCallId ?? '').trim();
+      final prevTool = (prev?.observedToolName ?? '').trim();
+      final curCallId = approval.toolCallId.trim();
+      final curTool = approval.toolName.trim();
+      final curHasArgs = hasValidApprovalArguments(approval.argumentsJson);
+
+      final toolNameChanged =
+          prevTool.isNotEmpty && curTool.isNotEmpty && curTool != prevTool;
+      final toolCallIdChanged = prevCallId.isNotEmpty &&
+          curCallId.isNotEmpty &&
+          curCallId != prevCallId;
+      final identityChanged = toolNameChanged || toolCallIdChanged;
+
+      var authoritativeTranscriptMatch = false;
+      final reverseProvidesArgs = approval.fromReverseRpc &&
+          hasValidApprovalArguments(state.reverseApprovals[id]?.argumentsJson);
+      if (!reverseProvidesArgs &&
+          threadRows != null &&
+          visibleIdx >= 0 &&
+          !histIds.contains(threadRows[visibleIdx].id)) {
+        final corr = correlatePrecedingToolCall(
+          threadRows,
+          approvalIndex: visibleIdx,
+        );
+        final hasOlder = state.threadHasOlder[effectiveThreadId] == true;
+        final prefixComplete = !hasOlder || corr.turnBoundaryReached;
+        if (!corr.ambiguous && corr.matched != null && prefixComplete) {
+          authoritativeTranscriptMatch = true;
+        }
+      }
+
+      if (identityChanged || authoritativeTranscriptMatch) {
+        // Atomically replace the correlated tool unit (explicitly erasing
+        // prior arguments to null when the newly attributed call omits them).
+        nextToolCallId = approval.toolCallId;
+        nextToolName = approval.toolName;
+        nextArguments = curHasArgs ? approval.argumentsJson : null;
+      } else if (curCallId.isNotEmpty || curTool.isNotEmpty || curHasArgs) {
+        if (curCallId.isNotEmpty) nextToolCallId = approval.toolCallId;
+        if (curTool.isNotEmpty) nextToolName = approval.toolName;
+        if (curHasArgs) nextArguments = approval.argumentsJson;
+      }
     }
 
     nextEvidence[id] = (prev ?? ApprovalEvidence(pendingId: id)).copyWith(
       threadId: effectiveThreadId,
       anchorItemId: nextAnchorId,
+      anchorIsLive: nextAnchorIsLive,
+      clearObservedTool: true,
+      observedToolCallId: nextToolCallId,
       observedToolName: nextToolName,
       observedArguments: nextArguments,
       observedDomain: nextDomain,
@@ -109,9 +229,10 @@ bool _approvalEvidenceEqual(
 /// Applies an authoritative `thread/selected` or `thread/read` snapshot to [state].
 ///
 /// Only raw [thread.items] (before merging any preserved older prefix) may
-/// clear `suspended` when [isFresh] is true. Focus switches retire unfollowed
-/// threads' live actionability while retaining connection-generation-scoped
-/// [BothyState.approvalEvidence].
+/// establish a live anchor or clear `suspended` when [isFresh] is true.
+/// Preserved older-prefix rows are tracked in [BothyState.historicalItemIds].
+/// Focus switches retire unfollowed threads' live actionability while retaining
+/// connection-generation-scoped [BothyState.approvalEvidence].
 BothyState applyThreadSelectedToState(
   BothyState state,
   ThreadSnapshot thread, {
@@ -124,9 +245,14 @@ BothyState applyThreadSelectedToState(
   final priorPending = synced.pendingApprovals;
   final nextEvidence =
       Map<String, ApprovalEvidence>.from(synced.approvalEvidence);
+  final nextHistorical = <String, Set<int>>{
+    for (final entry in synced.historicalItemIds.entries)
+      entry.key: Set<int>.from(entry.value),
+  };
 
   var nextItems = thread.items;
   var nextHasOlder = thread.hasOlder;
+  var preservedOlderPrefix = const <ConversationItem>[];
   if (preserveLoadedOlderPrefix &&
       thread.threadId == synced.activeThreadId &&
       thread.hasOlder &&
@@ -143,24 +269,27 @@ BothyState applyThreadSelectedToState(
           .where((ConversationItem i) => !snapshotIds.contains(i.id))
           .toList();
       if (olderPrefix.isNotEmpty) {
+        preservedOlderPrefix = olderPrefix;
         nextItems = <ConversationItem>[...olderPrefix, ...thread.items];
         nextHasOlder = synced.threadHasOlder[thread.threadId] ?? thread.hasOlder;
       }
     }
   }
 
-  final nextFollowed =
-      Map<String, List<ConversationItem>>.from(synced.followedThreads);
-  if (nextFollowed.containsKey(thread.threadId)) {
-    nextFollowed[thread.threadId] = nextItems;
+  if (isFresh) {
+    if (preservedOlderPrefix.isNotEmpty) {
+      nextHistorical[thread.threadId] =
+          preservedOlderPrefix.map((ConversationItem i) => i.id).toSet();
+    } else {
+      nextHistorical.remove(thread.threadId);
+    }
+  } else {
+    // Stale snapshot rows are never freshly confirmed live.
+    nextHistorical[thread.threadId] =
+        nextItems.map((ConversationItem i) => i.id).toSet();
   }
 
   final rawPendingRows = pickPreferredPendingRows(thread.items);
-  final pendingInMergedItems = <String>{
-    for (final item in nextItems)
-      if (item is ApprovalItem && item.status == ConfirmationStatus.pending)
-        item.pendingId,
-  };
 
   void markTerminalIn(List<ConversationItem> rows) {
     for (final item in rows) {
@@ -173,6 +302,7 @@ BothyState applyThreadSelectedToState(
                 .markTerminal(
           threadId: thread.threadId,
           anchorItemId: item.id,
+          status: item.status,
         );
       }
     }
@@ -180,6 +310,13 @@ BothyState applyThreadSelectedToState(
 
   markTerminalIn(thread.items);
   markTerminalIn(nextItems);
+  nextItems = normalizeTerminalApprovalRows(nextItems, nextEvidence);
+
+  final nextFollowed =
+      Map<String, List<ConversationItem>>.from(synced.followedThreads);
+  if (nextFollowed.containsKey(thread.threadId)) {
+    nextFollowed[thread.threadId] = nextItems;
+  }
 
   if (isFresh) {
     for (final entry in rawPendingRows.entries) {
@@ -189,12 +326,23 @@ BothyState applyThreadSelectedToState(
       if (prev != null && prev.terminal) continue;
       nextEvidence[id] = (prev ?? ApprovalEvidence(pendingId: id)).copyWith(
         threadId: thread.threadId,
-        anchorItemId: item.id,
+        anchorItemId: nextLiveAnchorId(prev, item.id),
+        anchorIsLive: true,
         observedDomain: item.domain,
         suspended: false,
       );
     }
   }
+
+  final nextHistForThread = nextHistorical[thread.threadId] ?? const <int>{};
+  bool hasRepresentedAnchorInMerged(String id) =>
+      findApprovalAnchorIndex(
+        nextItems,
+        id,
+        historicalItemIds: nextHistForThread,
+        liveAnchorItemId: nextEvidence[id]?.liveAnchorItemId,
+      ) >=
+      0;
 
   bool isTerminalId(String id) => nextEvidence[id]?.terminal == true;
   bool isSuspendedId(String id) {
@@ -217,7 +365,7 @@ BothyState applyThreadSelectedToState(
       continue;
     }
     if (req.threadId == thread.threadId) {
-      if (!pendingInMergedItems.contains(id) && canInferAbsenceFor(id)) {
+      if (!rawPendingRows.containsKey(id) && canInferAbsenceFor(id)) {
         nextEvidence[id] =
             (nextEvidence[id] ?? ApprovalEvidence(pendingId: id))
                 .markTerminal(threadId: thread.threadId);
@@ -238,7 +386,7 @@ BothyState applyThreadSelectedToState(
     final retained = entry.value;
     if (isTerminalId(id) ||
         isSuspendedId(id) ||
-        pendingInMergedItems.contains(id) ||
+        hasRepresentedAnchorInMerged(id) ||
         nextReverse.containsKey(id)) {
       continue;
     }
@@ -270,7 +418,7 @@ BothyState applyThreadSelectedToState(
           nextReverse.containsKey(approval.pendingId) ||
           isTerminalId(approval.pendingId) ||
           isSuspendedId(approval.pendingId) ||
-          pendingInMergedItems.contains(approval.pendingId)) {
+          hasRepresentedAnchorInMerged(approval.pendingId)) {
         continue;
       }
       if (thread.hasOlder || !canInferAbsenceFor(approval.pendingId)) {
@@ -296,14 +444,15 @@ BothyState applyThreadSelectedToState(
       .copyWith(
         activeThreadId: thread.threadId,
         items: nextItems,
-        folded: thread.threadId == synced.activeThreadId
-            ? synced.folded
-            : const <int, bool>{},
         followedThreads: nextFollowed,
+        historicalItemIds: nextHistorical,
         threadHasOlder: <String, bool>{
           ...synced.threadHasOlder,
           thread.threadId: nextHasOlder,
         },
+        folded: thread.threadId == synced.activeThreadId
+            ? synced.folded
+            : const <int, bool>{},
         approvalEvidence: nextEvidence,
         reverseApprovals: nextReverse,
         retainedPendingApprovals: nextRetained,
@@ -336,6 +485,10 @@ BothyState reconcileSnapshotApprovalsForState(
   final synced = state.withSyncedApprovalEvidence();
   final nextEvidence =
       Map<String, ApprovalEvidence>.from(synced.approvalEvidence);
+  final nextHistorical = <String, Set<int>>{
+    for (final entry in synced.historicalItemIds.entries)
+      entry.key: Set<int>.from(entry.value),
+  };
   final rawPendingRows = pickPreferredPendingRows(thread.items);
   final terminalStatuses = <String, ConfirmationStatus>{
     for (final item in thread.items)
@@ -346,7 +499,10 @@ BothyState reconcileSnapshotApprovalsForState(
     if (entry.key.isEmpty) continue;
     nextEvidence[entry.key] =
         (nextEvidence[entry.key] ?? ApprovalEvidence(pendingId: entry.key))
-            .markTerminal(threadId: thread.threadId);
+            .markTerminal(
+      threadId: thread.threadId,
+      status: entry.value,
+    );
   }
   bool isTerminalId(String id) => nextEvidence[id]?.terminal == true;
   bool canInferAbsenceFor(String id) =>
@@ -396,37 +552,19 @@ BothyState reconcileSnapshotApprovalsForState(
   }
   var nextItems = synced.items;
   if (thread.threadId == synced.activeThreadId) {
-    var changed = false;
-    final updated = synced.items.map((ConversationItem item) {
-      if (item is ApprovalItem && item.status == ConfirmationStatus.pending) {
-        final terminalStatus = terminalStatuses[item.pendingId];
-        if (terminalStatus != null) {
-          changed = true;
-          return ApprovalItem(
-            id: item.id,
-            pendingId: item.pendingId,
-            domain: item.domain,
-            mode: item.mode,
-            status: terminalStatus,
-            createdAt: item.createdAt,
-            resolvedAt: item.resolvedAt,
-            alwaysAsk: item.alwaysAsk,
-            turnId: item.turnId,
-            at: item.at,
-          );
-        }
-        if (!rawPendingRows.containsKey(item.pendingId) &&
-            canInferAbsenceFor(item.pendingId)) {
-          nextEvidence[item.pendingId] =
-              (nextEvidence[item.pendingId] ??
-                      ApprovalEvidence(pendingId: item.pendingId))
-                  .markTerminal(threadId: thread.threadId);
-          droppedIds.add(item.pendingId);
-        }
+    nextItems = normalizeTerminalApprovalRows(synced.items, nextEvidence);
+    for (final item in nextItems) {
+      if (item is ApprovalItem &&
+          item.status == ConfirmationStatus.pending &&
+          !rawPendingRows.containsKey(item.pendingId) &&
+          canInferAbsenceFor(item.pendingId)) {
+        nextEvidence[item.pendingId] =
+            (nextEvidence[item.pendingId] ??
+                    ApprovalEvidence(pendingId: item.pendingId))
+                .markTerminal(threadId: thread.threadId);
+        droppedIds.add(item.pendingId);
       }
-      return item;
-    }).toList();
-    if (changed) nextItems = updated;
+    }
   }
   final nextFollowed =
       Map<String, List<ConversationItem>>.from(synced.followedThreads);
@@ -437,14 +575,17 @@ BothyState reconcileSnapshotApprovalsForState(
       !thread.hasOlder &&
       targetPendingId == null;
   if (replacedFollowedTranscript) {
-    nextFollowed[thread.threadId] = thread.items;
+    nextFollowed[thread.threadId] =
+        normalizeTerminalApprovalRows(thread.items, nextEvidence);
+    nextHistorical.remove(thread.threadId);
     for (final entry in rawPendingRows.entries) {
       final prev = nextEvidence[entry.key];
       if (prev != null && prev.terminal) continue;
       nextEvidence[entry.key] =
           (prev ?? ApprovalEvidence(pendingId: entry.key)).copyWith(
         threadId: thread.threadId,
-        anchorItemId: entry.value.id,
+        anchorItemId: nextLiveAnchorId(prev, entry.value.id),
+        anchorIsLive: true,
         observedDomain: entry.value.domain,
         suspended: false,
       );
@@ -463,6 +604,7 @@ BothyState reconcileSnapshotApprovalsForState(
       .copyWith(
         items: nextItems,
         followedThreads: nextFollowed,
+        historicalItemIds: nextHistorical,
         approvalEvidence: nextEvidence,
         reverseApprovals: nextReverse,
         retainedPendingApprovals: nextRetained,
@@ -482,7 +624,7 @@ BothyState applyApprovalResolvedToState(
   nextEvidence[resolved.pendingId] =
       (nextEvidence[resolved.pendingId] ??
               ApprovalEvidence(pendingId: resolved.pendingId))
-          .markTerminal();
+          .markTerminal(status: resolved.status);
   final nextReverse =
       Map<String, ApprovalRequest>.from(state.reverseApprovals)
         ..remove(resolved.pendingId);
@@ -493,15 +635,20 @@ BothyState applyApprovalResolvedToState(
     ..remove(resolved.pendingId);
   final nextResponding = Set<String>.from(state.respondingApprovalIds)
     ..remove(resolved.pendingId);
+  final effectiveStatus = nextEvidence[resolved.pendingId]?.terminalStatus;
   List<ConversationItem> markResolved(List<ConversationItem> list) =>
       list.map((ConversationItem item) {
         if (item is ApprovalItem && item.pendingId == resolved.pendingId) {
+          if (effectiveStatus == null ||
+              effectiveStatus == ConfirmationStatus.pending) {
+            return item;
+          }
           return ApprovalItem(
             id: item.id,
             pendingId: item.pendingId,
             domain: item.domain,
             mode: item.mode,
-            status: resolved.status,
+            status: effectiveStatus,
             createdAt: item.createdAt,
             resolvedAt: item.resolvedAt,
             alwaysAsk: item.alwaysAsk,

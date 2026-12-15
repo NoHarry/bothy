@@ -23,6 +23,7 @@ import 'fixture_transport.dart';
 import 'hardening_widget_r2_cases.dart';
 import 'hardening_widget_r3_cases.dart';
 import 'hardening_widget_r4_cases.dart';
+import 'hardening_widget_r5_cases.dart';
 
 Widget _wrapTestApp(Widget home) {
   return MaterialApp(
@@ -870,4 +871,5 @@ void main() {
   registerHardeningWidgetR2Tests();
   registerHardeningWidgetR3Tests();
   registerHardeningWidgetR4Tests();
+  registerHardeningWidgetR5Tests();
 }

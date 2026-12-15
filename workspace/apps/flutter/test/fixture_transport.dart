@@ -290,6 +290,7 @@ Map<String, Object?> sampleInitializeResult({
 Map<String, Object?> toolCallItemJson({
   required int id,
   required String toolName,
+  String? toolCallId,
   String? turnId = 'turn-1',
   String? argumentsJson,
   String status = 'RUNNING',
@@ -299,6 +300,7 @@ Map<String, Object?> toolCallItemJson({
     <String, Object?>{
       'type': 'toolCall',
       'id': id,
+      'toolCallId': ?toolCallId,
       'turnId': ?turnId,
       'toolName': toolName,
       'argumentsJson': ?argumentsJson,

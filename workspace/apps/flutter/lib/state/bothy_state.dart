@@ -27,6 +27,7 @@ class BothyState {
     this.activeThreadId = '',
     this.items = const <ConversationItem>[],
     this.followedThreads = const <String, List<ConversationItem>>{},
+    this.historicalItemIds = const <String, Set<int>>{},
     this.threadHasOlder = const <String, bool>{},
     this.loadingOlderThreads = const <String>{},
     this.folded = const <int, bool>{},
@@ -82,6 +83,11 @@ class BothyState {
   final String activeThreadId;
   final List<ConversationItem> items;
   final Map<String, List<ConversationItem>> followedThreads;
+
+  /// Per-thread item IDs introduced solely by `thread/readOlder` or preserved
+  /// older prefixes (cleared only by fresh live `item/started`/`item/updated`
+  /// or fresh raw snapshots).
+  final Map<String, Set<int>> historicalItemIds;
   final Map<String, bool> threadHasOlder;
   final Set<String> loadingOlderThreads;
   final Map<int, bool> folded;
@@ -239,20 +245,29 @@ class BothyState {
     return trajectory.questionCards(activeRunId);
   }
 
-  /// True when [pendingId] currently has a live pending `ApprovalItem` row in
-  /// the transcript of [threadId] (or [activeThreadId] when omitted/empty).
+  Set<int> historicalItemIdsForThread(String threadId) =>
+      historicalItemIds[threadId] ?? const <int>{};
+
+  bool isHistoricalItem(String threadId, int itemId) =>
+      historicalItemIds[threadId]?.contains(itemId) == true;
+
+  /// True when [pendingId] currently has a live (non-historical) pending
+  /// `ApprovalItem` row in the transcript of [threadId] (or [activeThreadId]).
   bool hasLivePendingApprovalRow(String pendingId, {String? threadId}) {
-    final rows = (threadId == null ||
-            threadId.isEmpty ||
-            threadId == activeThreadId)
+    final effectiveThreadId = (threadId == null || threadId.isEmpty)
+        ? activeThreadId
+        : threadId;
+    final rows = effectiveThreadId == activeThreadId
         ? items
-        : followedThreads[threadId];
+        : followedThreads[effectiveThreadId];
     if (rows == null) return false;
+    final histIds = historicalItemIdsForThread(effectiveThreadId);
     return rows.any(
       (ConversationItem item) =>
           item is ApprovalItem &&
           item.pendingId == pendingId &&
-          item.status == ConfirmationStatus.pending,
+          item.status == ConfirmationStatus.pending &&
+          !histIds.contains(item.id),
     );
   }
 
@@ -302,10 +317,12 @@ class BothyState {
         reverseToolName: req.toolName,
         reverseArgumentsJson: req.argumentsJson,
         threadItems: threadItems,
+        historicalItemIds: historicalItemIdsForThread(effectiveThreadId),
         priorEvidence: approvalEvidence[req.pendingId],
         hasOlder: threadHasOlder[effectiveThreadId] == true,
       );
     }
+    final activeHistoricalIds = historicalItemIdsForThread(activeThreadId);
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
       if (item is ApprovalItem &&
@@ -313,8 +330,19 @@ class BothyState {
           !isApprovalTerminal(item.pendingId) &&
           !isApprovalSuspended(item.pendingId) &&
           !byId.containsKey(item.pendingId)) {
-        final anchorIndex = findApprovalAnchorIndex(items, item.pendingId);
-        final anchor = (anchorIndex >= 0 && items[anchorIndex] is ApprovalItem)
+        final ev = approvalEvidence[item.pendingId];
+        final anchorIndex = findApprovalAnchorIndex(
+          items,
+          item.pendingId,
+          historicalItemIds: activeHistoricalIds,
+          liveAnchorItemId: ev?.liveAnchorItemId,
+        );
+        if (anchorIndex < 0) {
+          // Only historical duplicate(s) are visible while a known live anchor
+          // is off-window; never let a historical duplicate replace it.
+          continue;
+        }
+        final anchor = items[anchorIndex] is ApprovalItem
             ? items[anchorIndex] as ApprovalItem
             : item;
         byId[item.pendingId] = resolveApprovalContext(
@@ -326,8 +354,9 @@ class BothyState {
           alwaysAsk: anchor.alwaysAsk,
           fromReverseRpc: false,
           threadItems: items,
-          explicitApprovalIndex: anchorIndex >= 0 ? anchorIndex : i,
-          priorEvidence: approvalEvidence[anchor.pendingId],
+          historicalItemIds: activeHistoricalIds,
+          explicitApprovalIndex: anchorIndex,
+          priorEvidence: ev,
           hasOlder: threadHasOlder[activeThreadId] == true,
         );
       }
@@ -343,29 +372,39 @@ class BothyState {
           followedThreads.containsKey(retained.threadId);
       if (!visibleThread) continue;
       final ev = approvalEvidence[retained.pendingId];
-      final isAmbiguous =
+      final priorAmbiguous =
           retained.contextAmbiguous || (ev?.ambiguous ?? false);
-      final toolName = isAmbiguous
-          ? ''
-          : (retained.toolName.trim().isNotEmpty
-              ? retained.toolName
-              : (ev?.observedToolName ?? ''));
-      final args = isAmbiguous
-          ? null
-          : (hasValidApprovalArguments(retained.argumentsJson)
-              ? retained.argumentsJson
-              : ev?.observedArguments);
-      final domain = retained.domain.trim().isNotEmpty
-          ? retained.domain
-          : (ev?.observedDomain ?? '');
+      var isAmbiguous = priorAmbiguous;
+      var toolCallId = retained.toolCallId;
+      var toolName = retained.toolName;
+      var args = retained.argumentsJson;
+      var domain = retained.domain;
+      if (!isAmbiguous && ev != null) {
+        final merged = reconcileApprovalWithEvidence(
+          toolCallId: toolCallId,
+          toolName: toolName,
+          argumentsJson: args,
+          domain: domain,
+          evidence: ev,
+        );
+        if (merged.conflict) {
+          isAmbiguous = true;
+        } else {
+          toolCallId = merged.toolCallId;
+          toolName = merged.toolName;
+          args = merged.argumentsJson;
+          domain = merged.domain;
+        }
+      }
       byId[retained.pendingId] = PendingApproval(
         pendingId: retained.pendingId,
         threadId: retained.threadId,
         itemId: ev?.anchorItemId ?? retained.itemId,
         domain: domain,
         mode: retained.mode,
-        toolName: toolName,
-        argumentsJson: args,
+        toolCallId: isAmbiguous ? '' : toolCallId,
+        toolName: isAmbiguous ? '' : toolName,
+        argumentsJson: isAmbiguous ? null : args,
         alwaysAsk: retained.alwaysAsk,
         fromReverseRpc: retained.fromReverseRpc,
         contextAmbiguous: isAmbiguous,
@@ -446,22 +485,21 @@ class BothyState {
               (prev ?? ApprovalEvidence(pendingId: item.pendingId)).markTerminal(
             threadId: snapshot.activeThreadId,
             anchorItemId: item.id,
+            status: item.status,
           );
         } else if (prev == null || !prev.terminal) {
-          final nextAnchor = (prev?.anchorItemId != null &&
-                  prev!.anchorItemId! > 0 &&
-                  item.id <= 0)
-              ? prev.anchorItemId
-              : item.id;
           evidence[item.pendingId] =
               (prev ?? ApprovalEvidence(pendingId: item.pendingId)).copyWith(
             threadId: snapshot.activeThreadId,
-            anchorItemId: nextAnchor,
+            anchorItemId: nextLiveAnchorId(prev, item.id),
+            anchorIsLive: true,
             observedDomain: item.domain,
           );
         }
       }
     }
+    final normalizedInitialItems =
+        normalizeTerminalApprovalRows(initialItems, evidence);
     final preservedReverse = <String, ApprovalRequest>{};
     for (final entry in initialReverseApprovals.entries) {
       if (evidence[entry.key]?.terminal == true) continue;
@@ -499,7 +537,7 @@ class BothyState {
       sessions: snapshot.threads,
       sessionsLoading: snapshot.threadsLoading,
       activeThreadId: snapshot.activeThreadId,
-      items: initialItems,
+      items: normalizedInitialItems,
       threadHasOlder: snapshot.thread.hasOlder
           ? <String, bool>{snapshot.thread.threadId: true}
           : const <String, bool>{},
@@ -576,6 +614,7 @@ class BothyState {
     String? activeThreadId,
     List<ConversationItem>? items,
     Map<String, List<ConversationItem>>? followedThreads,
+    Map<String, Set<int>>? historicalItemIds,
     Map<String, bool>? threadHasOlder,
     Set<String>? loadingOlderThreads,
     Map<int, bool>? folded,
@@ -636,6 +675,7 @@ class BothyState {
         activeThreadId: activeThreadId ?? this.activeThreadId,
         items: items ?? this.items,
         followedThreads: followedThreads ?? this.followedThreads,
+        historicalItemIds: historicalItemIds ?? this.historicalItemIds,
         threadHasOlder: threadHasOlder ?? this.threadHasOlder,
         loadingOlderThreads: loadingOlderThreads ?? this.loadingOlderThreads,
         folded: folded ?? this.folded,

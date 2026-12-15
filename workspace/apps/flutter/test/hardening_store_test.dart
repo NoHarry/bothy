@@ -19,6 +19,8 @@ import 'hardening_store_r3_cases.dart';
 import 'hardening_store_r4_approvals_cases.dart';
 import 'hardening_store_r4_lifecycle_cases.dart';
 import 'hardening_store_r4_runtime_cases.dart';
+import 'hardening_store_r5_anchors_cases.dart';
+import 'hardening_store_r5_approvals_cases.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -824,4 +826,6 @@ void main() {
   registerHardeningStoreR4ApprovalTests();
   registerHardeningStoreR4LifecycleTests();
   registerHardeningStoreR4RuntimeTests();
+  registerHardeningStoreR5ApprovalTests();
+  registerHardeningStoreR5AnchorTests();
 }

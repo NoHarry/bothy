@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/interaction_models.dart';
+import '../../protocol/models.dart';
 import '../../state/app_preferences.dart';
 import '../../state/bothy_state.dart';
 import '../../state/bothy_store.dart';
@@ -578,7 +579,16 @@ class _ChatScreenState extends State<ChatScreen> {
             item: item,
             folded: state.isFolded(item),
             onToggleFold: () => widget.store.toggleItemFold(item),
+            canReviewApproval: item is ApprovalItem
+                ? !state.isApprovalTerminal(item.pendingId) &&
+                    state.approvalEvidence[item.pendingId]?.terminal != true &&
+                    state.pendingApprovalById(item.pendingId) != null
+                : null,
             onReviewApproval: (String pendingId) {
+              if (state.isApprovalTerminal(pendingId) ||
+                  state.approvalEvidence[pendingId]?.terminal == true) {
+                return;
+              }
               final match = state.pendingApprovalById(pendingId);
               if (match != null) _reopenApproval(match);
             },

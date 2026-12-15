@@ -716,6 +716,7 @@ class BothyStore extends ChangeNotifier {
         connectionPhase: ConnectionPhase.disconnected,
         streamStateUncertain: false,
         clearUncertainStreamTarget: true,
+        historicalItemIds: const <String, Set<int>>{},
         approvalEvidence: const <String, ApprovalEvidence>{},
         reverseApprovals: const <String, ApprovalRequest>{},
         retainedPendingApprovals: const <String, PendingApproval>{},
@@ -808,11 +809,17 @@ class BothyStore extends ChangeNotifier {
           return true;
         }
         return _state.approvalEvidence.values.any(
-          (ApprovalEvidence ev) =>
-              !ev.terminal &&
-              ev.anchorItemId == removedId &&
-              (ev.threadId.isEmpty || ev.threadId == threadId),
-        );
+              (ApprovalEvidence ev) =>
+                  !ev.terminal &&
+                  ev.anchorItemId == removedId &&
+                  (ev.threadId.isEmpty || ev.threadId == threadId),
+            ) ||
+            _state.retainedPendingApprovals.values.any(
+              (PendingApproval retained) =>
+                  !_state.isApprovalTerminal(retained.pendingId) &&
+                  retained.itemId == removedId &&
+                  (retained.threadId.isEmpty || retained.threadId == threadId),
+            );
       default:
         return false;
     }

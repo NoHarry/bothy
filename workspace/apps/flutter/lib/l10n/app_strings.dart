@@ -142,6 +142,7 @@ class AppStrings {
   String get approvalDomainLabel => _t('作用域', 'Domain');
   String get approvalToolLabel => _t('工具', 'Tool');
   String get approvalSubmitting => _t('提交中…', 'Submitting…');
+  String get approvalResolved => _t('已结束', 'Resolved');
   String get approvalContextUnavailable => _t(
         '工具名称或参数尚在加载中，暂不可直接允许。请刷新后查看，或直接拒绝。',
         'Tool details are still loading or unavailable. Refresh to load context or deny instead of approving blindly.',

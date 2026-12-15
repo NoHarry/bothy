@@ -1,10 +1,9 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/models.dart';
+import '../../state/approval_json.dart';
 import '../../state/bothy_store.dart';
 import 'drawn_page_card.dart';
 import 'markdown_message.dart';
@@ -18,6 +17,7 @@ class TranscriptItemTile extends StatelessWidget {
     required this.folded,
     required this.onToggleFold,
     required this.onReviewApproval,
+    this.canReviewApproval,
   });
 
   final BothyStore store;
@@ -25,6 +25,7 @@ class TranscriptItemTile extends StatelessWidget {
   final bool folded;
   final VoidCallback onToggleFold;
   final ValueChanged<String> onReviewApproval;
+  final bool? canReviewApproval;
 
   @override
   Widget build(BuildContext context) {
@@ -41,10 +42,7 @@ class TranscriptItemTile extends StatelessWidget {
           folded: folded,
           onToggleFold: onToggleFold,
         ),
-      ApprovalItem() => _ApprovalRow(
-          item: item as ApprovalItem,
-          onReview: () => onReviewApproval((item as ApprovalItem).pendingId),
-        ),
+      ApprovalItem() => _buildApprovalRow(item as ApprovalItem),
       RuntimePhaseItem() => _RuntimePhaseRow(
           item: item as RuntimePhaseItem,
           folded: folded,
@@ -52,6 +50,27 @@ class TranscriptItemTile extends StatelessWidget {
         ),
       UnknownConversationItem() => const SizedBox.shrink(),
     };
+  }
+
+  Widget _buildApprovalRow(ApprovalItem approval) {
+    final state = store.state;
+    final evidence = state.approvalEvidence[approval.pendingId];
+    final isTerminal = approval.status != ConfirmationStatus.pending ||
+        evidence?.terminal == true ||
+        state.isApprovalTerminal(approval.pendingId);
+    final effectiveStatus = approval.status != ConfirmationStatus.pending
+        ? approval.status
+        : (evidence?.terminalStatus ?? approval.status);
+    final isActionable = !isTerminal &&
+        (canReviewApproval ??
+            state.pendingApprovalById(approval.pendingId) != null);
+    return _ApprovalRow(
+      item: approval,
+      effectiveStatus: effectiveStatus,
+      isTerminal: isTerminal,
+      isActionable: isActionable,
+      onReview: () => onReviewApproval(approval.pendingId),
+    );
   }
 }
 
@@ -265,16 +284,31 @@ class _ToolCallRow extends StatelessWidget {
 }
 
 class _ApprovalRow extends StatelessWidget {
-  const _ApprovalRow({required this.item, required this.onReview});
+  const _ApprovalRow({
+    required this.item,
+    required this.effectiveStatus,
+    required this.isTerminal,
+    required this.isActionable,
+    required this.onReview,
+  });
 
   final ApprovalItem item;
+  final ConfirmationStatus effectiveStatus;
+  final bool isTerminal;
+  final bool isActionable;
   final VoidCallback onReview;
 
   @override
   Widget build(BuildContext context) {
     final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
-    final pending = item.status == ConfirmationStatus.pending;
+    final pending = !isTerminal &&
+        effectiveStatus == ConfirmationStatus.pending &&
+        isActionable;
+    final statusLabel =
+        isTerminal && effectiveStatus == ConfirmationStatus.pending
+            ? strings.approvalResolved
+            : strings.approvalStatusLabel(effectiveStatus);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -296,7 +330,7 @@ class _ApprovalRow extends StatelessWidget {
           Expanded(
             child: Text(
               [
-                strings.approvalStatusLabel(item.status),
+                statusLabel,
                 if (item.domain.isNotEmpty) item.domain,
               ].join(' · '),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -305,7 +339,7 @@ class _ApprovalRow extends StatelessWidget {
                   ),
             ),
           ),
-          if (pending)
+          if (isActionable)
             TextButton(
               onPressed: onReview,
               child: Text(strings.approvalReview),
@@ -474,9 +508,8 @@ String? _formatDuration(int startedAt, int? finishedAt) {
 
 String _prettyJson(String raw) {
   try {
-    final decoded = jsonDecode(raw);
-    return const JsonEncoder.withIndent('  ').convert(decoded);
-  } on FormatException {
+    return formatLosslessJson(raw);
+  } catch (_) {
     return raw;
   }
 }

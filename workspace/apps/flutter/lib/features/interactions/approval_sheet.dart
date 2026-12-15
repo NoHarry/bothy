@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/models.dart';
+import '../../state/approval_json.dart';
 import '../../state/bothy_store.dart';
 
 /// Reactive modal bottom sheet for tool approval requests, bound to
@@ -353,9 +353,8 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
   static String? _prettyArgs(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     try {
-      final decoded = jsonDecode(raw);
-      return const JsonEncoder.withIndent('  ').convert(decoded);
-    } on FormatException {
+      return formatLosslessJson(raw);
+    } catch (_) {
       return raw;
     }
   }

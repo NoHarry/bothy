@@ -1,6 +1,22 @@
-import 'dart:convert';
-
 import '../protocol/models.dart';
+import 'approval_json.dart';
+
+export 'approval_json.dart' show formatLosslessJson, tryParseLosslessJson;
+
+const Object _kUnset = Object();
+
+ConfirmationStatus? _mergeTerminalStatus(
+  ConfirmationStatus? current,
+  ConfirmationStatus? incoming,
+) {
+  if (current != null && current != ConfirmationStatus.pending) {
+    return current;
+  }
+  if (incoming != null && incoming != ConfirmationStatus.pending) {
+    return incoming;
+  }
+  return null;
+}
 
 /// Immutable, connection-generation-scoped safety evidence for one approval
 /// identity (`pendingId`), strictly separated from live actionability and
@@ -13,6 +29,8 @@ class ApprovalEvidence {
     required this.pendingId,
     this.threadId = '',
     this.anchorItemId,
+    this.anchorIsLive = false,
+    this.observedToolCallId = '',
     this.observedToolName = '',
     this.observedArguments,
     this.observedDescription,
@@ -21,11 +39,14 @@ class ApprovalEvidence {
     this.ambiguous = false,
     this.suspended = false,
     this.terminal = false,
+    this.terminalStatus,
   });
 
   final String pendingId;
   final String threadId;
   final int? anchorItemId;
+  final bool anchorIsLive;
+  final String observedToolCallId;
   final String observedToolName;
   final String? observedArguments;
   final String? observedDescription;
@@ -34,50 +55,107 @@ class ApprovalEvidence {
   final bool ambiguous;
   final bool suspended;
   final bool terminal;
+  final ConfirmationStatus? terminalStatus;
+
+  /// Effective authoritative live anchor ID, or `null` if no live anchor has
+  /// been established in this connection generation.
+  int? get liveAnchorItemId => anchorIsLive ? anchorItemId : null;
 
   bool get hasObservedContext =>
+      observedToolCallId.trim().isNotEmpty ||
       observedToolName.trim().isNotEmpty ||
       hasValidApprovalArguments(observedArguments);
 
-  /// Returns an updated copy while keeping [terminal] strictly monotonic
-  /// (once `true` in a connection generation, it can never revert to `false`).
+  /// Returns an updated copy while keeping [terminal] and [terminalStatus]
+  /// strictly monotonic and allowing nullable fields to be explicitly erased
+  /// via `null` or [clearObservedTool].
   ApprovalEvidence copyWith({
     String? threadId,
-    int? anchorItemId,
+    Object? anchorItemId = _kUnset,
+    bool? anchorIsLive,
+    bool clearObservedTool = false,
+    String? observedToolCallId,
     String? observedToolName,
-    String? observedArguments,
-    String? observedDescription,
+    Object? observedArguments = _kUnset,
+    Object? observedDescription = _kUnset,
     String? observedDomain,
-    String? observedRiskLevel,
+    Object? observedRiskLevel = _kUnset,
     bool? ambiguous,
     bool? suspended,
     bool? terminal,
+    Object? terminalStatus = _kUnset,
   }) {
-    final nextTerminal = this.terminal || (terminal ?? false);
+    final incomingStatus = identical(terminalStatus, _kUnset)
+        ? null
+        : terminalStatus as ConfirmationStatus?;
+    final nextTerminalStatus =
+        _mergeTerminalStatus(this.terminalStatus, incomingStatus);
+    final nextTerminal =
+        this.terminal || (terminal ?? false) || nextTerminalStatus != null;
+    final nextAnchorItemId = identical(anchorItemId, _kUnset)
+        ? this.anchorItemId
+        : anchorItemId as int?;
+    final nextObservedToolCallId =
+        observedToolCallId ?? (clearObservedTool ? '' : this.observedToolCallId);
+    final nextObservedToolName =
+        observedToolName ?? (clearObservedTool ? '' : this.observedToolName);
+    final nextObservedArguments = identical(observedArguments, _kUnset)
+        ? (clearObservedTool ? null : this.observedArguments)
+        : observedArguments as String?;
+    final nextObservedDescription = identical(observedDescription, _kUnset)
+        ? this.observedDescription
+        : observedDescription as String?;
+    final nextObservedRiskLevel = identical(observedRiskLevel, _kUnset)
+        ? this.observedRiskLevel
+        : observedRiskLevel as String?;
+
     return ApprovalEvidence(
       pendingId: pendingId,
       threadId: (threadId != null && threadId.isNotEmpty)
           ? threadId
           : this.threadId,
-      anchorItemId: anchorItemId ?? this.anchorItemId,
-      observedToolName: observedToolName ?? this.observedToolName,
-      observedArguments: observedArguments ?? this.observedArguments,
-      observedDescription: observedDescription ?? this.observedDescription,
+      anchorItemId: nextAnchorItemId,
+      anchorIsLive: anchorIsLive ?? this.anchorIsLive,
+      observedToolCallId: nextObservedToolCallId,
+      observedToolName: nextObservedToolName,
+      observedArguments: nextObservedArguments,
+      observedDescription: nextObservedDescription,
       observedDomain: (observedDomain != null && observedDomain.isNotEmpty)
           ? observedDomain
           : this.observedDomain,
-      observedRiskLevel: observedRiskLevel ?? this.observedRiskLevel,
+      observedRiskLevel: nextObservedRiskLevel,
       ambiguous: nextTerminal ? false : (ambiguous ?? this.ambiguous),
       suspended: nextTerminal ? false : (suspended ?? this.suspended),
       terminal: nextTerminal,
+      terminalStatus: nextTerminalStatus,
     );
   }
 
-  ApprovalEvidence markTerminal({String? threadId, int? anchorItemId}) =>
+  /// Atomically replaces correlated tool identity and arguments as one coherent
+  /// unit so prior arguments can never leak across tool changes.
+  ApprovalEvidence withObservedTool({
+    required String toolCallId,
+    required String toolName,
+    required String? argumentsJson,
+  }) =>
+      copyWith(
+        clearObservedTool: true,
+        observedToolCallId: toolCallId,
+        observedToolName: toolName,
+        observedArguments:
+            hasValidApprovalArguments(argumentsJson) ? argumentsJson : null,
+      );
+
+  ApprovalEvidence markTerminal({
+    String? threadId,
+    int? anchorItemId,
+    ConfirmationStatus? status,
+  }) =>
       copyWith(
         threadId: threadId,
-        anchorItemId: anchorItemId,
+        anchorItemId: anchorItemId ?? this.anchorItemId,
         terminal: true,
+        terminalStatus: status,
         suspended: false,
         ambiguous: false,
       );
@@ -89,6 +167,8 @@ class ApprovalEvidence {
           other.pendingId == pendingId &&
           other.threadId == threadId &&
           other.anchorItemId == anchorItemId &&
+          other.anchorIsLive == anchorIsLive &&
+          other.observedToolCallId == observedToolCallId &&
           other.observedToolName == observedToolName &&
           other.observedArguments == observedArguments &&
           other.observedDescription == observedDescription &&
@@ -96,13 +176,16 @@ class ApprovalEvidence {
           other.observedRiskLevel == observedRiskLevel &&
           other.ambiguous == ambiguous &&
           other.suspended == suspended &&
-          other.terminal == terminal;
+          other.terminal == terminal &&
+          other.terminalStatus == terminalStatus;
 
   @override
   int get hashCode => Object.hash(
         pendingId,
         threadId,
         anchorItemId,
+        anchorIsLive,
+        observedToolCallId,
         observedToolName,
         observedArguments,
         observedDescription,
@@ -111,6 +194,7 @@ class ApprovalEvidence {
         ambiguous,
         suspended,
         terminal,
+        terminalStatus,
       );
 }
 
@@ -124,6 +208,7 @@ class PendingApproval {
     required this.itemId,
     required this.mode,
     this.domain = '',
+    this.toolCallId = '',
     this.toolName = '',
     this.argumentsJson,
     this.alwaysAsk = false,
@@ -136,6 +221,7 @@ class PendingApproval {
   final int itemId;
   final String domain;
   final ConfirmationMode mode;
+  final String toolCallId;
   final String toolName;
   final String? argumentsJson;
   final bool alwaysAsk;
@@ -172,46 +258,83 @@ bool hasValidApprovalArguments(String? argumentsJson) {
   return trimmed.isNotEmpty && trimmed != 'null';
 }
 
-/// Compares two non-empty argument payloads semantically as JSON when possible,
-/// falling back to trimmed string equality.
+/// Compares two non-empty argument payloads losslessly as JSON (preserving exact
+/// arbitrary-precision numeric equality without IEEE-754 rounding, while ignoring
+/// whitespace and object key ordering), falling back to trimmed string equality.
 bool approvalArgumentsEqual(String a, String b) {
   final trimA = a.trim();
   final trimB = b.trim();
   if (trimA == trimB) return true;
-  try {
-    return _jsonDeepEquals(jsonDecode(trimA), jsonDecode(trimB));
-  } on FormatException {
-    return false;
-  }
+  final parsedA = tryParseLosslessJson(trimA);
+  final parsedB = tryParseLosslessJson(trimB);
+  if (parsedA == null || parsedB == null) return false;
+  return parsedA == parsedB;
 }
 
-bool _jsonDeepEquals(Object? a, Object? b) {
-  if (identical(a, b)) return true;
-  if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
-    if (a.length != b.length) return false;
-    for (final entry in a.entries) {
-      if (!b.containsKey(entry.key)) return false;
-      if (!_jsonDeepEquals(entry.value, b[entry.key])) return false;
-    }
-    return true;
-  }
-  if (a is List<Object?> && b is List<Object?>) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (!_jsonDeepEquals(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  return a == b;
-}
-
-/// Chooses the durable anchor index for [pendingId] in [threadItems], preferring
-/// the latest pending durable (`id > 0`) row over ephemeral (`id <= 0`) rows.
+/// Chooses the authoritative anchor index for [pendingId] in [threadItems].
+///
+/// Prioritizes live rows (non-historical, and matching [liveAnchorItemId] first)
+/// over historical rows. When [liveAnchorItemId] is known and off-window, never
+/// falls back to a historical duplicate row (returns `-1`).
 int findApprovalAnchorIndex(
   List<ConversationItem>? threadItems,
-  String pendingId,
-) {
+  String pendingId, {
+  Set<int> historicalItemIds = const <int>{},
+  int? liveAnchorItemId,
+}) {
   if (threadItems == null) return -1;
+
+  bool isLiveRow(ConversationItem i) => !historicalItemIds.contains(i.id);
+
+  // 1. Authoritative durable live anchor ID FIRST.
+  if (liveAnchorItemId != null && liveAnchorItemId > 0) {
+    final durableLiveById = threadItems.lastIndexWhere(
+      (ConversationItem i) =>
+          i is ApprovalItem &&
+          i.pendingId == pendingId &&
+          i.status == ConfirmationStatus.pending &&
+          i.id == liveAnchorItemId,
+    );
+    if (durableLiveById >= 0) return durableLiveById;
+  }
+
+  // 2. Non-historical durable pending row (id > 0).
+  final liveDurablePending = threadItems.lastIndexWhere(
+    (ConversationItem i) =>
+        i is ApprovalItem &&
+        i.pendingId == pendingId &&
+        i.status == ConfirmationStatus.pending &&
+        i.id > 0 &&
+        isLiveRow(i),
+  );
+  if (liveDurablePending >= 0) return liveDurablePending;
+
+  // 3. Authoritative live anchor ID (ephemeral or preserved live anchor).
+  if (liveAnchorItemId != null) {
+    final liveById = threadItems.lastIndexWhere(
+      (ConversationItem i) =>
+          i is ApprovalItem &&
+          i.pendingId == pendingId &&
+          i.status == ConfirmationStatus.pending &&
+          i.id == liveAnchorItemId,
+    );
+    if (liveById >= 0) return liveById;
+  }
+
+  // 4. Non-historical ephemeral pending row (id <= 0).
+  final livePending = threadItems.lastIndexWhere(
+    (ConversationItem i) =>
+        i is ApprovalItem &&
+        i.pendingId == pendingId &&
+        i.status == ConfirmationStatus.pending &&
+        isLiveRow(i),
+  );
+  if (livePending >= 0) return livePending;
+
+  // 5. Known live anchor exists (currently off-window): never adopt a historical duplicate.
+  if (liveAnchorItemId != null) return -1;
+
+  // 6. Fallback when no live anchor exists: historical rows (durable before ephemeral).
   final durablePendingIndex = threadItems.lastIndexWhere(
     (ConversationItem i) =>
         i is ApprovalItem &&
@@ -232,8 +355,17 @@ int findApprovalAnchorIndex(
   );
 }
 
-({String toolName, String? argumentsJson, String domain, bool conflict})
-    _reconcileWithEvidence({
+/// Reconciles an incoming approval's tool identity & arguments against retained
+/// [evidence], merging missing fields ONLY when tool call ID, tool name, and
+/// non-empty arguments are mutually compatible.
+({
+  String toolCallId,
+  String toolName,
+  String? argumentsJson,
+  String domain,
+  bool conflict,
+}) reconcileApprovalWithEvidence({
+  required String toolCallId,
   required String toolName,
   required String? argumentsJson,
   required String domain,
@@ -241,12 +373,14 @@ int findApprovalAnchorIndex(
 }) {
   if (evidence == null) {
     return (
+      toolCallId: toolCallId,
       toolName: toolName,
       argumentsJson: argumentsJson,
       domain: domain,
       conflict: false,
     );
   }
+  var nextCallId = toolCallId;
   var nextTool = toolName;
   var nextArgs = argumentsJson;
   final nextDomain = domain.trim().isNotEmpty
@@ -256,11 +390,16 @@ int findApprovalAnchorIndex(
           : domain);
   var conflict = false;
 
+  final revCallId = nextCallId.trim();
+  final obsCallId = evidence.observedToolCallId.trim();
   final revTool = nextTool.trim();
   final obsTool = evidence.observedToolName.trim();
   final revHasArgs = hasValidApprovalArguments(nextArgs);
   final obsHasArgs = hasValidApprovalArguments(evidence.observedArguments);
 
+  if (obsCallId.isNotEmpty && revCallId.isNotEmpty && revCallId != obsCallId) {
+    conflict = true;
+  }
   if (obsTool.isNotEmpty && revTool.isNotEmpty && revTool != obsTool) {
     conflict = true;
   }
@@ -270,6 +409,9 @@ int findApprovalAnchorIndex(
     conflict = true;
   }
   if (!conflict) {
+    if (revCallId.isEmpty && obsCallId.isNotEmpty) {
+      nextCallId = evidence.observedToolCallId;
+    }
     if (revTool.isEmpty && obsTool.isNotEmpty) {
       nextTool = evidence.observedToolName;
     }
@@ -278,6 +420,7 @@ int findApprovalAnchorIndex(
     }
   }
   return (
+    toolCallId: nextCallId,
     toolName: nextTool,
     argumentsJson: nextArgs,
     domain: nextDomain,
@@ -288,19 +431,11 @@ int findApprovalAnchorIndex(
 /// Pure, single-source approval context resolver shared by `BothyState`,
 /// `BothyStore.decideApproval()`, and `ApprovalSheet`.
 ///
-/// Whenever a matching `ApprovalItem(pendingId)` row exists in [threadItems],
-/// ALWAYS evaluates preceding transcript ambiguity and rejects conflicting
-/// tool names or conflicting non-empty arguments — even when the reverse RPC
-/// payload itself is complete.
-///
-/// When the anchor is outside the current window (or [hasOlder] hides earlier
-/// items in the same turn), compares reverse RPC payloads against retained
-/// [priorEvidence] (`ApprovalEvidence`) using semantic JSON equality:
-/// - Any tool-name or argument contradiction latches `contextAmbiguous = true`.
-/// - Missing reverse fields are merged ONLY from compatible retained evidence.
-/// - Latched `priorAmbiguous` clears ONLY when the anchor is present, its
-///   preceding turn prefix is complete (`!hasOlder || turnBoundaryReached`),
-///   and a single unambiguous matching preceding tool call resolves cleanly.
+/// Resolves correlation against the authoritative live anchor FIRST (never
+/// letting historical duplicates replace a known live anchor or clear its
+/// ambiguity), checks toolCallId / toolName / lossless JSON argument conflicts,
+/// and clears latched ambiguity ONLY on a non-historical anchor with a complete
+/// unambiguous turn prefix (`!hasOlder || turnBoundaryReached`).
 PendingApproval resolveApprovalContext({
   required String pendingId,
   required String threadId,
@@ -312,17 +447,26 @@ PendingApproval resolveApprovalContext({
   String reverseToolName = '',
   String? reverseArgumentsJson,
   List<ConversationItem>? threadItems,
+  Set<int> historicalItemIds = const <int>{},
   int? explicitApprovalIndex,
   bool priorContextAmbiguous = false,
   ApprovalEvidence? priorEvidence,
   bool hasOlder = false,
 }) {
-  final priorAmbiguous = priorContextAmbiguous || (priorEvidence?.ambiguous ?? false);
+  final priorAmbiguous =
+      priorContextAmbiguous || (priorEvidence?.ambiguous ?? false);
   final approvalIndex = explicitApprovalIndex ??
-      findApprovalAnchorIndex(threadItems, pendingId);
+      findApprovalAnchorIndex(
+        threadItems,
+        pendingId,
+        historicalItemIds: historicalItemIds,
+        liveAnchorItemId: priorEvidence?.liveAnchorItemId,
+      );
   final hasVisibleAnchor = threadItems != null &&
       approvalIndex >= 0 &&
       approvalIndex < threadItems.length;
+  final anchorIsHistorical =
+      hasVisibleAnchor && historicalItemIds.contains(threadItems[approvalIndex].id);
   final effectiveItemId = hasVisibleAnchor
       ? threadItems[approvalIndex].id
       : (priorEvidence?.anchorItemId ?? itemId);
@@ -332,6 +476,7 @@ PendingApproval resolveApprovalContext({
         ? correlatePrecedingToolCall(threadItems, approvalIndex: approvalIndex)
         : const ToolCallCorrelation();
     final prefixComplete = !hasOlder || correlation.turnBoundaryReached;
+    var toolCallId = correlation.matched?.toolCallId ?? '';
     var toolName = correlation.matched?.toolName ?? '';
     var argumentsJson = correlation.matched?.argumentsJson;
     var effectiveDomain = domain;
@@ -339,17 +484,20 @@ PendingApproval resolveApprovalContext({
 
     if (!computedAmbiguous && !prefixComplete && priorEvidence != null) {
       if (correlation.matched != null) {
-        final merged = _reconcileWithEvidence(
+        final merged = reconcileApprovalWithEvidence(
+          toolCallId: toolCallId,
           toolName: toolName,
           argumentsJson: argumentsJson,
           domain: effectiveDomain,
           evidence: priorEvidence,
         );
         computedAmbiguous = merged.conflict;
+        toolCallId = merged.toolCallId;
         toolName = merged.toolName;
         argumentsJson = merged.argumentsJson;
         effectiveDomain = merged.domain;
       } else if (!priorAmbiguous && priorEvidence.hasObservedContext) {
+        toolCallId = priorEvidence.observedToolCallId;
         toolName = priorEvidence.observedToolName;
         argumentsJson = priorEvidence.observedArguments;
         if (effectiveDomain.trim().isEmpty &&
@@ -360,6 +508,7 @@ PendingApproval resolveApprovalContext({
     }
 
     final canClearPrior = hasVisibleAnchor &&
+        !anchorIsHistorical &&
         !computedAmbiguous &&
         correlation.matched != null &&
         prefixComplete;
@@ -371,6 +520,7 @@ PendingApproval resolveApprovalContext({
       itemId: effectiveItemId,
       domain: effectiveDomain,
       mode: mode,
+      toolCallId: contextAmbiguous ? '' : toolCallId,
       toolName: contextAmbiguous ? '' : toolName,
       argumentsJson: contextAmbiguous ? null : argumentsJson,
       alwaysAsk: alwaysAsk,
@@ -379,6 +529,7 @@ PendingApproval resolveApprovalContext({
     );
   }
 
+  var toolCallId = '';
   var toolName = reverseToolName;
   var argumentsJson = reverseArgumentsJson;
   var effectiveDomain = domain;
@@ -395,6 +546,7 @@ PendingApproval resolveApprovalContext({
       computedAmbiguous = true;
     } else if (correlation.matched != null) {
       final matched = correlation.matched!;
+      toolCallId = matched.toolCallId;
       final revTool = toolName.trim();
       final matchedTool = matched.toolName.trim();
       final revHasArgs = hasValidApprovalArguments(argumentsJson);
@@ -409,17 +561,16 @@ PendingApproval resolveApprovalContext({
           computedAmbiguous = true;
         }
       } else if (matchedTool.isNotEmpty && matchedTool != revTool) {
-        // Conflicting toolName between reverse RPC and anchored transcript tool call.
         computedAmbiguous = true;
       } else if (!revHasArgs) {
         argumentsJson = matched.argumentsJson;
       } else if (matchedHasArgs &&
           !approvalArgumentsEqual(argumentsJson!, matched.argumentsJson!)) {
-        // Conflicting non-empty arguments between reverse RPC and anchored transcript tool call.
         computedAmbiguous = true;
       }
       if (!computedAmbiguous && !prefixComplete && priorEvidence != null) {
-        final merged = _reconcileWithEvidence(
+        final merged = reconcileApprovalWithEvidence(
+          toolCallId: toolCallId,
           toolName: toolName,
           argumentsJson: argumentsJson,
           domain: effectiveDomain,
@@ -428,18 +579,18 @@ PendingApproval resolveApprovalContext({
         if (merged.conflict) {
           computedAmbiguous = true;
         } else {
+          toolCallId = merged.toolCallId;
           toolName = merged.toolName;
           argumentsJson = merged.argumentsJson;
           effectiveDomain = merged.domain;
         }
       }
-      if (!computedAmbiguous && prefixComplete) {
+      if (!computedAmbiguous && prefixComplete && !anchorIsHistorical) {
         canClearPrior = true;
       }
     } else if (priorEvidence != null) {
-      // Anchor is visible with no matching preceding tool call: reconcile reverse
-      // RPC against retained prior evidence to preserve context or catch conflicts.
-      final merged = _reconcileWithEvidence(
+      final merged = reconcileApprovalWithEvidence(
+        toolCallId: toolCallId,
         toolName: toolName,
         argumentsJson: argumentsJson,
         domain: effectiveDomain,
@@ -448,15 +599,15 @@ PendingApproval resolveApprovalContext({
       if (merged.conflict) {
         computedAmbiguous = true;
       } else {
+        toolCallId = merged.toolCallId;
         toolName = merged.toolName;
         argumentsJson = merged.argumentsJson;
         effectiveDomain = merged.domain;
       }
     }
   } else if (priorEvidence != null) {
-    // Anchor row is outside the current transcript window: reconcile reverse RPC
-    // against retained safety evidence — NEVER discard conflicting context!
-    final merged = _reconcileWithEvidence(
+    final merged = reconcileApprovalWithEvidence(
+      toolCallId: toolCallId,
       toolName: toolName,
       argumentsJson: argumentsJson,
       domain: effectiveDomain,
@@ -465,6 +616,7 @@ PendingApproval resolveApprovalContext({
     if (merged.conflict) {
       computedAmbiguous = true;
     } else {
+      toolCallId = merged.toolCallId;
       toolName = merged.toolName;
       argumentsJson = merged.argumentsJson;
       effectiveDomain = merged.domain;
@@ -480,6 +632,7 @@ PendingApproval resolveApprovalContext({
     itemId: effectiveItemId,
     domain: effectiveDomain,
     mode: mode,
+    toolCallId: toolCallId,
     toolName: toolName,
     argumentsJson: argumentsJson,
     alwaysAsk: alwaysAsk,
