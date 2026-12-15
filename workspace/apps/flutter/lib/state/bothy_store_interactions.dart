@@ -522,17 +522,12 @@ extension BothyStoreInteractions on BothyStore {
     BothyState? beforeRefresh,
   }) {
     // Any newer read prevents thread-wide reconciliation by older reads.
-    // Only supersede targets covered by this window. A tool contradiction
-    // without an approval row is caught by the target's evidence check.
+    // Only supersede targets whose approval AND tool context this window covers.
     _latestAppliedFreshReadSeq[snapshot.threadId] = seq;
-    late final visibleIds = {
-      for (final row in snapshot.items)
-        if (row is ApprovalItem) row.pendingId,
-    };
     for (final target in _latestApprovalRecovery.values.toList()) {
       if (target.threadId != snapshot.threadId) continue;
-      final superseded = target.seq < seq &&
-          (!snapshot.hasOlder || visibleIds.contains(target.pendingId));
+      final superseded =
+          target.seq < seq && _snapshotCoversTarget(snapshot, target);
       if (superseded || (beforeRefresh != null && !target.matches(beforeRefresh))) {
         _latestApprovalRecovery.remove(target.pendingId);
       } else if (beforeRefresh != null) {
@@ -541,6 +536,49 @@ extension BothyStoreInteractions on BothyStore {
         target.rows = target._targetRows(_state);
       }
     }
+  }
+
+  bool _snapshotCoversTarget(
+    ThreadSnapshot snapshot,
+    _ApprovalRecoveryTarget target,
+  ) {
+    if (!snapshot.hasOlder) return true;
+    final ev = target.evidence;
+    final anchorIdx = findApprovalAnchorIndex(
+      snapshot.items,
+      target.pendingId,
+      historicalItemIds: const <int>{},
+      liveAnchorItemId: ev?.liveAnchorItemId,
+      reverseItemId: ev?.reverseItemId,
+    );
+    if (anchorIdx < 0) return false;
+    final tracksObserved = ev != null &&
+        !ev.toolObservationRevoked &&
+        (ev.observedToolItemId != null ||
+            hasToolCallId(ev.observedToolCallId));
+    final tracksReverse = ev != null &&
+        !ev.reverseContextInvalidated &&
+        (ev.reverseBoundToolItemId != null ||
+            hasToolCallId(ev.reverseBoundToolCallId));
+    if (tracksObserved || tracksReverse) {
+      for (var i = 0; i < anchorIdx; i++) {
+        final row = snapshot.items[i];
+        if (row is ToolCallItem &&
+            evidenceTracksToolItem(
+              ev,
+              toolItemId: row.id,
+              toolCallId: row.toolCallId,
+            )) {
+          return true;
+        }
+      }
+      return false;
+    }
+    final corr = correlatePrecedingToolCall(
+      snapshot.items,
+      approvalIndex: anchorIdx,
+    );
+    return corr.matched != null || corr.ambiguous;
   }
 
   Future<void> _recoverStuckRespondingApproval(

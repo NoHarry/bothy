@@ -249,6 +249,9 @@ Future<void> _checkReadCoverage() async {
     for (final (refresh, window, allowed) in [
       (false, _page(qOnly, hasOlder: true), false),
       (true, _page(qOnly, hasOlder: true), false),
+      // Including P's approval row without its preceding tool row still lacks tool-context coverage.
+      (false, _page(both.sublist(1), hasOlder: true), false),
+      (true, _page(both.sublist(1), hasOlder: true), false),
       (false, _page(both, hasOlder: true), true),
       (true, _page(both, hasOlder: true), true),
       // A full recovery covers P even when only Q is present.
