@@ -50,6 +50,32 @@ void registerHardeningStoreR2ApprovalTests() {
             c.$1 == 'approval/respond' && c.$2['decision'] == 'deny'),
         hasLength(1),
       );
+
+      // Incremental item/started + item/moved delivery: approval 21 starts after
+      // tool 20, then item/moved puts 21 BEFORE 20 -> must never use following tool 20!
+      transport.emitNotification('item/started', <String, Object?>{
+        'threadId': 't1',
+        'item': toolCallItemJson(id: 20, toolCallId: 'call-inc', turnId: 'turn-2', toolName: 'delete_file', argumentsJson: '{"path":"/etc/shadow"}', startedAt: 2000),
+      });
+      transport.emitNotification('item/started', <String, Object?>{
+        'threadId': 't1',
+        'item': approvalItemJson(id: 21, turnId: 'turn-2', pendingId: 'p-moved-before-call', createdAt: 2001),
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(store.state.pendingApprovalById('p-moved-before-call')?.hasEssentialContext, isTrue);
+
+      transport.emitNotification('item/moved', <String, Object?>{'threadId': 't1', 'itemId': 21, 'beforeItemId': 20});
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      final movedPending = store.state.pendingApprovalById('p-moved-before-call');
+      expect(movedPending, isNotNull);
+      expect(movedPending!.toolName, isEmpty);
+      expect(movedPending.argumentsJson, isNull);
+      expect(movedPending.hasEssentialContext, isFalse);
+      expect(await store.decideApproval('p-moved-before-call', ApprovalDecision.approve), isFalse);
+      expect(calls.where(((String, Map<String, Object?>) c) => c.$1 == 'approval/respond' && c.$2['pendingId'] == 'p-moved-before-call'), isEmpty);
+      expect(await store.decideApproval('p-moved-before-call', ApprovalDecision.deny), isTrue);
+      expect(calls.where(((String, Map<String, Object?>) c) => c.$1 == 'approval/respond' && c.$2['pendingId'] == 'p-moved-before-call' && c.$2['decision'] == 'deny'), hasLength(1));
       store.dispose();
     });
 

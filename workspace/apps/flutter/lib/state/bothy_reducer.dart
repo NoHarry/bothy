@@ -414,13 +414,13 @@ BothyState applyOlderPageToState(
     );
   }
 
-  // 1. Collect explicit terminal rows directly from raw page.items BEFORE
-  //    replaying missed notifications or deduplicating against live rows.
-  for (final item in page.items) {
+  // 1. Collect explicit terminal rows already present in live current items
+  //    and buffered concurrent live notifications BEFORE older historical page
+  //    rows, so monotonic terminal precedence prefers live resolutions first
+  //    and concurrent PENDING updates or deduplication never erase terminal state.
+  for (final item in current) {
     if (item is ApprovalItem) recordTerminalItem(item);
   }
-  // 2. Collect explicit terminal rows and live confirmations from buffered
-  //    concurrent notifications.
   for (final notification in missed) {
     if (threadIdOfNotification(notification) != page.threadId) continue;
     if (notification.method != 'item/started' &&
@@ -434,8 +434,7 @@ BothyState applyOlderPageToState(
       if (parsed is ApprovalItem) recordTerminalItem(parsed);
     }
   }
-  // 3. Collect explicit terminal rows already present in live current items.
-  for (final item in current) {
+  for (final item in page.items) {
     if (item is ApprovalItem) recordTerminalItem(item);
   }
 
@@ -522,9 +521,17 @@ BothyState applyOlderPageToState(
         final ev = nextEvidence[item.pendingId];
         final isTerminalOrSuspended =
             ev != null && (ev.terminal || ev.suspended);
-        final historicalShadowsLive =
-            nextHistForThread.contains(item.id) && ev?.anchorIsLive == true;
-        if (!isTerminalOrSuspended && !historicalShadowsLive) {
+        final historicalShadowsLive = nextHistForThread.contains(item.id) &&
+            ev?.anchorIsLive == true &&
+            ev?.liveAnchorItemId != item.id;
+        final historicalMismatchesReverse =
+            nextHistForThread.contains(item.id) &&
+                ev?.liveAnchorItemId == null &&
+                ev?.reverseItemId != null &&
+                ev!.reverseItemId != item.id;
+        if (!isTerminalOrSuspended &&
+            !historicalShadowsLive &&
+            !historicalMismatchesReverse) {
           presentRepresentedPendingIds.add(item.pendingId);
         }
       }
@@ -736,8 +743,9 @@ BothyState _applyItemNotification(
           removed.pendingId.isNotEmpty &&
           !synced.isApprovalTerminal(removed.pendingId)) {
         final ev = nextEvidence[removed.pendingId];
+        final authoritativeAnchor = ev?.authoritativeAnchorItemId;
         final replacedByNewerAnchor =
-            ev?.anchorItemId != null && ev!.anchorItemId != removed.id;
+            authoritativeAnchor != null && authoritativeAnchor != removed.id;
         if (!replacedByNewerAnchor && !hasOtherLivePendingRow(removed.pendingId)) {
           suspendIds.add(removed.pendingId);
         }
@@ -746,13 +754,16 @@ BothyState _applyItemNotification(
 
     // 2. Off-window reconciliation against approvalEvidence (covers BOTH
     //    reverse-backed AND transcript-only approvals whose anchor scrolled
-    //    out of the visible window). Preserves live durable anchor replacements:
-    //    if anchorItemId was updated to live durable +10, removing old -3 does NOT match.
+    //    out of the visible window, matching liveAnchorItemId or reverseItemId).
     if (removedId != null) {
       for (final entry in nextEvidence.entries) {
         final ev = entry.value;
         if (ev.terminal) continue;
-        if (ev.anchorItemId == removedId &&
+        final matchesRemoved = ev.liveAnchorItemId != null
+            ? ev.liveAnchorItemId == removedId
+            : (ev.reverseItemId == removedId ||
+                (ev.reverseItemId == null && ev.anchorItemId == removedId));
+        if (matchesRemoved &&
             (ev.threadId.isEmpty || ev.threadId == threadId) &&
             !hasOtherLivePendingRow(entry.key)) {
           suspendIds.add(entry.key);
@@ -762,7 +773,8 @@ BothyState _applyItemNotification(
         final retained = entry.value;
         if (synced.isApprovalTerminal(entry.key)) continue;
         final ev = nextEvidence[entry.key];
-        final effectiveAnchor = ev?.anchorItemId ?? retained.itemId;
+        final effectiveAnchor =
+            ev?.authoritativeAnchorItemId ?? retained.itemId;
         if (effectiveAnchor == removedId &&
             (retained.threadId.isEmpty || retained.threadId == threadId) &&
             !hasOtherLivePendingRow(entry.key)) {

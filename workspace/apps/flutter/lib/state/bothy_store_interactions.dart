@@ -235,21 +235,91 @@ extension BothyStoreInteractions on BothyStore {
         ? synced.activeThreadId
         : request.threadId;
     final existingEv = nextEvidence[request.pendingId];
-    // Preserve ALL existing safety evidence (observed tool/args, ambiguity,
-    // suspension, durable anchorItemId). Reverse RPC ALONE NEVER clears
-    // `suspended` and NEVER discards retained transcript context.
+    final requestItemId = request.itemId != 0 ? request.itemId : null;
+    final nextReverseItemId = requestItemId ?? existingEv?.reverseItemId;
+    final replacingDifferentHistoricalAnchor = existingEv != null &&
+        !existingEv.terminal &&
+        existingEv.liveAnchorItemId == null &&
+        requestItemId != null &&
+        existingEv.anchorItemId != null &&
+        existingEv.anchorItemId != requestItemId;
+
+    // Determine exact tool call attribution on arrival so an earlier complete
+    // reverse request can never supply arguments to a later replacement call.
+    final threadRows =
+        (effectiveThreadId.isEmpty || effectiveThreadId == synced.activeThreadId)
+            ? synced.items
+            : synced.followedThreads[effectiveThreadId];
+    final histIds = synced.historicalItemIdsForThread(effectiveThreadId);
+    final liveAnchorIdx = findApprovalAnchorIndex(
+      threadRows,
+      request.pendingId,
+      historicalItemIds: histIds,
+      liveAnchorItemId: existingEv?.liveAnchorItemId,
+      reverseItemId: nextReverseItemId,
+    );
+    ToolCallItem? arrivalLiveCall;
+    if (threadRows != null &&
+        liveAnchorIdx >= 0 &&
+        !histIds.contains(threadRows[liveAnchorIdx].id)) {
+      final corr = correlatePrecedingToolCall(
+        threadRows,
+        approvalIndex: liveAnchorIdx,
+      );
+      if (!corr.ambiguous && corr.matched != null) {
+        arrivalLiveCall = corr.matched;
+      }
+    }
+    String? boundToolCallId;
+    int? boundToolItemId;
+    if (arrivalLiveCall != null) {
+      boundToolCallId = hasToolCallId(arrivalLiveCall.toolCallId)
+          ? arrivalLiveCall.toolCallId
+          : null;
+      boundToolItemId = arrivalLiveCall.id;
+    } else if (!replacingDifferentHistoricalAnchor &&
+        existingEv != null &&
+        !existingEv.toolObservationRevoked) {
+      boundToolCallId = hasToolCallId(existingEv.observedToolCallId)
+          ? existingEv.observedToolCallId
+          : null;
+      boundToolItemId = existingEv.observedToolItemId;
+    }
+    final requestHasCompleteContext = request.toolName.trim().isNotEmpty &&
+        hasValidApprovalArguments(request.argumentsJson);
+
+    // Preserve ALL existing live safety evidence (observed live tool/args,
+    // ambiguity, suspension, live anchorItemId). Reverse RPC ALONE NEVER clears
+    // `suspended` and NEVER discards retained live transcript context, while an
+    // explicit nonzero `request.itemId` overrides a different historical anchor.
     if (existingEv == null) {
       nextEvidence[request.pendingId] = ApprovalEvidence(
         pendingId: request.pendingId,
         threadId: effectiveThreadId,
-        anchorItemId: request.itemId != 0 ? request.itemId : null,
+        anchorItemId: requestItemId,
+        reverseItemId: requestItemId,
+        reverseBoundToolItemId: boundToolItemId,
+        reverseBoundToolCallId: boundToolCallId,
         observedDomain: request.domain,
       );
     } else if (!existingEv.terminal) {
+      final nextAnchorId = existingEv.liveAnchorItemId ??
+          requestItemId ??
+          existingEv.anchorItemId;
+      final clearHistoricalTool =
+          replacingDifferentHistoricalAnchor && !existingEv.observedToolFromLive;
+      final nextRevoked = existingEv.toolObservationRevoked &&
+          !(requestHasCompleteContext && arrivalLiveCall == null);
       nextEvidence[request.pendingId] = existingEv.copyWith(
         threadId: existingEv.threadId.isEmpty ? effectiveThreadId : null,
-        anchorItemId: existingEv.anchorItemId ??
-            (request.itemId != 0 ? request.itemId : null),
+        anchorItemId: nextAnchorId,
+        reverseItemId: nextReverseItemId,
+        clearObservedTool: clearHistoricalTool,
+        toolObservationRevoked: nextRevoked,
+        clearReverseBinding: true,
+        reverseBoundToolItemId: boundToolItemId,
+        reverseBoundToolCallId: boundToolCallId,
+        reverseContextInvalidated: false,
       );
     }
     final nextRetained =

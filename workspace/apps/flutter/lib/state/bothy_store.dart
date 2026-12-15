@@ -712,14 +712,16 @@ class BothyStore extends ChangeNotifier {
     _pictureCache.clear();
     _resetStreamToggleState();
     if (_state.connectionPhase != ConnectionPhase.error) {
+      // Preserve terminal/suspended approvalEvidence and historicalItemIds for
+      // the retained visible transcript until the next connection generation
+      // replaces state; suppress live actionability via `!connected`.
       _state = _state.copyWith(
         connectionPhase: ConnectionPhase.disconnected,
         streamStateUncertain: false,
         clearUncertainStreamTarget: true,
-        historicalItemIds: const <String, Set<int>>{},
-        approvalEvidence: const <String, ApprovalEvidence>{},
         reverseApprovals: const <String, ApprovalRequest>{},
         retainedPendingApprovals: const <String, PendingApproval>{},
+        dismissedApprovalIds: const <String>{},
         respondingApprovalIds: const <String>{},
         pendingInteractions: const <InteractionRequest>[],
       );
@@ -811,8 +813,17 @@ class BothyStore extends ChangeNotifier {
         return _state.approvalEvidence.values.any(
               (ApprovalEvidence ev) =>
                   !ev.terminal &&
-                  ev.anchorItemId == removedId &&
+                  (ev.liveAnchorItemId == removedId ||
+                      ev.reverseItemId == removedId ||
+                      ev.anchorItemId == removedId) &&
                   (ev.threadId.isEmpty || ev.threadId == threadId),
+            ) ||
+            _state.reverseApprovals.values.any(
+              (ApprovalRequest req) =>
+                  !_state.isApprovalTerminal(req.pendingId) &&
+                  req.itemId != 0 &&
+                  req.itemId == removedId &&
+                  (req.threadId.isEmpty || req.threadId == threadId),
             ) ||
             _state.retainedPendingApprovals.values.any(
               (PendingApproval retained) =>

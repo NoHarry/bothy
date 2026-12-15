@@ -294,6 +294,7 @@ class BothyState {
   }
 
   List<PendingApproval> get pendingApprovals {
+    if (!connected) return const <PendingApproval>[];
     final byId = <String, PendingApproval>{};
     for (final req in reverseApprovals.values) {
       if (isApprovalTerminal(req.pendingId) ||
@@ -336,6 +337,7 @@ class BothyState {
           item.pendingId,
           historicalItemIds: activeHistoricalIds,
           liveAnchorItemId: ev?.liveAnchorItemId,
+          reverseItemId: ev?.reverseItemId,
         );
         if (anchorIndex < 0) {
           // Only historical duplicate(s) are visible while a known live anchor
@@ -379,7 +381,11 @@ class BothyState {
       var toolName = retained.toolName;
       var args = retained.argumentsJson;
       var domain = retained.domain;
-      if (!isAmbiguous && ev != null) {
+      if (ev?.toolObservationRevoked == true) {
+        toolCallId = '';
+        toolName = '';
+        args = null;
+      } else if (!isAmbiguous && ev != null) {
         final merged = reconcileApprovalWithEvidence(
           toolCallId: toolCallId,
           toolName: toolName,
@@ -399,7 +405,7 @@ class BothyState {
       byId[retained.pendingId] = PendingApproval(
         pendingId: retained.pendingId,
         threadId: retained.threadId,
-        itemId: ev?.anchorItemId ?? retained.itemId,
+        itemId: ev?.authoritativeAnchorItemId ?? retained.itemId,
         domain: domain,
         mode: retained.mode,
         toolCallId: isAmbiguous ? '' : toolCallId,
@@ -509,21 +515,24 @@ class BothyState {
       }
       preservedReverse[entry.key] = entry.value;
       final prev = evidence[entry.key];
+      final reqItemId = entry.value.itemId != 0 ? entry.value.itemId : null;
       if (prev == null) {
         evidence[entry.key] = ApprovalEvidence(
           pendingId: entry.key,
           threadId: entry.value.threadId.isEmpty
               ? snapshot.activeThreadId
               : entry.value.threadId,
-          anchorItemId: entry.value.itemId != 0 ? entry.value.itemId : null,
+          anchorItemId: reqItemId,
+          reverseItemId: reqItemId,
           observedDomain: entry.value.domain,
         );
-      } else if (prev.anchorItemId == null && entry.value.itemId != 0) {
+      } else {
         evidence[entry.key] = prev.copyWith(
           threadId: entry.value.threadId.isEmpty
               ? snapshot.activeThreadId
               : entry.value.threadId,
-          anchorItemId: entry.value.itemId,
+          anchorItemId: prev.anchorItemId ?? reqItemId,
+          reverseItemId: reqItemId ?? prev.reverseItemId,
           observedDomain: entry.value.domain,
         );
       }

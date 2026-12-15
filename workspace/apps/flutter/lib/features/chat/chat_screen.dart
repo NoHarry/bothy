@@ -580,12 +580,16 @@ class _ChatScreenState extends State<ChatScreen> {
             folded: state.isFolded(item),
             onToggleFold: () => widget.store.toggleItemFold(item),
             canReviewApproval: item is ApprovalItem
-                ? !state.isApprovalTerminal(item.pendingId) &&
+                ? state.connected &&
+                    !state.isApprovalTerminal(item.pendingId) &&
+                    !state.isApprovalSuspended(item.pendingId) &&
                     state.approvalEvidence[item.pendingId]?.terminal != true &&
                     state.pendingApprovalById(item.pendingId) != null
                 : null,
             onReviewApproval: (String pendingId) {
-              if (state.isApprovalTerminal(pendingId) ||
+              if (!state.connected ||
+                  state.isApprovalTerminal(pendingId) ||
+                  state.isApprovalSuspended(pendingId) ||
                   state.approvalEvidence[pendingId]?.terminal == true) {
                 return;
               }

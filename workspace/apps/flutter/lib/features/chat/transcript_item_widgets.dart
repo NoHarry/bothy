@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/models.dart';
-import '../../state/approval_json.dart';
+import '../../state/approval_context.dart';
 import '../../state/bothy_store.dart';
 import 'drawn_page_card.dart';
 import 'markdown_message.dart';
@@ -55,13 +55,13 @@ class TranscriptItemTile extends StatelessWidget {
   Widget _buildApprovalRow(ApprovalItem approval) {
     final state = store.state;
     final evidence = state.approvalEvidence[approval.pendingId];
-    final isTerminal = approval.status != ConfirmationStatus.pending ||
+    final effectiveStatus = canonicalApprovalStatus(approval.status, evidence);
+    final isTerminal = effectiveStatus != ConfirmationStatus.pending ||
         evidence?.terminal == true ||
         state.isApprovalTerminal(approval.pendingId);
-    final effectiveStatus = approval.status != ConfirmationStatus.pending
-        ? approval.status
-        : (evidence?.terminalStatus ?? approval.status);
-    final isActionable = !isTerminal &&
+    final isActionable = state.connected &&
+        !isTerminal &&
+        !state.isApprovalSuspended(approval.pendingId) &&
         (canReviewApproval ??
             state.pendingApprovalById(approval.pendingId) != null);
     return _ApprovalRow(

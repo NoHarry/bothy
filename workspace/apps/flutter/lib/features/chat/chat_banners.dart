@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
+import '../../protocol/interaction_models.dart';
 import '../../state/bothy_state.dart';
 import '../../state/bothy_store.dart';
 
@@ -128,8 +129,11 @@ class ChatPendingBanners extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
-    final approvals = state.pendingApprovals;
-    final interactions = state.pendingInteractions;
+    final approvals =
+        state.connected ? state.pendingApprovals : const <PendingApproval>[];
+    final interactions = state.connected
+        ? state.pendingInteractions
+        : const <InteractionRequest>[];
     if (approvals.isEmpty && interactions.isEmpty) {
       return const SizedBox.shrink();
     }

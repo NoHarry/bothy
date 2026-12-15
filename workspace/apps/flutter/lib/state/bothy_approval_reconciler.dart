@@ -13,18 +13,21 @@ int nextLiveAnchorId(ApprovalEvidence? prev, int liveRowId) {
   return keepDurableLive ? prev.anchorItemId! : liveRowId;
 }
 
-/// Upgrades a `PENDING` [ApprovalItem] to its monotonically recorded concrete
-/// [ApprovalEvidence.terminalStatus] when known (never downgrading and never
-/// fabricating a status when the server supplied none).
+/// Normalizes an [ApprovalItem] to its single canonical status reconciled
+/// monotonically against [ApprovalEvidence.terminalStatus] (never letting an
+/// older conflicting historical terminal row or stale `PENDING` update override
+/// an already-recorded concrete resolution status, and never fabricating status
+/// when absent).
 ApprovalItem applyTerminalStatusToApprovalItem(
   ApprovalItem item,
   Map<String, ApprovalEvidence> evidence,
 ) {
-  if (item.status != ConfirmationStatus.pending || item.pendingId.isEmpty) {
+  if (item.pendingId.isEmpty) {
     return item;
   }
-  final knownStatus = evidence[item.pendingId]?.terminalStatus;
-  if (knownStatus == null || knownStatus == ConfirmationStatus.pending) {
+  final effectiveStatus =
+      canonicalApprovalStatus(item.status, evidence[item.pendingId]);
+  if (effectiveStatus == item.status) {
     return item;
   }
   return ApprovalItem(
@@ -32,7 +35,7 @@ ApprovalItem applyTerminalStatusToApprovalItem(
     pendingId: item.pendingId,
     domain: item.domain,
     mode: item.mode,
-    status: knownStatus,
+    status: effectiveStatus,
     createdAt: item.createdAt,
     resolvedAt: item.resolvedAt,
     alwaysAsk: item.alwaysAsk,
@@ -115,84 +118,202 @@ BothyState syncApprovalEvidenceForState(BothyState state) {
       id,
       historicalItemIds: histIds,
       liveAnchorItemId: prev?.liveAnchorItemId,
+      reverseItemId: prev?.reverseItemId,
     );
 
     final int? nextAnchorId;
     final bool nextAnchorIsLive;
+    var isHistorical = false;
     if (threadRows != null && visibleIdx >= 0) {
       final visibleRow = threadRows[visibleIdx];
-      final isHistorical = histIds.contains(visibleRow.id);
+      isHistorical = histIds.contains(visibleRow.id);
       if (!isHistorical) {
         nextAnchorId = nextLiveAnchorId(prev, visibleRow.id);
         nextAnchorIsLive = true;
       } else {
-        // Historical row NEVER replaces an existing anchor and NEVER becomes live.
-        nextAnchorId = prev?.anchorItemId ?? visibleRow.id;
+        // Historical row NEVER replaces an existing live anchor or reverseItemId.
+        nextAnchorId = prev?.liveAnchorItemId ??
+            prev?.reverseItemId ??
+            prev?.anchorItemId ??
+            visibleRow.id;
         nextAnchorIsLive = prev?.anchorIsLive ?? false;
       }
-    } else if (prev?.anchorItemId != null) {
-      nextAnchorId = prev!.anchorItemId;
+    } else if (prev?.authoritativeAnchorItemId != null) {
+      nextAnchorId = prev!.authoritativeAnchorItemId;
       nextAnchorIsLive = prev.anchorIsLive;
     } else {
       nextAnchorId = approval.itemId != 0 ? approval.itemId : null;
       nextAnchorIsLive = false;
     }
 
+    final revReq = state.reverseApprovals[id];
+    final nextReverseItemId = prev?.reverseItemId ??
+        (revReq != null && revReq.itemId != 0 ? revReq.itemId : null);
+
+    ToolCallCorrelation? corr;
+    var outcome = ApprovalPrefixOutcome.notInWindow;
+    if (threadRows != null && visibleIdx >= 0) {
+      corr = correlatePrecedingToolCall(
+        threadRows,
+        approvalIndex: visibleIdx,
+      );
+      outcome = classifyApprovalPrefixOutcome(
+        hasVisibleAnchor: true,
+        anchorIsHistorical: isHistorical,
+        correlation: corr,
+        hasOlder: state.threadHasOlder[effectiveThreadId] == true,
+      );
+    }
+
+    var nextToolItemId = prev?.observedToolItemId;
     var nextToolCallId = prev?.observedToolCallId ?? '';
     var nextToolName = prev?.observedToolName ?? '';
     var nextArguments = prev?.observedArguments;
+    var nextObservedFromLive = prev?.observedToolFromLive ?? false;
+    var nextRevoked = prev?.toolObservationRevoked ?? false;
+    var nextRevBoundItemId = prev?.reverseBoundToolItemId;
+    var nextRevBoundCallId = prev?.reverseBoundToolCallId;
+    var nextRevInvalidated = prev?.reverseContextInvalidated ?? false;
     final String nextDomain;
 
-    if (approval.contextAmbiguous) {
+    if (outcome == ApprovalPrefixOutcome.completeNegative) {
+      // Authoritative complete negative prefix proves NO valid preceding running
+      // tool exists: explicitly revoke prior observedTool and invalidate any
+      // bound reverse-RPC context.
+      nextDomain = approval.domain.trim().isNotEmpty
+          ? approval.domain
+          : (prev?.observedDomain ?? '');
+      if (prev?.hasReverseCallBinding == true) {
+        nextRevInvalidated = true;
+      }
+      final hasIndependentCompleteReverse = approval.fromReverseRpc &&
+          !nextRevInvalidated &&
+          revReq != null &&
+          revReq.toolName.trim().isNotEmpty &&
+          hasValidApprovalArguments(revReq.argumentsJson);
+      if (hasIndependentCompleteReverse) {
+        nextToolItemId = null;
+        nextToolCallId = '';
+        nextToolName = revReq.toolName;
+        nextArguments = revReq.argumentsJson;
+        nextObservedFromLive = false;
+        nextRevoked = false;
+      } else {
+        nextToolItemId = null;
+        nextToolCallId = '';
+        nextToolName = '';
+        nextArguments = null;
+        nextObservedFromLive = false;
+        nextRevoked = true;
+      }
+    } else if (approval.contextAmbiguous) {
       nextDomain = (prev != null && prev.observedDomain.isNotEmpty)
           ? prev.observedDomain
           : approval.domain;
+      if (corr?.matched != null &&
+          !isHistorical &&
+          prev?.hasReverseCallBinding == true &&
+          !isToolCallCompatibleWithReverseBinding(corr!.matched!, prev)) {
+        nextRevInvalidated = true;
+      }
     } else {
       nextDomain = approval.domain.trim().isNotEmpty
           ? approval.domain
           : (prev?.observedDomain ?? '');
-
-      final prevCallId = (prev?.observedToolCallId ?? '').trim();
-      final prevTool = (prev?.observedToolName ?? '').trim();
-      final curCallId = approval.toolCallId.trim();
-      final curTool = approval.toolName.trim();
       final curHasArgs = hasValidApprovalArguments(approval.argumentsJson);
 
-      final toolNameChanged =
-          prevTool.isNotEmpty && curTool.isNotEmpty && curTool != prevTool;
-      final toolCallIdChanged = prevCallId.isNotEmpty &&
-          curCallId.isNotEmpty &&
-          curCallId != prevCallId;
-      final identityChanged = toolNameChanged || toolCallIdChanged;
-
-      var authoritativeTranscriptMatch = false;
-      final reverseProvidesArgs = approval.fromReverseRpc &&
-          hasValidApprovalArguments(state.reverseApprovals[id]?.argumentsJson);
-      if (!reverseProvidesArgs &&
-          threadRows != null &&
-          visibleIdx >= 0 &&
-          !histIds.contains(threadRows[visibleIdx].id)) {
-        final corr = correlatePrecedingToolCall(
-          threadRows,
-          approvalIndex: visibleIdx,
-        );
-        final hasOlder = state.threadHasOlder[effectiveThreadId] == true;
-        final prefixComplete = !hasOlder || corr.turnBoundaryReached;
-        if (!corr.ambiguous && corr.matched != null && prefixComplete) {
-          authoritativeTranscriptMatch = true;
+      if (corr?.matched != null && !isHistorical) {
+        final matched = corr!.matched!;
+        if (approval.fromReverseRpc && !nextRevInvalidated) {
+          if (!isToolCallCompatibleWithReverseBinding(matched, prev)) {
+            nextRevInvalidated = true;
+          } else {
+            if (!hasToolCallId(nextRevBoundCallId) &&
+                hasToolCallId(matched.toolCallId)) {
+              nextRevBoundCallId = matched.toolCallId;
+            }
+            nextRevBoundItemId ??= matched.id;
+          }
         }
-      }
 
-      if (identityChanged || authoritativeTranscriptMatch) {
-        // Atomically replace the correlated tool unit (explicitly erasing
-        // prior arguments to null when the newly attributed call omits them).
-        nextToolCallId = approval.toolCallId;
-        nextToolName = approval.toolName;
-        nextArguments = curHasArgs ? approval.argumentsJson : null;
-      } else if (curCallId.isNotEmpty || curTool.isNotEmpty || curHasArgs) {
-        if (curCallId.isNotEmpty) nextToolCallId = approval.toolCallId;
-        if (curTool.isNotEmpty) nextToolName = approval.toolName;
-        if (curHasArgs) nextArguments = approval.argumentsJson;
+        final prevHadCallId = hasToolCallId(prev?.observedToolCallId);
+        final curHasCallId = hasToolCallId(matched.toolCallId);
+        final callIdChanged = prevHadCallId &&
+            (!curHasCallId || matched.toolCallId != prev!.observedToolCallId);
+        final toolNameChanged =
+            (prev?.observedToolName.trim().isNotEmpty ?? false) &&
+                matched.toolName.trim().isNotEmpty &&
+                matched.toolName.trim() != prev!.observedToolName.trim();
+        final itemChangedWithoutSameCallId = prev?.observedToolItemId != null &&
+            matched.id != prev!.observedToolItemId &&
+            !(prevHadCallId &&
+                curHasCallId &&
+                matched.toolCallId == prev.observedToolCallId);
+        final liveCallReplaced = callIdChanged ||
+            toolNameChanged ||
+            itemChangedWithoutSameCallId;
+        final validCompatibleReverseProvidesArgs = approval.fromReverseRpc &&
+            !nextRevInvalidated &&
+            hasValidApprovalArguments(revReq?.argumentsJson);
+        final authoritativeCompleteLive =
+            outcome == ApprovalPrefixOutcome.completeMatched &&
+                !validCompatibleReverseProvidesArgs;
+
+        nextRevoked = false;
+        nextObservedFromLive = true;
+        nextToolItemId = matched.id;
+        if (liveCallReplaced || authoritativeCompleteLive) {
+          // Atomically replace the correlated tool unit (explicitly erasing
+          // prior arguments to null when the newly attributed call omits them).
+          nextToolCallId = approval.toolCallId;
+          nextToolName = approval.toolName;
+          nextArguments = curHasArgs ? approval.argumentsJson : null;
+        } else if (hasToolCallId(approval.toolCallId) ||
+            approval.toolName.trim().isNotEmpty ||
+            curHasArgs) {
+          if (hasToolCallId(approval.toolCallId)) {
+            nextToolCallId = approval.toolCallId;
+          }
+          if (approval.toolName.trim().isNotEmpty) {
+            nextToolName = approval.toolName;
+          }
+          if (curHasArgs) nextArguments = approval.argumentsJson;
+        }
+      } else if (isHistorical && nextObservedFromLive) {
+        // Historical hydration NEVER overwrites live observed tool evidence;
+        // only compatible missing fields may be filled when not revoked.
+        if (!nextRevoked) {
+          if (!hasToolCallId(nextToolCallId) &&
+              hasToolCallId(approval.toolCallId)) {
+            nextToolCallId = approval.toolCallId;
+          }
+          if (nextToolName.trim().isEmpty &&
+              approval.toolName.trim().isNotEmpty) {
+            nextToolName = approval.toolName;
+          }
+          if (!hasValidApprovalArguments(nextArguments) && curHasArgs) {
+            nextArguments = approval.argumentsJson;
+          }
+        }
+      } else if (!nextRevoked) {
+        final prevHadCallId = hasToolCallId(prev?.observedToolCallId);
+        final curHasCallId = hasToolCallId(approval.toolCallId);
+        final prevTool = (prev?.observedToolName ?? '').trim();
+        final curTool = approval.toolName.trim();
+        final toolNameChanged =
+            prevTool.isNotEmpty && curTool.isNotEmpty && curTool != prevTool;
+        final toolCallIdChanged = prevHadCallId &&
+            curHasCallId &&
+            approval.toolCallId != prev!.observedToolCallId;
+        if (toolNameChanged || toolCallIdChanged) {
+          nextToolCallId = approval.toolCallId;
+          nextToolName = approval.toolName;
+          nextArguments = curHasArgs ? approval.argumentsJson : null;
+        } else if (curHasCallId || curTool.isNotEmpty || curHasArgs) {
+          if (curHasCallId) nextToolCallId = approval.toolCallId;
+          if (curTool.isNotEmpty) nextToolName = approval.toolName;
+          if (curHasArgs) nextArguments = approval.argumentsJson;
+        }
       }
     }
 
@@ -200,10 +321,17 @@ BothyState syncApprovalEvidenceForState(BothyState state) {
       threadId: effectiveThreadId,
       anchorItemId: nextAnchorId,
       anchorIsLive: nextAnchorIsLive,
+      reverseItemId: nextReverseItemId,
       clearObservedTool: true,
+      observedToolItemId: nextToolItemId,
       observedToolCallId: nextToolCallId,
       observedToolName: nextToolName,
       observedArguments: nextArguments,
+      observedToolFromLive: nextObservedFromLive,
+      toolObservationRevoked: nextRevoked,
+      reverseBoundToolItemId: nextRevBoundItemId,
+      reverseBoundToolCallId: nextRevBoundCallId,
+      reverseContextInvalidated: nextRevInvalidated,
       observedDomain: nextDomain,
       ambiguous: approval.contextAmbiguous,
     );
@@ -341,6 +469,7 @@ BothyState applyThreadSelectedToState(
         id,
         historicalItemIds: nextHistForThread,
         liveAnchorItemId: nextEvidence[id]?.liveAnchorItemId,
+        reverseItemId: nextEvidence[id]?.reverseItemId,
       ) >=
       0;
 
