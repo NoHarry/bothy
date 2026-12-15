@@ -1,7 +1,6 @@
 part of 'bothy_store.dart';
 
-// A competing read for another approval only supersedes this one after
-// applying a fresh snapshot that checked the whole thread.
+// A recovery can still check its own approval after losing thread-wide freshness.
 class _ApprovalRecoveryTarget {
   _ApprovalRecoveryTarget(BothyStore store, this.threadId, this.pendingId)
       : seq = ++store._threadReadSeq,
@@ -17,16 +16,18 @@ class _ApprovalRecoveryTarget {
   final int epochBefore;
   final ApprovalEvidence? evidence;
   final ApprovalRequest? reverse;
-  late final List<ConversationItem> rows;
+  late List<ConversationItem> rows;
 
   bool isCurrent(BothyStore store, ThreadSnapshot snapshot) =>
       epochBefore == store._selectionEpoch &&
       snapshot.threadId == threadId &&
       identical(store._latestApprovalRecovery[pendingId], this) &&
-      seq > (store._latestAppliedFreshReadSeq[threadId] ?? 0) &&
-      store._state.approvalEvidence[pendingId] == evidence &&
-      identical(store._state.reverseApprovals[pendingId], reverse) &&
-      listEquals(rows, _targetRows(store._state));
+      matches(store._state);
+
+  bool matches(BothyState state) =>
+      state.approvalEvidence[pendingId] == evidence &&
+      identical(state.reverseApprovals[pendingId], reverse) &&
+      listEquals(rows, _targetRows(state));
 
   // Paging can add historical copies. Only live row identity and relative
   // order matter, including a live replacement with identical fields.
@@ -515,6 +516,33 @@ extension BothyStoreInteractions on BothyStore {
     _latestAppliedFreshReadSeq.clear();
   }
 
+  void _recordFreshRead(
+    ThreadSnapshot snapshot,
+    int seq, {
+    BothyState? beforeRefresh,
+  }) {
+    // Any newer read prevents thread-wide reconciliation by older reads.
+    // Only supersede targets covered by this window. A tool contradiction
+    // without an approval row is caught by the target's evidence check.
+    _latestAppliedFreshReadSeq[snapshot.threadId] = seq;
+    late final visibleIds = {
+      for (final row in snapshot.items)
+        if (row is ApprovalItem) row.pendingId,
+    };
+    for (final target in _latestApprovalRecovery.values.toList()) {
+      if (target.threadId != snapshot.threadId) continue;
+      final superseded = target.seq < seq &&
+          (!snapshot.hasOlder || visibleIds.contains(target.pendingId));
+      if (superseded || (beforeRefresh != null && !target.matches(beforeRefresh))) {
+        _latestApprovalRecovery.remove(target.pendingId);
+      } else if (beforeRefresh != null) {
+        // Follow freshly decoded rows only if a live update hadn't already
+        // replaced the target. Subsequent live replacements still invalidate it.
+        target.rows = target._targetRows(_state);
+      }
+    }
+  }
+
   Future<void> _recoverStuckRespondingApproval(
     int generation,
     String pendingId,
@@ -542,6 +570,7 @@ extension BothyStoreInteractions on BothyStore {
         final targetFresh = _activeDecisionAttempt[pendingId] == attemptToken &&
             target.isCurrent(this, snapshot);
         final isFresh = targetFresh &&
+            target.seq > (_latestAppliedFreshReadSeq[threadId] ?? 0) &&
             (_threadTranscriptRevision[threadId] ?? 0) == transcriptRevBefore &&
             _approvalRevision == approvalRevBefore;
         final prevEvidence = _state.approvalEvidence;
@@ -554,7 +583,7 @@ extension BothyStoreInteractions on BothyStore {
           targetPendingId: pendingId,
           allowTargetContradictions: targetFresh,
         );
-        if (isFresh) _latestAppliedFreshReadSeq[threadId] = target.seq;
+        if (isFresh) _recordFreshRead(snapshot, target.seq);
         // Reconciliation can copy unchanged evidence while other reads are in flight.
         if (!mapEquals(_state.approvalEvidence, prevEvidence)) {
           _bumpApprovalRevision();

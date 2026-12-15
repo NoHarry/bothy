@@ -186,7 +186,7 @@ class _RecoveryFixture {
 
 enum _UpdateTiming { beforeRecovery, afterRecovery, none }
 
-/// Registers the R9–R11 approval recovery regressions.
+/// Registers the R9–R12 approval recovery regressions.
 void registerHardeningStoreR9RecoveryTests() {
   group('R9 — Approval recovery (Store)', () {
     test(
@@ -227,6 +227,74 @@ void registerHardeningStoreR9RecoveryTests() {
       _checkReplacementDecision,
     );
   });
+  group('R12 — Approval recovery (Store)', () {
+    test(
+      'partialReadOfQOnlySupersedesCoveredApprovals',
+      _checkReadCoverage,
+    );
+    test(
+      'earlierRefreshCannotMaskNewerRecoveryButLiveUpdatesStillWin',
+      _checkEarlierRefresh,
+    );
+  });
+}
+
+Future<void> _checkReadCoverage() async {
+  final both = _rows(withQ: true);
+  final qOnly = both.sublist(2);
+  for (final rows in [
+    _rows(done: true, withQ: true, qDone: true),
+    _rows(arguments: '{"path":"b"}', withQ: true, qDone: true),
+  ]) {
+    for (final (refresh, window, allowed) in [
+      (false, _page(qOnly, hasOlder: true), false),
+      (true, _page(qOnly, hasOlder: true), false),
+      (false, _page(both, hasOlder: true), true),
+      (true, _page(both, hasOlder: true), true),
+      // A full recovery covers P even when only Q is present.
+      (false, _page(qOnly), true),
+    ]) {
+      final fixture = _RecoveryFixture();
+      await fixture.connect(withQ: true);
+      final p = await fixture.startRecovery('p');
+      if (refresh) {
+        final gate = fixture.nextRead();
+        final refreshing = fixture.store.refreshActiveThread();
+        await gate.started;
+        gate.reply.complete(window);
+        expect(await refreshing, isTrue);
+      } else {
+        final q = await fixture.startRecovery('q');
+        await fixture.finishRecovery(q, 'q', window);
+      }
+      // The older read also contradicts Q, which the newer window confirmed.
+      await fixture.finishRecovery(p, 'p', _page(rows));
+      final state = fixture.store.state;
+      expect(state.pendingApprovalById('q')!.hasEssentialContext, isTrue);
+      await fixture.checkRetry(allowed: allowed);
+      fixture.store.dispose();
+    }
+  }
+}
+
+Future<void> _checkEarlierRefresh() async {
+  for (final live in [null, ..._rows()]) {
+    final fixture = _RecoveryFixture();
+    await fixture.connect();
+    final store = fixture.store;
+    final originalTool = store.state.items.first;
+    final refresh = fixture.nextRead();
+    final refreshing = store.refreshActiveThread();
+    await refresh.started;
+    final p = await fixture.startRecovery('p');
+    refresh.reply.complete(_page(_rows()));
+    expect(await refreshing, isTrue);
+    expect(store.state.items.first, isNot(same(originalTool)));
+    if (live != null) await fixture.updateItem(live);
+    await fixture.finishRecovery(p, 'p', _page(_rows(done: true)));
+    await fixture.checkRetry(allowed: live != null);
+    store.dispose();
+  }
 }
 
 Future<void> _checkOlderPageRecovery() async {

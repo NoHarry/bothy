@@ -517,6 +517,7 @@ class BothyStore extends ChangeNotifier {
         _notifyNow();
         return;
       }
+      final beforeRefresh = _state;
       _state = _state.withThreadSelected(
         snapshot,
         allowAbsenceInference: !snapshot.hasOlder,
@@ -524,7 +525,7 @@ class BothyStore extends ChangeNotifier {
         knownPendingIdsAtStart: knownPendingIdsAtStart,
         preserveLoadedOlderPrefix: true,
       );
-      _latestAppliedFreshReadSeq[threadId] = seq;
+      _recordFreshRead(snapshot, seq, beforeRefresh: beforeRefresh);
       _reconcileApprovalHandlesWithState();
       _bumpSnapshotEpoch(snapshot.threadId);
       _bumpTranscriptRevision(snapshot.threadId);
