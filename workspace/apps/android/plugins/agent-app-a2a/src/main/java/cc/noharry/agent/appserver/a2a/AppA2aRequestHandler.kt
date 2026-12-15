@@ -31,6 +31,7 @@ internal class AppA2aRequestHandler(context: Context, private val host: A2aHost,
             SteerResult.EMPTY_INPUT -> A2aInputReceipt(false, code = "EMPTY_INPUT")
             SteerResult.QUEUE_FULL -> A2aInputReceipt(false, code = "QUEUE_FULL")
             SteerResult.REQUEST_ID_CONFLICT -> A2aInputReceipt(false, code = "REQUEST_ID_CONFLICT")
+            SteerResult.TURN_MISMATCH -> A2aInputReceipt(false, code = "TURN_MISMATCH")
         }
 
     override fun execute(request: A2aRequest): Flow<A2aOutput> = flow {
