@@ -25,6 +25,9 @@ import 'hardening_store_r6_provenance_cases.dart';
 import 'hardening_store_r6_reconciliation_cases.dart';
 import 'hardening_store_r7_identity_cases.dart';
 import 'hardening_store_r7_provenance_cases.dart';
+import 'hardening_store_r8_move_cases.dart';
+import 'hardening_store_r8_recovery_cases.dart';
+import 'hardening_store_r8_tool_cases.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -836,4 +839,7 @@ void main() {
   registerHardeningStoreR6ReconciliationTests();
   registerHardeningStoreR7IdentityTests();
   registerHardeningStoreR7ProvenanceTests();
+  registerHardeningStoreR8ToolTests();
+  registerHardeningStoreR8MoveTests();
+  registerHardeningStoreR8RecoveryTests();
 }

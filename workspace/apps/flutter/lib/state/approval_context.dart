@@ -281,20 +281,23 @@ PendingApproval resolveApprovalContext({
     threadItems: threadItems,
     approvalIndex: hasVisibleAnchor ? approvalIndex : -1,
     evidence: priorEvidence,
+    historicalItemIds: historicalItemIds,
   );
   final effectiveEvidence = (observedToolContradicted && priorEvidence != null)
       ? priorEvidence.revokeObservedTool()
       : priorEvidence;
+  final canCorrelateVisibleAnchor =
+      hasVisibleAnchor && effectiveEvidence?.staleTranscriptBlocked != true;
 
   if (!fromReverseRpc) {
-    final correlation = hasVisibleAnchor
+    final correlation = canCorrelateVisibleAnchor
         ? correlatePrecedingToolCall(threadItems, approvalIndex: approvalIndex)
         : const ToolCallCorrelation();
     final toolIsHistorical = correlation.matched != null &&
         historicalItemIds.contains(correlation.matched!.id);
     final attributionIsHistorical = anchorIsHistorical || toolIsHistorical;
     final outcome = classifyApprovalPrefixOutcome(
-      hasVisibleAnchor: hasVisibleAnchor,
+      hasVisibleAnchor: canCorrelateVisibleAnchor,
       anchorIsHistorical: anchorIsHistorical,
       toolIsHistorical: toolIsHistorical,
       correlation: correlation,
@@ -422,7 +425,7 @@ PendingApproval resolveApprovalContext({
     }
   }
 
-  if (hasVisibleAnchor) {
+  if (canCorrelateVisibleAnchor) {
     final correlation = correlatePrecedingToolCall(
       threadItems,
       approvalIndex: approvalIndex,

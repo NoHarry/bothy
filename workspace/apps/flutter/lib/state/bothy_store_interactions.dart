@@ -261,7 +261,8 @@ extension BothyStoreInteractions on BothyStore {
     ToolCallItem? arrivalLiveCall;
     if (threadRows != null &&
         liveAnchorIdx >= 0 &&
-        !histIds.contains(threadRows[liveAnchorIdx].id)) {
+        !histIds.contains(threadRows[liveAnchorIdx].id) &&
+        existingEv?.staleTranscriptBlocked != true) {
       final corr = correlatePrecedingToolCall(
         threadRows,
         approvalIndex: liveAnchorIdx,
@@ -473,6 +474,7 @@ extension BothyStoreInteractions on BothyStore {
             (_threadTranscriptRevision[threadId] ?? 0) == transcriptRevBefore &&
             _approvalRevision == approvalRevBefore;
         final allowAbsence = isFresh && !snapshot.hasOlder;
+        final prevEvidence = _state.approvalEvidence;
         _state = _state.reconcileSnapshotApprovals(
           snapshot,
           updateTranscript: false,
@@ -481,6 +483,9 @@ extension BothyStoreInteractions on BothyStore {
           knownPendingIdsAtStart: knownPendingIdsAtStart,
           targetPendingId: pendingId,
         );
+        if (!identical(_state.approvalEvidence, prevEvidence)) {
+          _bumpApprovalRevision();
+        }
         _reconcileApprovalHandlesWithState();
       } catch (_) {
         if (_disposed || generation != _connectGeneration) return;

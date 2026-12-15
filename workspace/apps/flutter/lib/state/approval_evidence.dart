@@ -148,6 +148,7 @@ class ApprovalEvidence {
     this.observedArguments,
     this.observedToolFromLive = false,
     this.toolObservationRevoked = false,
+    this.staleTranscriptBlocked = false,
     this.reverseBoundToolItemId,
     this.reverseBoundToolCallId,
     this.reverseContextInvalidated = false,
@@ -171,6 +172,12 @@ class ApprovalEvidence {
   final String? observedArguments;
   final bool observedToolFromLive;
   final bool toolObservationRevoked;
+
+  /// When true, cached transcript rows for this thread were structurally or
+  /// order-contradicted by a fresher non-mutating recovery snapshot
+  /// (`updateTranscript: false`), so cached rows must not be correlated until
+  /// a fresh transcript replacement arrives.
+  final bool staleTranscriptBlocked;
   final int? reverseBoundToolItemId;
   final String? reverseBoundToolCallId;
   final bool reverseContextInvalidated;
@@ -220,6 +227,7 @@ class ApprovalEvidence {
     Object? observedArguments = _kUnset,
     bool? observedToolFromLive,
     bool? toolObservationRevoked,
+    bool? staleTranscriptBlocked,
     bool clearReverseBinding = false,
     Object? reverseBoundToolItemId = _kUnset,
     Object? reverseBoundToolCallId = _kUnset,
@@ -290,6 +298,9 @@ class ApprovalEvidence {
       observedToolFromLive: nextObservedToolFromLive,
       toolObservationRevoked:
           toolObservationRevoked ?? this.toolObservationRevoked,
+      staleTranscriptBlocked: nextTerminal
+          ? false
+          : (staleTranscriptBlocked ?? this.staleTranscriptBlocked),
       reverseBoundToolItemId: nextRevBoundToolItemId,
       reverseBoundToolCallId: nextRevBoundToolCallId,
       reverseContextInvalidated:
@@ -326,10 +337,12 @@ class ApprovalEvidence {
 
   /// Revokes the currently observed tool attribution and invalidates any bound
   /// reverse-RPC tool context without discarding unrelated safety flags.
-  ApprovalEvidence revokeObservedTool() => copyWith(
+  ApprovalEvidence revokeObservedTool({bool? staleTranscriptBlocked}) =>
+      copyWith(
         clearObservedTool: true,
         toolObservationRevoked: true,
         reverseContextInvalidated: true,
+        staleTranscriptBlocked: staleTranscriptBlocked,
       );
 
   ApprovalEvidence markTerminal({
@@ -361,6 +374,7 @@ class ApprovalEvidence {
           other.observedArguments == observedArguments &&
           other.observedToolFromLive == observedToolFromLive &&
           other.toolObservationRevoked == toolObservationRevoked &&
+          other.staleTranscriptBlocked == staleTranscriptBlocked &&
           other.reverseBoundToolItemId == reverseBoundToolItemId &&
           other.reverseBoundToolCallId == reverseBoundToolCallId &&
           other.reverseContextInvalidated == reverseContextInvalidated &&
@@ -385,6 +399,7 @@ class ApprovalEvidence {
         observedArguments,
         observedToolFromLive,
         toolObservationRevoked,
+        staleTranscriptBlocked,
         reverseBoundToolItemId,
         reverseBoundToolCallId,
         reverseContextInvalidated,
@@ -527,15 +542,77 @@ bool evidenceTracksToolItem(
   return matchesReverseBinding;
 }
 
+/// Returns true when [tool] matches a tracked tool in [evidence] (by
+/// `observedToolItemId` / `reverseBoundToolItemId` or exact non-blank
+/// `observedToolCallId` / `reverseBoundToolCallId`) AND contradicts [evidence]
+/// because:
+/// 1. [tool] is terminal (`DONE` / `FAILED` / `CANCELLED`), OR
+/// 2. `toolCallId` changed or was omitted against a known tracked `toolCallId`, OR
+/// 3. non-blank `toolName` disagrees with retained `observedToolName`, OR
+/// 4. valid `argumentsJson` disagrees with retained `observedArguments` under
+///    lossless [approvalArgumentsEqual].
+bool doesToolCallContradictEvidence(
+  ToolCallItem tool,
+  ApprovalEvidence? evidence,
+) {
+  if (evidence == null || evidence.terminal) return false;
+  if (!evidenceTracksToolItem(
+    evidence,
+    toolItemId: tool.id,
+    toolCallId: tool.toolCallId,
+  )) {
+    return false;
+  }
+  if (isToolCallTerminal(tool)) return true;
+
+  final incomingHasCallId = hasToolCallId(tool.toolCallId);
+  if (!evidence.toolObservationRevoked) {
+    final obsHasCallId = hasToolCallId(evidence.observedToolCallId);
+    if (obsHasCallId &&
+        (!incomingHasCallId ||
+            tool.toolCallId != evidence.observedToolCallId)) {
+      return true;
+    }
+    final obsTool = evidence.observedToolName.trim();
+    final incomingTool = tool.toolName.trim();
+    if (obsTool.isNotEmpty &&
+        incomingTool.isNotEmpty &&
+        incomingTool != obsTool) {
+      return true;
+    }
+    if (hasValidApprovalArguments(evidence.observedArguments) &&
+        hasValidApprovalArguments(tool.argumentsJson) &&
+        !approvalArgumentsEqual(
+          tool.argumentsJson!,
+          evidence.observedArguments!,
+        )) {
+      return true;
+    }
+  }
+
+  if (!evidence.reverseContextInvalidated &&
+      hasToolCallId(evidence.reverseBoundToolCallId)) {
+    if (!incomingHasCallId ||
+        tool.toolCallId != evidence.reverseBoundToolCallId) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Returns true when the currently tracked observed/bound tool in [evidence]
 /// is explicitly contradicted in [threadItems] — independently of `hasOlder`
 /// or prefix completeness — because it is either:
 /// 1. in a terminal status (`DONE` / `FAILED` / `CANCELLED`), OR
-/// 2. demonstrably positioned AFTER the approval anchor (`toolIndex > approvalIndex`).
+/// 2. demonstrably positioned AFTER the approval anchor (`toolIndex > approvalIndex`), OR
+/// 3. while the approval anchor is outside the visible window (`approvalIndex < 0`),
+///    a live (non-historical) tracked tool contradicts retained identity, name,
+///    or lossless JSON arguments.
 bool isObservedToolContradictedInTranscript({
   required List<ConversationItem>? threadItems,
   required int approvalIndex,
   required ApprovalEvidence? evidence,
+  Set<int> historicalItemIds = const <int>{},
 }) {
   if (threadItems == null || evidence == null || evidence.terminal) {
     return false;
@@ -552,6 +629,11 @@ bool isObservedToolContradictedInTranscript({
     }
     if (isToolCallTerminal(row)) return true;
     if (approvalIndex >= 0 && i > approvalIndex) return true;
+    if (approvalIndex < 0 &&
+        !historicalItemIds.contains(row.id) &&
+        doesToolCallContradictEvidence(row, evidence)) {
+      return true;
+    }
   }
   return false;
 }

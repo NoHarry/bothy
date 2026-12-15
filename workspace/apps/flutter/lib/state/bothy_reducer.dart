@@ -1,6 +1,7 @@
 import '../protocol/interaction_models.dart';
 import '../protocol/json_rpc.dart';
 import '../protocol/models.dart';
+import 'approval_contradictions.dart';
 import 'bothy_approval_reconciler.dart';
 import 'bothy_state.dart';
 
@@ -399,6 +400,7 @@ BothyState applyOlderPageToState(
   final nextEvidence =
       Map<String, ApprovalEvidence>.from(synced.approvalEvidence);
   final confirmedLiveInMissed = <int>{};
+  final missedLiveTools = <ToolCallItem>[];
 
   void recordTerminalItem(ApprovalItem item) {
     if (item.pendingId.isEmpty || item.status == ConfirmationStatus.pending) {
@@ -444,13 +446,16 @@ BothyState applyOlderPageToState(
       confirmedLiveInMissed.add(parsed.id);
       if (parsed is ApprovalItem) {
         recordTerminalItem(parsed);
-      } else if (parsed is ToolCallItem && isToolCallTerminal(parsed)) {
-        revokeTrackedToolInEvidence(
-          nextEvidence,
-          threadId: page.threadId,
-          toolItemId: parsed.id,
-          toolCallId: parsed.toolCallId,
-        );
+      } else if (parsed is ToolCallItem) {
+        missedLiveTools.add(parsed);
+        if (isToolCallTerminal(parsed)) {
+          revokeTrackedToolInEvidence(
+            nextEvidence,
+            threadId: page.threadId,
+            toolItemId: parsed.id,
+            toolCallId: parsed.toolCallId,
+          );
+        }
       }
     }
   }
@@ -487,11 +492,20 @@ BothyState applyOlderPageToState(
   for (final notification in missed) {
     if (notification.method == 'item/moved' &&
         threadIdOfNotification(notification) == page.threadId) {
-      positioned = applyItemEvent(
-        positioned,
-        notification,
-        asJsonMap(notification.params),
-      );
+      final moveParams = asJsonMap(notification.params);
+      final movedId = asInt(moveParams['itemId']);
+      if (movedId != null) {
+        revokeMoveOrderingContradictions(
+          nextEvidence,
+          threadId: page.threadId,
+          movedItemId: movedId,
+          beforeItemId: asInt(moveParams['beforeItemId']),
+          visibleRowsBeforeMove: positioned,
+          retained: synced.retainedPendingApprovals,
+          reverse: synced.reverseApprovals,
+        );
+      }
+      positioned = applyItemEvent(positioned, notification, moveParams);
     }
   }
 
@@ -524,6 +538,15 @@ BothyState applyOlderPageToState(
     nextHistorical.remove(page.threadId);
   } else {
     nextHistorical[page.threadId] = nextHistForThread;
+  }
+  for (final tool in missedLiveTools) {
+    revokeOffWindowToolContradictions(
+      nextEvidence,
+      threadId: page.threadId,
+      tool: tool,
+      visibleRows: positioned,
+      historicalItemIds: nextHistForThread,
+    );
   }
 
   final nextFollowed =
@@ -567,6 +590,7 @@ BothyState applyOlderPageToState(
           (String id, _) =>
               isTerminalId(id) || presentRepresentedPendingIds.contains(id),
         );
+  sanitizeRevokedRetainedApprovals(nextRetained, nextEvidence);
   final nextDismissed = Set<String>.from(synced.dismissedApprovalIds)
     ..removeWhere(isTerminalId);
   final nextResponding = Set<String>.from(synced.respondingApprovalIds)
@@ -693,16 +717,41 @@ BothyState _applyItemNotification(
 
   final synced = state.withSyncedApprovalEvidence();
 
-  // Capture any removed item(s) BEFORE mutating the transcript so removed
-  // ApprovalItem rows can suspend orphaned live approvals.
+  // Capture pre-mutation rows & removed item(s) BEFORE mutating the transcript
+  // so direct item/moved ordering contradictions and removed ApprovalItem rows
+  // reconcile cleanly even when rows are off-window.
+  final sourceRows = isCurrent ? synced.items : followed!;
   final removedItems = <ConversationItem>[];
   final removedId =
       notification.method == 'item/removed' ? asInt(params['itemId']) : null;
   if (removedId != null) {
-    final sourceRows = isCurrent ? synced.items : followed!;
     for (final row in sourceRows) {
       if (row.id == removedId) {
         removedItems.add(row);
+      }
+    }
+  }
+
+  var nextEvidence = synced.approvalEvidence;
+  var nextRetained = synced.retainedPendingApprovals;
+  if (notification.method == 'item/moved') {
+    final movedId = asInt(params['itemId']);
+    if (movedId != null) {
+      final updatedEvidence = Map<String, ApprovalEvidence>.from(nextEvidence);
+      if (revokeMoveOrderingContradictions(
+        updatedEvidence,
+        threadId: threadId,
+        movedItemId: movedId,
+        beforeItemId: asInt(params['beforeItemId']),
+        visibleRowsBeforeMove: sourceRows,
+        retained: nextRetained,
+        reverse: synced.reverseApprovals,
+      )) {
+        nextEvidence = updatedEvidence;
+        final updatedRetained = Map<String, PendingApproval>.from(nextRetained);
+        if (sanitizeRevokedRetainedApprovals(updatedRetained, nextEvidence)) {
+          nextRetained = updatedRetained;
+        }
       }
     }
   }
@@ -719,9 +768,7 @@ BothyState _applyItemNotification(
 
   var nextHistorical = synced.historicalItemIds;
   var nextFolded = synced.folded;
-  var nextEvidence = synced.approvalEvidence;
   var nextReverse = synced.reverseApprovals;
-  var nextRetained = synced.retainedPendingApprovals;
   var nextDismissed = synced.dismissedApprovalIds;
   var nextResponding = synced.respondingApprovalIds;
 
@@ -750,66 +797,24 @@ BothyState _applyItemNotification(
         toolItemId: removedId,
       )) {
         nextEvidence = updatedEvidence;
+        final updatedRetained = Map<String, PendingApproval>.from(nextRetained);
+        if (sanitizeRevokedRetainedApprovals(updatedRetained, nextEvidence)) {
+          nextRetained = updatedRetained;
+        }
       }
     }
     final remainingRows = isCurrent ? nextItems : nextFollowed[threadId]!;
     final histForThread = nextHistorical[threadId] ?? const <int>{};
-    final suspendIds = <String>{};
-
-    // Only non-historical (live) pending rows count as independent live replacements.
-    bool hasOtherLivePendingRow(String pendingId) => remainingRows.any(
-          (ConversationItem row) =>
-              row is ApprovalItem &&
-              row.pendingId == pendingId &&
-              row.status == ConfirmationStatus.pending &&
-              !histForThread.contains(row.id),
-        );
-
-    // 1. Visible removed ApprovalItem rows.
-    for (final removed in removedItems) {
-      if (removed is ApprovalItem &&
-          removed.pendingId.isNotEmpty &&
-          !synced.isApprovalTerminal(removed.pendingId)) {
-        final ev = nextEvidence[removed.pendingId];
-        final authoritativeAnchor = ev?.authoritativeAnchorItemId;
-        final replacedByNewerAnchor =
-            authoritativeAnchor != null && authoritativeAnchor != removed.id;
-        if (!replacedByNewerAnchor && !hasOtherLivePendingRow(removed.pendingId)) {
-          suspendIds.add(removed.pendingId);
-        }
-      }
-    }
-
-    // 2. Off-window reconciliation against approvalEvidence (covers BOTH
-    //    reverse-backed AND transcript-only approvals whose anchor scrolled
-    //    out of the visible window, matching liveAnchorItemId or reverseItemId).
-    if (removedId != null) {
-      for (final entry in nextEvidence.entries) {
-        final ev = entry.value;
-        if (ev.terminal) continue;
-        final matchesRemoved = ev.liveAnchorItemId != null
-            ? ev.liveAnchorItemId == removedId
-            : (ev.reverseItemId == removedId ||
-                (ev.reverseItemId == null && ev.anchorItemId == removedId));
-        if (matchesRemoved &&
-            (ev.threadId.isEmpty || ev.threadId == threadId) &&
-            !hasOtherLivePendingRow(entry.key)) {
-          suspendIds.add(entry.key);
-        }
-      }
-      for (final entry in nextRetained.entries) {
-        final retained = entry.value;
-        if (synced.isApprovalTerminal(entry.key)) continue;
-        final ev = nextEvidence[entry.key];
-        final effectiveAnchor =
-            ev?.authoritativeAnchorItemId ?? retained.itemId;
-        if (effectiveAnchor == removedId &&
-            (retained.threadId.isEmpty || retained.threadId == threadId) &&
-            !hasOtherLivePendingRow(entry.key)) {
-          suspendIds.add(entry.key);
-        }
-      }
-    }
+    final suspendIds = collectSuspendedApprovalIdsOnRemoval(
+      syncedState: synced,
+      threadId: threadId,
+      removedId: removedId,
+      removedItems: removedItems,
+      remainingRows: remainingRows,
+      historicalItemIds: histForThread,
+      evidence: nextEvidence,
+      retained: nextRetained,
+    );
 
     if (suspendIds.isNotEmpty) {
       nextEvidence = Map<String, ApprovalEvidence>.from(nextEvidence);
@@ -837,15 +842,20 @@ BothyState _applyItemNotification(
     if (rawItem is Map<Object?, Object?>) {
       final parsed = ConversationItem.fromJson(asJsonMap(rawItem));
       removeHistoricalId(parsed.id);
-      if (parsed is ToolCallItem && isToolCallTerminal(parsed)) {
+      if (parsed is ToolCallItem) {
         final updatedEvidence = Map<String, ApprovalEvidence>.from(nextEvidence);
-        if (revokeTrackedToolInEvidence(
+        if (revokeOffWindowToolContradictions(
           updatedEvidence,
           threadId: threadId,
-          toolItemId: parsed.id,
-          toolCallId: parsed.toolCallId,
+          tool: parsed,
+          visibleRows: isCurrent ? nextItems : nextFollowed[threadId]!,
+          historicalItemIds: nextHistorical[threadId] ?? const <int>{},
         )) {
           nextEvidence = updatedEvidence;
+          final updatedRetained = Map<String, PendingApproval>.from(nextRetained);
+          if (sanitizeRevokedRetainedApprovals(updatedRetained, nextEvidence)) {
+            nextRetained = updatedRetained;
+          }
         }
       }
       if (parsed is ApprovalItem && parsed.pendingId.isNotEmpty) {

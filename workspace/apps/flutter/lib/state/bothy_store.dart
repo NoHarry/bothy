@@ -16,6 +16,7 @@ import '../transport/device_bridge.dart';
 import '../transport/platform_channel_transport.dart';
 import '../transport/tcp_line_transport.dart';
 import 'app_preferences.dart';
+import 'approval_contradictions.dart';
 import 'bothy_reducer.dart';
 import 'bothy_state.dart';
 
@@ -788,89 +789,8 @@ class BothyStore extends ChangeNotifier {
     return ids;
   }
 
-  bool _notificationAffectsApprovals(JsonRpcNotification notification) {
-    final params = asJsonMap(notification.params);
-    switch (notification.method) {
-      case 'approval/resolved':
-      case 'thread/selected':
-      case 'thread/deleted':
-        return true;
-      case 'item/started':
-      case 'item/updated':
-        final rawItem = params['item'];
-        if (rawItem is! Map<Object?, Object?>) return false;
-        final itemMap = asJsonMap(rawItem);
-        final itemType = itemMap['type']?.toString();
-        if (itemType == 'approval') return true;
-        if (itemType == 'toolCall') {
-          final parsed = ToolCallItem.fromJson(itemMap);
-          final threadId = params['threadId']?.toString() ?? '';
-          return isToolCallTerminal(parsed) &&
-              _state.approvalEvidence.values.any(
-                (ApprovalEvidence ev) =>
-                    !ev.terminal &&
-                    (ev.threadId.isEmpty || ev.threadId == threadId) &&
-                    evidenceTracksToolItem(
-                      ev,
-                      toolItemId: parsed.id,
-                      toolCallId: parsed.toolCallId,
-                    ),
-              );
-        }
-        return false;
-      case 'item/moved':
-        final movedId = asInt(params['itemId']);
-        final threadId = params['threadId']?.toString() ?? '';
-        if (movedId == null) return false;
-        return _state.approvalEvidence.values.any(
-          (ApprovalEvidence ev) =>
-              !ev.terminal &&
-              (ev.threadId.isEmpty || ev.threadId == threadId) &&
-              (ev.liveAnchorItemId == movedId ||
-                  ev.reverseItemId == movedId ||
-                  ev.anchorItemId == movedId ||
-                  evidenceTracksToolItem(ev, toolItemId: movedId)),
-        );
-      case 'item/removed':
-        final removedId = asInt(params['itemId']);
-        final threadId = params['threadId']?.toString() ?? '';
-        if (removedId == null) return false;
-        final rows = threadId == _state.activeThreadId
-            ? _state.items
-            : _state.followedThreads[threadId];
-        if (rows != null &&
-            rows.any(
-              (ConversationItem item) =>
-                  item.id == removedId && item is ApprovalItem,
-            )) {
-          return true;
-        }
-        return _state.approvalEvidence.values.any(
-              (ApprovalEvidence ev) =>
-                  !ev.terminal &&
-                  (ev.liveAnchorItemId == removedId ||
-                      ev.reverseItemId == removedId ||
-                      ev.anchorItemId == removedId ||
-                      evidenceTracksToolItem(ev, toolItemId: removedId)) &&
-                  (ev.threadId.isEmpty || ev.threadId == threadId),
-            ) ||
-            _state.reverseApprovals.values.any(
-              (ApprovalRequest req) =>
-                  !_state.isApprovalTerminal(req.pendingId) &&
-                  req.itemId != 0 &&
-                  req.itemId == removedId &&
-                  (req.threadId.isEmpty || req.threadId == threadId),
-            ) ||
-            _state.retainedPendingApprovals.values.any(
-              (PendingApproval retained) =>
-                  !_state.isApprovalTerminal(retained.pendingId) &&
-                  retained.itemId == removedId &&
-                  (retained.threadId.isEmpty || retained.threadId == threadId),
-            );
-      default:
-        return false;
-    }
-  }
+  bool _notificationAffectsApprovals(JsonRpcNotification notification) =>
+      doesNotificationAffectApprovals(_state, notification);
 
   Future<void> _tearDownClient() async {
     _cancelPendingApprovalsWithoutApproving();

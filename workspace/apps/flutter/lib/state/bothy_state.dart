@@ -375,14 +375,16 @@ class BothyState {
           followedThreads.containsKey(retained.threadId);
       if (!visibleThread) continue;
       final ev = approvalEvidence[retained.pendingId];
-      final retainedThreadRows =
-          (retained.threadId.isEmpty || retained.threadId == activeThreadId)
-              ? items
-              : followedThreads[retained.threadId];
+      final retainedEffectiveThreadId =
+          retained.threadId.isEmpty ? activeThreadId : retained.threadId;
+      final retainedThreadRows = retainedEffectiveThreadId == activeThreadId
+          ? items
+          : followedThreads[retainedEffectiveThreadId];
       final contradicted = isObservedToolContradictedInTranscript(
         threadItems: retainedThreadRows,
         approvalIndex: -1,
         evidence: ev,
+        historicalItemIds: historicalItemIdsForThread(retainedEffectiveThreadId),
       );
       final priorAmbiguous =
           retained.contextAmbiguous || (ev?.ambiguous ?? false);
@@ -391,7 +393,9 @@ class BothyState {
       var toolName = retained.toolName;
       var args = retained.argumentsJson;
       var domain = retained.domain;
-      if (ev?.toolObservationRevoked == true || contradicted) {
+      if (ev?.toolObservationRevoked == true ||
+          ev?.staleTranscriptBlocked == true ||
+          contradicted) {
         toolCallId = '';
         toolName = '';
         args = null;

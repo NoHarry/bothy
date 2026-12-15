@@ -1,62 +1,9 @@
 import '../protocol/interaction_models.dart';
 import '../protocol/models.dart';
+import 'approval_contradictions.dart';
 import 'bothy_state.dart';
 
-/// Revokes observed tool attribution and invalidates bound reverse-RPC context
-/// for every non-terminal [ApprovalEvidence] entry on [threadId] currently
-/// tracking a tool matching [toolItemId] or exact non-blank [toolCallId].
-bool revokeTrackedToolInEvidence(
-  Map<String, ApprovalEvidence> evidence, {
-  required String threadId,
-  int? toolItemId,
-  String? toolCallId,
-}) {
-  var changed = false;
-  for (final entry in evidence.entries.toList()) {
-    final ev = entry.value;
-    if (ev.terminal) continue;
-    if (ev.threadId.isNotEmpty &&
-        threadId.isNotEmpty &&
-        ev.threadId != threadId) {
-      continue;
-    }
-    if (evidenceTracksToolItem(
-      ev,
-      toolItemId: toolItemId,
-      toolCallId: toolCallId,
-    )) {
-      final updated = ev.revokeObservedTool();
-      if (updated != ev) {
-        evidence[entry.key] = updated;
-        changed = true;
-      }
-    }
-  }
-  return changed;
-}
-
-/// Revokes observed tool attribution for every terminal [ToolCallItem] present
-/// in [rows] for [threadId].
-bool revokeTerminalToolsInEvidence(
-  Map<String, ApprovalEvidence> evidence, {
-  required String threadId,
-  required List<ConversationItem> rows,
-}) {
-  var changed = false;
-  for (final item in rows) {
-    if (item is ToolCallItem && isToolCallTerminal(item)) {
-      if (revokeTrackedToolInEvidence(
-        evidence,
-        threadId: threadId,
-        toolItemId: item.id,
-        toolCallId: item.toolCallId,
-      )) {
-        changed = true;
-      }
-    }
-  }
-  return changed;
-}
+export 'approval_contradictions.dart' show revokeTrackedToolInEvidence;
 
 /// Computes the next authoritative live anchor ID for a freshly confirmed live
 /// row [liveRowId], preserving an already-established durable live anchor
@@ -206,10 +153,13 @@ BothyState syncApprovalEvidenceForState(BothyState state) {
     final nextReverseItemId = prev?.reverseItemId ??
         (revReq != null && revReq.itemId != 0 ? revReq.itemId : null);
 
+    final canCorrelateVisible = threadRows != null &&
+        visibleIdx >= 0 &&
+        prev?.staleTranscriptBlocked != true;
     ToolCallCorrelation? corr;
     var toolIsHistorical = false;
     var outcome = ApprovalPrefixOutcome.notInWindow;
-    if (threadRows != null && visibleIdx >= 0) {
+    if (canCorrelateVisible) {
       corr = correlatePrecedingToolCall(
         threadRows,
         approvalIndex: visibleIdx,
@@ -225,11 +175,14 @@ BothyState syncApprovalEvidenceForState(BothyState state) {
       );
     }
     final attributionIsHistorical = isHistorical || toolIsHistorical;
-    final observedToolContradicted = isObservedToolContradictedInTranscript(
-      threadItems: threadRows,
-      approvalIndex: visibleIdx,
-      evidence: prev,
-    );
+    final observedToolContradicted =
+        (canCorrelateVisible || visibleIdx < 0) &&
+            isObservedToolContradictedInTranscript(
+              threadItems: threadRows,
+              approvalIndex: canCorrelateVisible ? visibleIdx : -1,
+              evidence: prev,
+              historicalItemIds: histIds,
+            );
     final basePrev = (observedToolContradicted && prev != null)
         ? prev.revokeObservedTool()
         : prev;
@@ -476,10 +429,20 @@ BothyState syncApprovalEvidenceForState(BothyState state) {
     );
   }
 
-  if (_approvalEvidenceEqual(state.approvalEvidence, nextEvidence)) {
+  final nextRetained =
+      Map<String, PendingApproval>.from(state.retainedPendingApprovals);
+  final retainedChanged =
+      sanitizeRevokedRetainedApprovals(nextRetained, nextEvidence);
+  final evidenceEqual =
+      _approvalEvidenceEqual(state.approvalEvidence, nextEvidence);
+  if (evidenceEqual && !retainedChanged) {
     return state;
   }
-  return state.copyWith(approvalEvidence: nextEvidence);
+  return state.copyWith(
+    approvalEvidence: evidenceEqual ? state.approvalEvidence : nextEvidence,
+    retainedPendingApprovals:
+        retainedChanged ? nextRetained : state.retainedPendingApprovals,
+  );
 }
 
 bool _approvalEvidenceEqual(
@@ -586,11 +549,25 @@ BothyState applyThreadSelectedToState(
   }
 
   if (isFresh) {
-    revokeTerminalToolsInEvidence(
-      nextEvidence,
-      threadId: thread.threadId,
-      rows: thread.items,
-    );
+    for (final entry in nextEvidence.entries.toList()) {
+      final ev = entry.value;
+      if (!ev.terminal &&
+          ev.staleTranscriptBlocked &&
+          (ev.threadId.isEmpty || ev.threadId == thread.threadId)) {
+        nextEvidence[entry.key] = ev.copyWith(staleTranscriptBlocked: false);
+      }
+    }
+    for (final item in thread.items) {
+      if (item is ToolCallItem) {
+        revokeOffWindowToolContradictions(
+          nextEvidence,
+          threadId: thread.threadId,
+          tool: item,
+          visibleRows: thread.items,
+          historicalItemIds: const <int>{},
+        );
+      }
+    }
     for (final entry in rawPendingRows.entries) {
       final id = entry.key;
       final item = entry.value;
@@ -709,6 +686,7 @@ BothyState applyThreadSelectedToState(
   nextRetained.removeWhere(
     (String id, _) => droppedIds.contains(id) || isTerminalId(id),
   );
+  sanitizeRevokedRetainedApprovals(nextRetained, nextEvidence);
   final nextDismissed = Set<String>.from(synced.dismissedApprovalIds)
     ..removeWhere((String id) => droppedIds.contains(id) || isTerminalId(id));
   final nextResponding = Set<String>.from(synced.respondingApprovalIds)
@@ -777,12 +755,32 @@ BothyState reconcileSnapshotApprovalsForState(
       status: entry.value,
     );
   }
+  final nextReverse =
+      Map<String, ApprovalRequest>.from(synced.reverseApprovals);
+  final nextRetained =
+      Map<String, PendingApproval>.from(synced.retainedPendingApprovals);
+  final cachedRows = thread.threadId == synced.activeThreadId
+      ? synced.items
+      : synced.followedThreads[thread.threadId];
   if (isFresh) {
-    revokeTerminalToolsInEvidence(
-      nextEvidence,
+    if (targetPendingId != null && targetPendingId.isNotEmpty) {
+      reconcileTargetedRecoverySnapshot(
+        state: synced,
+        snapshot: thread,
+        targetPendingId: targetPendingId,
+        nextEvidence: nextEvidence,
+        nextHistorical: nextHistorical,
+        nextRetained: nextRetained,
+      );
+    }
+    revokeTerminalToolsAndMarkCached(
+      evidence: nextEvidence,
+      historical: nextHistorical,
       threadId: thread.threadId,
-      rows: thread.items,
+      snapshotRows: thread.items,
+      cachedRows: cachedRows,
     );
+    sanitizeRevokedRetainedApprovals(nextRetained, nextEvidence);
   }
   bool isTerminalId(String id) => nextEvidence[id]?.terminal == true;
   bool canInferAbsenceFor(String id) =>
@@ -791,11 +789,6 @@ BothyState reconcileSnapshotApprovalsForState(
       (knownPendingIdsAtStart == null ||
           knownPendingIdsAtStart.contains(id)) &&
       (targetPendingId == null || targetPendingId == id);
-
-  final nextReverse =
-      Map<String, ApprovalRequest>.from(synced.reverseApprovals);
-  final nextRetained =
-      Map<String, PendingApproval>.from(synced.retainedPendingApprovals);
   final droppedIds = <String>{};
   for (final entry in synced.reverseApprovals.entries) {
     final id = entry.key;
