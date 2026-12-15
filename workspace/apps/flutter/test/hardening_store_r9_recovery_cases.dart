@@ -10,21 +10,23 @@ typedef _Json = Map<String, Object?>;
 
 const _args = '{"path":"a"}';
 
-_Json _tool({bool done = false}) => toolCallItemJson(
+_Json _tool({bool done = false, String arguments = _args}) => toolCallItemJson(
   id: 1,
   toolCallId: 'c1',
   toolName: 'write_file',
-  argumentsJson: _args,
+  argumentsJson: arguments,
   status: done ? 'DONE' : 'RUNNING',
 );
 
 List<_Json> _rows({
   bool done = false,
+  String arguments = _args,
   bool ambiguous = false,
   bool withQ = false,
   bool qDone = false,
+  String qStatus = 'PENDING',
 }) => [
-  _tool(done: done),
+  _tool(done: done, arguments: arguments),
   if (ambiguous)
     toolCallItemJson(
       id: 5,
@@ -42,7 +44,7 @@ List<_Json> _rows({
       argumentsJson: '{}',
       status: qDone ? 'DONE' : 'RUNNING',
     ),
-    approvalItemJson(id: 4, pendingId: 'q', turnId: 'turn-2'),
+    approvalItemJson(id: 4, pendingId: 'q', turnId: 'turn-2', status: qStatus),
   ],
 ];
 
@@ -132,11 +134,13 @@ class _RecoveryFixture {
     expect(store.state.respondingApprovalIds, isNot(contains(id)));
   }
 
-  Future<void> updateRunningTool() async {
+  Future<void> updateRunningTool() => updateItem(_tool());
+
+  Future<void> updateItem(_Json item) async {
     final before = store.transcriptRevision;
     transport.emitNotification('item/updated', {
       'threadId': 't1',
-      'item': _tool(),
+      'item': item,
     });
     await Future<void>.delayed(Duration.zero);
     expect(store.transcriptRevision, greaterThan(before));
@@ -174,7 +178,7 @@ class _RecoveryFixture {
 
 enum _UpdateTiming { beforeRecovery, afterRecovery, none }
 
-/// Registers the R9 approval recovery regressions.
+/// Registers the R9 and R10 approval recovery regressions.
 void registerHardeningStoreR9RecoveryTests() {
   group('R9 — Approval recovery (Store)', () {
     test(
@@ -191,6 +195,117 @@ void registerHardeningStoreR9RecoveryTests() {
     );
     test('noOpRecoveryOfQCannotMaskRecoveryOfP', _checkConcurrentRecoveries);
   });
+  group('R10-M01 — Approval recovery (Store)', () {
+    test(
+      'olderPageCompletingBeforeRecoveryCannotMaskTargetContradiction',
+      _checkOlderPageRecovery,
+    );
+    test(
+      'resolvedQRecoveryCannotMaskLaterPRecoveryContradiction',
+      _checkResolvedQRecovery,
+    );
+  });
+}
+
+Future<void> _checkOlderPageRecovery() async {
+  for (final reverse in [false, true]) {
+    for (final olderFirst in [true, false]) {
+      for (final (rows, allowed) in [
+        (_rows(done: true), false),
+        (_rows(arguments: '{"path":"b"}'), false),
+        (_rows(ambiguous: true), false),
+        (_rows(), true),
+        // After paging, terminal tools in the same read only apply to P.
+        if (olderFirst) (_rows(done: true, withQ: true, qDone: true), false),
+      ]) {
+        await _raceOlderPage(rows, reverse, olderFirst, allowed: allowed);
+      }
+    }
+    // A page invalidates absence inference, even for an unchanged target.
+    await _raceOlderPage([], reverse, true, allowed: true);
+    await _raceOlderPage(
+      [approvalItemJson(id: 2, pendingId: 'p')],
+      reverse,
+      true,
+      allowed: true,
+    );
+    // A live replacement supersedes the read even when its fields are equal.
+    for (final item in [_tool(), approvalItemJson(id: 2, pendingId: 'p')]) {
+      await _raceOlderPage(
+        _rows(done: true),
+        reverse,
+        true,
+        allowed: true,
+        live: item,
+      );
+    }
+  }
+}
+
+Future<void> _raceOlderPage(
+  List<_Json> rows,
+  bool reverse,
+  bool olderFirst, {
+  required bool allowed,
+  _Json? live,
+}) async {
+  final fixture = _RecoveryFixture();
+  await fixture.connect(hasOlder: true, withQ: true);
+  final loading = fixture.store.loadOlder();
+  await fixture.older.started;
+  final read = await fixture.startRecovery('p', reverse: reverse);
+  if (live != null) await fixture.updateItem(live);
+
+  Future<void> finishPage() async {
+    fixture.older.reply.complete(
+      _page([
+        {'type': 'message', 'id': 0, 'role': 'ASSISTANT', 'content': 'Older'},
+      ]),
+    );
+    expect(await loading, isTrue);
+  }
+
+  if (olderFirst) await finishPage();
+  await fixture.finishRecovery(read, 'p', _page(rows));
+  if (!olderFirst) await finishPage();
+  expect(fixture.store.state.items.first.id, 0);
+  expect(fixture.store.state.isHistoricalItem('t1', 1), !allowed);
+  expect(
+    fixture.store.state.pendingApprovalById('q')!.hasEssentialContext,
+    isTrue,
+  );
+  await fixture.checkRetry(allowed: allowed);
+  fixture.store.dispose();
+}
+
+Future<void> _checkResolvedQRecovery() async {
+  for (final qFirst in [true, false]) {
+    final fixture = _RecoveryFixture();
+    await fixture.connect(withQ: true);
+    final q = await fixture.startRecovery('q');
+    final p = await fixture.startRecovery('p');
+    final revision = fixture.store.approvalRevision;
+    final qSnapshot = _page(_rows(withQ: true, qStatus: 'DENIED'));
+    if (qFirst) {
+      await fixture.finishRecovery(q, 'q', qSnapshot);
+      expect(fixture.store.approvalRevision, revision + 1);
+      expect(fixture.store.state.pendingApprovalById('q'), isNull);
+    }
+    await fixture.finishRecovery(p, 'p', _page(_rows(withQ: true, done: true)));
+    if (!qFirst) {
+      await fixture.expectBlocked();
+      await fixture.finishRecovery(q, 'q', qSnapshot);
+    }
+    final state = fixture.store.state;
+    expect(
+      state.approvalEvidence['q']!.terminalStatus,
+      ConfirmationStatus.denied,
+    );
+    expect(state.approvalEvidence['p']!.toolObservationRevoked, isTrue);
+    expect(state.isHistoricalItem('t1', 1), isTrue);
+    await fixture.checkRetry(allowed: false);
+    fixture.store.dispose();
+  }
 }
 
 Future<void> _checkVisibleAmbiguity() async {

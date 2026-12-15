@@ -722,6 +722,7 @@ BothyState reconcileSnapshotApprovalsForState(
   bool isFresh = true,
   Set<String>? knownPendingIdsAtStart,
   String? targetPendingId,
+  bool allowTargetContradictions = false,
 }) {
   if (updateTranscript && thread.threadId == state.activeThreadId) {
     return applyThreadSelectedToState(
@@ -762,17 +763,22 @@ BothyState reconcileSnapshotApprovalsForState(
   final cachedRows = thread.threadId == synced.activeThreadId
       ? synced.items
       : synced.followedThreads[thread.threadId];
+  // The targeted check includes terminal tools, even for an off-window
+  // confirmation. Only a globally fresh read may revoke other tools.
+  if ((isFresh || allowTargetContradictions) &&
+      targetPendingId != null &&
+      targetPendingId.isNotEmpty) {
+    reconcileTargetedRecoverySnapshot(
+      state: synced,
+      snapshot: thread,
+      targetPendingId: targetPendingId,
+      allowMissingToolInference: isFresh,
+      nextEvidence: nextEvidence,
+      nextHistorical: nextHistorical,
+      nextRetained: nextRetained,
+    );
+  }
   if (isFresh) {
-    if (targetPendingId != null && targetPendingId.isNotEmpty) {
-      reconcileTargetedRecoverySnapshot(
-        state: synced,
-        snapshot: thread,
-        targetPendingId: targetPendingId,
-        nextEvidence: nextEvidence,
-        nextHistorical: nextHistorical,
-        nextRetained: nextRetained,
-      );
-    }
     revokeTerminalToolsAndMarkCached(
       evidence: nextEvidence,
       historical: nextHistorical,
@@ -784,6 +790,7 @@ BothyState reconcileSnapshotApprovalsForState(
   }
   bool isTerminalId(String id) => nextEvidence[id]?.terminal == true;
   bool canInferAbsenceFor(String id) =>
+      isFresh &&
       allowAbsenceInference &&
       !thread.hasOlder &&
       (knownPendingIdsAtStart == null ||

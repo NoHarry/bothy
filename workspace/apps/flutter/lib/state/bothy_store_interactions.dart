@@ -1,5 +1,50 @@
 part of 'bothy_store.dart';
 
+// One per recovery read. Only the latest read for a thread may revoke tool
+// context, and only while the target's own evidence and rows are unchanged.
+class _ApprovalRecoveryTarget {
+  _ApprovalRecoveryTarget(BothyStore store, this.threadId, this.pendingId)
+      : epochBefore = store._selectionEpoch,
+        evidence = store._state.approvalEvidence[pendingId],
+        reverse = store._state.reverseApprovals[pendingId] {
+    rows = _targetRows(store._state);
+  }
+
+  final String threadId;
+  final String pendingId;
+  final int epochBefore;
+  final ApprovalEvidence? evidence;
+  final ApprovalRequest? reverse;
+  late final List<(ConversationItem, bool)> rows;
+
+  bool isCurrent(BothyStore store, ThreadSnapshot snapshot) =>
+      epochBefore == store._selectionEpoch &&
+      snapshot.threadId == threadId &&
+      identical(store._latestApprovalRecovery[threadId], this) &&
+      store._state.approvalEvidence[pendingId] == evidence &&
+      identical(store._state.reverseApprovals[pendingId], reverse) &&
+      listEquals(rows, _targetRows(store._state));
+
+  // Paging preserves row identity. A live upsert replaces the row even if
+  // every field is unchanged. Compare relative order and provenance as well.
+  List<(ConversationItem, bool)> _targetRows(BothyState state) {
+    final items = threadId == state.activeThreadId
+        ? state.items
+        : state.followedThreads[threadId] ?? const <ConversationItem>[];
+    return [
+      for (final row in items)
+        if (row is ApprovalItem && row.pendingId == pendingId ||
+            row is ToolCallItem &&
+                evidenceTracksToolItem(
+                  evidence,
+                  toolItemId: row.id,
+                  toolCallId: row.toolCallId,
+                ))
+          (row, state.isHistoricalItem(threadId, row.id)),
+    ];
+  }
+}
+
 /// Approval, question, and MCP elicitation lifecycle extensions on [BothyStore].
 extension BothyStoreInteractions on BothyStore {
   /// Hides the approval sheet while keeping the approval pending in the banner (NEVER approves!).
@@ -448,6 +493,7 @@ extension BothyStoreInteractions on BothyStore {
       timer.cancel();
     }
     _approvalRecoveryTimers.clear();
+    _latestApprovalRecovery.clear();
   }
 
   Future<void> _recoverStuckRespondingApproval(
@@ -463,25 +509,27 @@ extension BothyStoreInteractions on BothyStore {
     }
     final client = _client;
     if (client != null && threadId.isNotEmpty) {
-      final epochBefore = _selectionEpoch;
       final transcriptRevBefore = _threadTranscriptRevision[threadId] ?? 0;
       final approvalRevBefore = _approvalRevision;
       final knownPendingIdsAtStart = _knownPendingApprovalIdsForThread(threadId);
+      final target = _ApprovalRecoveryTarget(this, threadId, pendingId);
+      _latestApprovalRecovery[threadId] = target;
       try {
         final snapshot = await client.readThread(threadId);
         if (_disposed || generation != _connectGeneration) return;
-        final isFresh = epochBefore == _selectionEpoch &&
+        final targetFresh = target.isCurrent(this, snapshot);
+        final isFresh = targetFresh &&
             (_threadTranscriptRevision[threadId] ?? 0) == transcriptRevBefore &&
             _approvalRevision == approvalRevBefore;
-        final allowAbsence = isFresh && !snapshot.hasOlder;
         final prevEvidence = _state.approvalEvidence;
         _state = _state.reconcileSnapshotApprovals(
           snapshot,
           updateTranscript: false,
-          allowAbsenceInference: allowAbsence,
+          allowAbsenceInference: isFresh && !snapshot.hasOlder,
           isFresh: isFresh,
           knownPendingIdsAtStart: knownPendingIdsAtStart,
           targetPendingId: pendingId,
+          allowTargetContradictions: targetFresh,
         );
         // Reconciliation can copy unchanged evidence while other reads are in flight.
         if (!mapEquals(_state.approvalEvidence, prevEvidence)) {
@@ -490,8 +538,16 @@ extension BothyStoreInteractions on BothyStore {
         _reconcileApprovalHandlesWithState();
       } catch (_) {
         if (_disposed || generation != _connectGeneration) return;
+      } finally {
+        if (identical(_latestApprovalRecovery[threadId], target)) {
+          _latestApprovalRecovery.remove(threadId);
+        }
       }
     }
+    _finishApprovalRecovery(pendingId);
+  }
+
+  void _finishApprovalRecovery(String pendingId) {
     if (_state.respondingApprovalIds.contains(pendingId)) {
       final nextResponding = Set<String>.from(_state.respondingApprovalIds)
         ..remove(pendingId);

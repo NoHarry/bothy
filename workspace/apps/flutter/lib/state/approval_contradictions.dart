@@ -386,13 +386,13 @@ void markCachedToolsHistoricalForApproval(
     ..addAll(toMark);
 }
 
-/// Reconciles [targetPendingId] directly against a fresh non-mutating recovery
-/// [snapshot] (`updateTranscript: false`), making recovery snapshot
-/// contradictions authoritative over unchanged cached transcript rows.
+/// Reconciles explicit contradictions for [targetPendingId] against unchanged
+/// cached rows. Inferring a missing tool requires a globally fresh [snapshot].
 void reconcileTargetedRecoverySnapshot({
   required BothyState state,
   required ThreadSnapshot snapshot,
   required String targetPendingId,
+  bool allowMissingToolInference = true,
   required Map<String, ApprovalEvidence> nextEvidence,
   required Map<String, Set<int>> nextHistorical,
   required Map<String, PendingApproval> nextRetained,
@@ -456,7 +456,8 @@ void reconcileTargetedRecoverySnapshot({
       contradicted = true;
       blockCachedOrder = true;
       latchAmbiguous = true;
-    } else if (classifyApprovalPrefixOutcome(
+    } else if (allowMissingToolInference &&
+        classifyApprovalPrefixOutcome(
           hasVisibleAnchor: true,
           anchorIsHistorical: false,
           correlation: snapCorr,

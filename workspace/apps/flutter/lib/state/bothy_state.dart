@@ -620,6 +620,8 @@ class BothyState {
       );
 
   /// Reconciles approvals against a [ThreadSnapshot] strictly by freshness.
+  /// [allowTargetContradictions] permits explicit negative evidence for an
+  /// unchanged recovery target even when unrelated state has advanced.
   BothyState reconcileSnapshotApprovals(
     ThreadSnapshot thread, {
     bool updateTranscript = false,
@@ -627,6 +629,7 @@ class BothyState {
     bool isFresh = true,
     Set<String>? knownPendingIdsAtStart,
     String? targetPendingId,
+    bool allowTargetContradictions = false,
   }) =>
       reconcileSnapshotApprovalsForState(
         this,
@@ -636,6 +639,7 @@ class BothyState {
         isFresh: isFresh,
         knownPendingIdsAtStart: knownPendingIdsAtStart,
         targetPendingId: targetPendingId,
+        allowTargetContradictions: allowTargetContradictions,
       );
 
   BothyState withApprovalResolved(ApprovalResolved resolved) =>

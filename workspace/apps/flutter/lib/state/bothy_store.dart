@@ -147,6 +147,7 @@ class BothyStore extends ChangeNotifier {
   final Map<String, _PendingReverseApproval> _approvalHandles =
       <String, _PendingReverseApproval>{};
   final Map<String, Timer> _approvalRecoveryTimers = <String, Timer>{};
+  final _latestApprovalRecovery = <String, _ApprovalRecoveryTarget>{};
   final LinkedHashMap<String, String> _pageCache = LinkedHashMap<String, String>();
   final LinkedHashMap<String, Uint8List> _pictureCache =
       LinkedHashMap<String, Uint8List>();
@@ -480,6 +481,7 @@ class BothyStore extends ChangeNotifier {
   Future<bool> refreshActiveThread() {
     final threadId = _state.activeThreadId;
     if (threadId.isEmpty) return Future<bool>.value(false);
+    _latestApprovalRecovery.remove(threadId);
     final generation = _connectGeneration;
     final epoch = _selectionEpoch;
     final revBefore = _threadTranscriptRevision[threadId] ?? 0;
