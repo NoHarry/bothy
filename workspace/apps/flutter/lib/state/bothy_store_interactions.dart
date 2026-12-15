@@ -483,7 +483,8 @@ extension BothyStoreInteractions on BothyStore {
           knownPendingIdsAtStart: knownPendingIdsAtStart,
           targetPendingId: pendingId,
         );
-        if (!identical(_state.approvalEvidence, prevEvidence)) {
+        // Reconciliation can copy unchanged evidence while other reads are in flight.
+        if (!mapEquals(_state.approvalEvidence, prevEvidence)) {
           _bumpApprovalRevision();
         }
         _reconcileApprovalHandlesWithState();

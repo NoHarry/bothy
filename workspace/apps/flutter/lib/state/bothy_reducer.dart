@@ -513,8 +513,8 @@ BothyState applyOlderPageToState(
   // live-row deduplication to downgrade a known terminal approval back to PENDING.
   positioned = normalizeTerminalApprovalRows(positioned, nextEvidence);
 
-  // Track historical-only provenance: rows introduced solely by thread/readOlder
-  // (not already live in current and not freshly confirmed live in missed).
+  // Live notifications already cleared markers on arrival. Replaying them
+  // must not clear a newer recovery revocation on a surviving row.
   final prevHist = synced.historicalItemIdsForThread(page.threadId);
   final liveCurrentIds = <int>{
     for (final item in current)
@@ -523,7 +523,7 @@ BothyState applyOlderPageToState(
   final positionedIds = positioned.map((ConversationItem e) => e.id).toSet();
   final nextHistForThread = <int>{
     for (final id in prevHist)
-      if (positionedIds.contains(id) && !confirmedLiveInMissed.contains(id)) id,
+      if (positionedIds.contains(id)) id,
     for (final item in page.items)
       if (positionedIds.contains(item.id) &&
           !liveCurrentIds.contains(item.id) &&

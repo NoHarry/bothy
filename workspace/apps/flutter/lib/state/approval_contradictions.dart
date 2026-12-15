@@ -451,18 +451,18 @@ void reconcileTargetedRecoverySnapshot({
       snapshot.items,
       approvalIndex: snapAnchorIdx,
     );
-    final snapOutcome = classifyApprovalPrefixOutcome(
-      hasVisibleAnchor: true,
-      anchorIsHistorical: false,
-      toolIsHistorical: false,
-      correlation: snapCorr,
-      hasOlder: snapshot.hasOlder,
-    );
-    if (snapOutcome == ApprovalPrefixOutcome.completeAmbiguous) {
+    // Older rows cannot resolve ambiguity already visible before the anchor.
+    if (snapCorr.ambiguous) {
       contradicted = true;
       blockCachedOrder = true;
       latchAmbiguous = true;
-    } else if (snapOutcome == ApprovalPrefixOutcome.completeNegative) {
+    } else if (classifyApprovalPrefixOutcome(
+          hasVisibleAnchor: true,
+          anchorIsHistorical: false,
+          correlation: snapCorr,
+          hasOlder: snapshot.hasOlder,
+        ) ==
+        ApprovalPrefixOutcome.completeNegative) {
       final hasIndependentUnboundReverse = revReq != null &&
           !ev.reverseContextInvalidated &&
           !ev.hasReverseCallBinding &&
