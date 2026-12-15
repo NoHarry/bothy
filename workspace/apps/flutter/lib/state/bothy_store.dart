@@ -44,6 +44,7 @@ class _PendingReverseApproval {
   final ApprovalRequest request;
   final ReverseRpcResponder responder;
   bool reverseReplyFailed = false;
+  bool terminalSettlementInProgress = false;
 }
 
 class _InFlightOlderPage {
@@ -79,6 +80,8 @@ class BothyStore extends ChangeNotifier {
 
   static const String clearDataFailedError = 'Failed to clear local data.';
   static const String clearMemoryFailedError = 'Failed to clear memories.';
+  static const String streamConfirmTimeoutError =
+      'Streaming state update was not confirmed by server; refresh or reconnect before retrying.';
 
   final BothyTransportFactory? _transportFactory;
   final DeviceBridge _deviceBridge;
@@ -104,12 +107,14 @@ class BothyStore extends ChangeNotifier {
   int _selectionEpoch = 0;
   int _dataEpoch = 0;
   int _transcriptRevision = 0;
+  int _approvalRevision = 0;
   int _pagingToken = 0;
   Future<void> _lifecycleQueue = Future<void>.value();
 
   bool _streamToggleInFlight = false;
   bool? _pendingStreamTarget;
   bool? _desiredStreamTarget;
+  bool? _uncertainDesiredStreamTarget;
   Completer<bool>? _streamConfirmCompleter;
   Timer? _streamConfirmTimer;
 
@@ -136,13 +141,27 @@ class BothyStore extends ChangeNotifier {
   int get selectionEpoch => _selectionEpoch;
   int get dataEpoch => _dataEpoch;
   int get transcriptRevision => _transcriptRevision;
+  int get approvalRevision => _approvalRevision;
   bool get isStreamToggleInFlight => _streamToggleInFlight;
   bool get effectiveStream => _pendingStreamTarget ?? _state.stream;
+
+  @visibleForTesting
+  int get pendingApprovalHandleCount => _approvalHandles.length;
 
   void clearActionError() {
     if (_lastActionError == null) return;
     _lastActionError = null;
     _notifyNow();
+  }
+
+  /// Atomically reads and clears [lastActionError] so route-scoped error displays
+  /// never show the same error twice or leak it across routes.
+  String? consumeLastActionError({bool notify = false}) {
+    final error = _lastActionError;
+    if (error == null) return null;
+    _lastActionError = null;
+    if (notify) _notifyNow();
+    return error;
   }
 
   /// Connects (or reconnects) to the Bothy app server using a serialized operation
@@ -248,12 +267,16 @@ class BothyStore extends ChangeNotifier {
         initialTerminalApprovalIds: preInitTerminal,
       );
       for (final early in handshake.earlyNotifications) {
+        if (_notificationAffectsApprovals(early)) {
+          _bumpApprovalRevision();
+        }
         next = next.applyNotification(early);
       }
       _state = next;
       _reconcileApprovalHandlesWithState();
       _bumpSnapshotEpoch(_state.activeThreadId);
       _bumpTranscriptRevision(_state.activeThreadId);
+      _bumpApprovalRevision();
       _notifyNow();
 
       await client.finishHandshake(inFront: _inFront);
@@ -387,6 +410,8 @@ class BothyStore extends ChangeNotifier {
     final generation = _connectGeneration;
     final epoch = ++_selectionEpoch;
     final targetRevBefore = _threadTranscriptRevision[threadId] ?? 0;
+    final approvalRevBefore = _approvalRevision;
+    final knownPendingIdsAtStart = _knownPendingApprovalIdsForThread(threadId);
     return _guardAction(() async {
       final snapshot = await _requireClient().selectThread(threadId);
       if (_disposed || generation != _connectGeneration) return;
@@ -394,24 +419,34 @@ class BothyStore extends ChangeNotifier {
       final currentTargetRev = _threadTranscriptRevision[snapshot.threadId] ?? 0;
       if (currentTargetRev != targetRevBefore) return;
       final previousThreadId = _state.activeThreadId;
-      _state = _state.withThreadSelected(snapshot);
+      final allowAbsence =
+          _approvalRevision == approvalRevBefore && !snapshot.hasOlder;
+      _state = _state.withThreadSelected(
+        snapshot,
+        allowAbsenceInference: allowAbsence,
+        knownPendingIdsAtStart: knownPendingIdsAtStart,
+      );
       _reconcileApprovalHandlesWithState();
       if (previousThreadId.isNotEmpty && previousThreadId != snapshot.threadId) {
         _invalidateOlderPageForThread(previousThreadId);
       }
       _bumpSnapshotEpoch(snapshot.threadId);
       _bumpTranscriptRevision(snapshot.threadId);
+      _bumpApprovalRevision();
       _notifyNow();
     });
   }
 
-  /// Reloads the active thread transcript safely (e.g., to fetch missing approval context).
+  /// Reloads the active thread transcript safely (e.g., to fetch missing approval context)
+  /// without allowing a stale or paged snapshot to terminalize live approvals.
   Future<bool> refreshActiveThread() {
     final threadId = _state.activeThreadId;
     if (threadId.isEmpty) return Future<bool>.value(false);
     final generation = _connectGeneration;
     final epoch = _selectionEpoch;
     final revBefore = _threadTranscriptRevision[threadId] ?? 0;
+    final approvalRevBefore = _approvalRevision;
+    final knownPendingIdsAtStart = _knownPendingApprovalIdsForThread(threadId);
     return _guardAction(() async {
       final snapshot = await _requireClient().readThread(threadId);
       if (_disposed ||
@@ -420,13 +455,26 @@ class BothyStore extends ChangeNotifier {
           _state.activeThreadId != threadId) {
         return;
       }
-      if ((_threadTranscriptRevision[threadId] ?? 0) != revBefore) {
-        _state = _state.reconcileSnapshotApprovals(snapshot);
+      final transcriptChanged =
+          (_threadTranscriptRevision[threadId] ?? 0) != revBefore;
+      final approvalChanged = _approvalRevision != approvalRevBefore;
+      if (transcriptChanged || approvalChanged) {
+        _state = _state.reconcileSnapshotApprovals(
+          snapshot,
+          updateTranscript: false,
+          allowAbsenceInference: false,
+          knownPendingIdsAtStart: knownPendingIdsAtStart,
+        );
         _reconcileApprovalHandlesWithState();
         _notifyNow();
         return;
       }
-      _state = _state.withThreadSelected(snapshot);
+      _state = _state.withThreadSelected(
+        snapshot,
+        allowAbsenceInference: !snapshot.hasOlder,
+        knownPendingIdsAtStart: knownPendingIdsAtStart,
+        preserveLoadedOlderPrefix: true,
+      );
       _reconcileApprovalHandlesWithState();
       _bumpSnapshotEpoch(snapshot.threadId);
       _bumpTranscriptRevision(snapshot.threadId);
@@ -569,11 +617,15 @@ class BothyStore extends ChangeNotifier {
     }
 
     final previousThreadId = _state.activeThreadId;
+    final affectsApproval = _notificationAffectsApprovals(notification);
     _state = _state.applyNotification(notification);
+    if (affectsApproval || _state.activeThreadId != previousThreadId) {
+      _bumpApprovalRevision();
+    }
     _reconcileApprovalHandlesWithState();
 
     if (notification.method == 'state/changed') {
-      _checkStreamConfirmation();
+      _onStateChangedForStream(notification);
     }
 
     if (notification.method == 'thread/selected') {
@@ -609,11 +661,15 @@ class BothyStore extends ChangeNotifier {
     _connectingClient = null;
     _cancelPendingApprovalsWithoutApproving();
     _inFlightOlderPages.clear();
+    _pageCache.clear();
+    _pictureCache.clear();
     _resetStreamToggleState();
     if (_state.connectionPhase != ConnectionPhase.error) {
       _state = _state.copyWith(
         connectionPhase: ConnectionPhase.disconnected,
+        streamStateUncertain: false,
         reverseApprovals: const <String, ApprovalRequest>{},
+        suspendedApprovalIds: const <String>{},
         respondingApprovalIds: const <String>{},
         pendingInteractions: const <InteractionRequest>[],
       );
@@ -654,6 +710,53 @@ class BothyStore extends ChangeNotifier {
     if (threadId.isNotEmpty) {
       _threadTranscriptRevision[threadId] =
           (_threadTranscriptRevision[threadId] ?? 0) + 1;
+    }
+  }
+
+  void _bumpApprovalRevision() {
+    _approvalRevision++;
+  }
+
+  Set<String> _knownPendingApprovalIdsForThread(String threadId) {
+    final ids = <String>{};
+    for (final approval in _state.pendingApprovals) {
+      if (approval.threadId.isEmpty || approval.threadId == threadId) {
+        ids.add(approval.pendingId);
+      }
+    }
+    for (final entry in _state.reverseApprovals.entries) {
+      if (entry.value.threadId.isEmpty || entry.value.threadId == threadId) {
+        ids.add(entry.key);
+      }
+    }
+    return ids;
+  }
+
+  bool _notificationAffectsApprovals(JsonRpcNotification notification) {
+    final params = asJsonMap(notification.params);
+    switch (notification.method) {
+      case 'approval/resolved':
+      case 'thread/selected':
+        return true;
+      case 'item/started':
+      case 'item/updated':
+        final rawItem = params['item'];
+        return rawItem is Map<Object?, Object?> &&
+            asJsonMap(rawItem)['type']?.toString() == 'approval';
+      case 'item/removed':
+        final removedId = asInt(params['itemId']);
+        final threadId = params['threadId']?.toString() ?? '';
+        if (removedId == null) return false;
+        final rows = threadId == _state.activeThreadId
+            ? _state.items
+            : _state.followedThreads[threadId];
+        if (rows == null) return false;
+        return rows.any(
+          (ConversationItem item) =>
+              item.id == removedId && item is ApprovalItem,
+        );
+      default:
+        return false;
     }
   }
 

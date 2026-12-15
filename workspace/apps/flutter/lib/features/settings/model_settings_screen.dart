@@ -8,6 +8,7 @@ import '../../protocol/models.dart';
 import '../../protocol/settings_models.dart';
 import '../../state/bothy_store.dart';
 import 'provider_editor_dialog.dart';
+import 'settings_action_feedback.dart';
 
 /// Models & Services settings: catalog quick-setup, custom providers,
 /// per-model context/vision settings, confirmation policy, and streaming toggle.
@@ -32,13 +33,14 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
     final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
 
-    return AnimatedBuilder(
-      animation: widget.store,
-      builder: (BuildContext context, Widget? _) {
-        final state = widget.store.state;
-        final editor = state.configEditor;
+    return SettingsRouteScope(
+      builder: (BuildContext context) => AnimatedBuilder(
+        animation: widget.store,
+        builder: (BuildContext context, Widget? _) {
+          final state = widget.store.state;
+          final editor = state.configEditor;
 
-        return Scaffold(
+          return Scaffold(
           appBar: AppBar(
             title: Text(strings.settingsModelsTitle),
             actions: [
@@ -130,8 +132,14 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
                         if (i > 0) Divider(color: colors.borderSubtle),
                         _ProfileTile(
                           profile: editor.profileOptions[i],
-                          onSelect: () => widget.store.selectModel(
-                            profileId: editor.profileOptions[i].id,
+                          onSelect: () => unawaited(
+                            runSettingsAction(
+                              context,
+                              widget.store,
+                              () => widget.store.selectModel(
+                                profileId: editor.profileOptions[i].id,
+                              ),
+                            ),
                           ),
                           onDelete: editor.profileOptions[i].canDelete
                               ? () => _confirmDeleteProfile(
@@ -206,12 +214,44 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
                     Divider(color: colors.borderSubtle),
                     SwitchListTile(
                       title: Text(strings.streamingReplyLabel),
+                      subtitle: state.streamStateUncertain
+                          ? Text(
+                              strings.streamStateUncertainSubtitle,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: colors.danger),
+                            )
+                          : null,
                       value: widget.store.effectiveStream,
                       onChanged: state.connected &&
-                              !widget.store.isStreamToggleInFlight
-                          ? (bool next) => widget.store.setStreamEnabled(next)
+                              !widget.store.isStreamToggleInFlight &&
+                              !state.streamStateUncertain
+                          ? (bool next) => unawaited(
+                                runSettingsAction(
+                                  context,
+                                  widget.store,
+                                  () => widget.store.setStreamEnabled(next),
+                                  sentinelError:
+                                      BothyStore.streamConfirmTimeoutError,
+                                  localizedSentinelMessage:
+                                      strings.streamConfirmTimeoutError,
+                                ),
+                              )
                           : null,
                     ),
+                    if (state.streamStateUncertain)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () => unawaited(widget.store.connect()),
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: Text(strings.refresh),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -219,7 +259,8 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
             ],
           ),
         );
-      },
+        },
+      ),
     );
   }
 
@@ -253,7 +294,12 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
       );
       if (confirmed != true) return;
     }
-    await widget.store.setConfirmationMode(mode);
+    if (!context.mounted) return;
+    await runSettingsAction(
+      context,
+      widget.store,
+      () => widget.store.setConfirmationMode(mode),
+    );
   }
 
   Future<void> _openProviderDialog(
@@ -301,8 +347,12 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
         ],
       ),
     );
-    if (ok == true) {
-      await widget.store.deleteProvider(profile.id);
+    if (ok == true && context.mounted) {
+      await runSettingsAction(
+        context,
+        widget.store,
+        () => widget.store.deleteProvider(profile.id),
+      );
     }
   }
 }

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/settings_models.dart';
 import '../../state/bothy_store.dart';
+import 'settings_action_feedback.dart';
 
 /// Memory management screen (`memory/setEnabled`, `memory/write`, `memory/delete`, `memory/clear`).
 class MemoryScreen extends StatelessWidget {
@@ -16,11 +19,12 @@ class MemoryScreen extends StatelessWidget {
     final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
 
-    return AnimatedBuilder(
-      animation: store,
-      builder: (BuildContext context, Widget? _) {
-        final state = store.state;
-        final memory = state.memory;
+    return SettingsRouteScope(
+      builder: (BuildContext context) => AnimatedBuilder(
+        animation: store,
+        builder: (BuildContext context, Widget? _) {
+          final state = store.state;
+          final memory = state.memory;
 
         final grouped = <MemoryCategory, List<UserMemory>>{};
         for (final item in memory.memories) {
@@ -60,7 +64,13 @@ class MemoryScreen extends StatelessWidget {
                   subtitle: Text(strings.memoryMasterSubtitle),
                   value: memory.enabled,
                   onChanged: state.connected
-                      ? (bool on) => store.setMemoryEnabled(on: on)
+                      ? (bool on) => unawaited(
+                            runSettingsAction(
+                              context,
+                              store,
+                              () => store.setMemoryEnabled(on: on),
+                            ),
+                          )
                       : null,
                 ),
               ),
@@ -108,7 +118,15 @@ class MemoryScreen extends StatelessWidget {
                                 ),
                                 tooltip: strings.delete,
                                 onPressed: state.connected
-                                    ? () => store.deleteMemory(grouped[cat]![i].id)
+                                    ? () => unawaited(
+                                          runSettingsAction(
+                                            context,
+                                            store,
+                                            () => store.deleteMemory(
+                                              grouped[cat]![i].id,
+                                            ),
+                                          ),
+                                        )
                                     : null,
                               ),
                             ),
@@ -121,7 +139,8 @@ class MemoryScreen extends StatelessWidget {
             ],
           ),
         );
-      },
+        },
+      ),
     );
   }
 
@@ -160,19 +179,15 @@ class MemoryScreen extends StatelessWidget {
         ],
       ),
     );
-    if (ok == true) {
-      final cleared = await store.clearMemory();
-      if (!cleared && context.mounted) {
-        final err = store.lastActionError;
-        if (err != null) {
-          store.clearActionError();
-        }
-        final message = (err == null || err == BothyStore.clearMemoryFailedError)
-            ? strings.clearMemoryFailed
-            : err;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
-      }
+    if (ok == true && context.mounted) {
+      await runSettingsAction(
+        context,
+        store,
+        store.clearMemory,
+        fallbackMessage: strings.clearMemoryFailed,
+        sentinelError: BothyStore.clearMemoryFailedError,
+        localizedSentinelMessage: strings.clearMemoryFailed,
+      );
     }
   }
 }
@@ -227,6 +242,7 @@ class _MemoryEditorDialogState extends State<_MemoryEditorDialog> {
       if (res.saved) {
         Navigator.of(context).pop(true);
       } else {
+        widget.store.consumeLastActionError();
         setState(
           () => _errorMessage =
               res.refusal?.describe() ?? strings.connectionFailed,

@@ -189,7 +189,10 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
         );
         ok = created != null && created.isNotEmpty;
         if (ok) {
-          await widget.store.selectModel(profileId: created);
+          final selected = await widget.store.selectModel(profileId: created);
+          if (!selected) {
+            widget.store.consumeLastActionError();
+          }
         }
       } else {
         ok = await widget.store.saveProvider(
@@ -205,8 +208,7 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
       if (ok) {
         Navigator.of(context).pop(true);
       } else {
-        final err = widget.store.lastActionError;
-        if (err != null) widget.store.clearActionError();
+        final err = widget.store.consumeLastActionError();
         setState(() => _errorMessage = err ?? strings.connectionFailed);
       }
     } finally {
@@ -487,8 +489,7 @@ class _ModelParametersSheetState extends State<ModelParametersSheet> {
       if (ok) {
         Navigator.of(context).pop();
       } else {
-        final err = widget.store.lastActionError;
-        if (err != null) widget.store.clearActionError();
+        final err = widget.store.consumeLastActionError();
         setState(() => _saveError = err ?? strings.connectionFailed);
       }
     } finally {

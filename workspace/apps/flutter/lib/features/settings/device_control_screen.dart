@@ -7,6 +7,7 @@ import '../../l10n/app_strings.dart';
 import '../../protocol/models.dart';
 import '../../protocol/settings_models.dart';
 import '../../state/bothy_store.dart';
+import 'settings_action_feedback.dart';
 
 /// Android Device & Screen Control settings (`agent-android-use` + `agent-device-capabilities`).
 class DeviceControlScreen extends StatefulWidget {
@@ -31,12 +32,13 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
     final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
 
-    return AnimatedBuilder(
-      animation: widget.store,
-      builder: (BuildContext context, Widget? _) {
-        final state = widget.store.state;
-        final device = widget.store.deviceStatus;
-        final androidUse = state.preferences.androidUse;
+    return SettingsRouteScope(
+      builder: (BuildContext context) => AnimatedBuilder(
+        animation: widget.store,
+        builder: (BuildContext context, Widget? _) {
+          final state = widget.store.state;
+          final device = widget.store.deviceStatus;
+          final androidUse = state.preferences.androidUse;
 
         final calendarProvider = _findProvider(
           state.mcpProviders,
@@ -93,7 +95,13 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
                         subtitle: Text(strings.screenControlDesc),
                         value: androidUse.enabled,
                         onChanged: state.connected
-                            ? (bool on) => widget.store.setAndroidUse(on: on)
+                            ? (bool on) => unawaited(
+                                  runSettingsAction(
+                                    context,
+                                    widget.store,
+                                    () => widget.store.setAndroidUse(on: on),
+                                  ),
+                                )
                             : null,
                       ),
                       const SizedBox(height: 8),
@@ -144,9 +152,15 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
                       permissionOk: device.calendarPermissionGranted,
                       actionLabel: strings.grantPermission,
                       onToggle: state.connected && calendarProvider != null
-                          ? (bool on) => widget.store.setMcpEnabled(
-                                DeviceToolServerIds.calendar,
-                                enabled: on,
+                          ? (bool on) => unawaited(
+                                runSettingsAction(
+                                  context,
+                                  widget.store,
+                                  () => widget.store.setMcpEnabled(
+                                    DeviceToolServerIds.calendar,
+                                    enabled: on,
+                                  ),
+                                ),
                               )
                           : null,
                       onAction: widget.store.requestCalendarPermissions,
@@ -161,9 +175,15 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
                       permissionOk: device.notificationPermissionGranted,
                       actionLabel: strings.grantPermission,
                       onToggle: state.connected && notificationProvider != null
-                          ? (bool on) => widget.store.setMcpEnabled(
-                                DeviceToolServerIds.notifications,
-                                enabled: on,
+                          ? (bool on) => unawaited(
+                                runSettingsAction(
+                                  context,
+                                  widget.store,
+                                  () => widget.store.setMcpEnabled(
+                                    DeviceToolServerIds.notifications,
+                                    enabled: on,
+                                  ),
+                                ),
                               )
                           : null,
                       onAction: widget.store.requestNotificationPermission,
@@ -178,9 +198,15 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
                       permissionOk: mediaGranted,
                       actionLabel: strings.openNotificationAccess,
                       onToggle: state.connected && mediaProvider != null
-                          ? (bool on) => widget.store.setMcpEnabled(
-                                DeviceToolServerIds.media,
-                                enabled: on,
+                          ? (bool on) => unawaited(
+                                runSettingsAction(
+                                  context,
+                                  widget.store,
+                                  () => widget.store.setMcpEnabled(
+                                    DeviceToolServerIds.media,
+                                    enabled: on,
+                                  ),
+                                ),
                               )
                           : null,
                       onAction: widget.store.openNotificationListenerSettings,
@@ -191,7 +217,8 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
             ],
           ),
         );
-      },
+        },
+      ),
     );
   }
 

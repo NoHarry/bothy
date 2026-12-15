@@ -256,6 +256,94 @@ void registerHardeningStoreR2StateTests() {
         store.dispose();
       });
     }
+
+    for (final replyBeforeNotification in <bool>[false, true]) {
+      final modeLabel = replyBeforeNotification
+          ? 'reply -> notification'
+          : 'notification -> reply';
+      test('sameTargetAfterAcceptedToggleTimeoutCannotReverseServerState ($modeLabel)', () async {
+        var serverStream = false;
+        var toggleCalls = 0;
+        var emitNotificationOnToggle = false;
+
+        late FixtureTransport transport;
+        transport = FixtureTransport(
+          onRequest: (String method, Map<String, Object?> params) {
+            if (method == 'initialize') {
+              return sampleInitializeResult(
+                sections: <Map<String, Object?>>[
+                  <String, Object?>{'type': 'model', 'stream': serverStream},
+                ],
+              );
+            }
+            if (method == 'run/set' && params['toggleStream'] == true) {
+              toggleCalls++;
+              serverStream = !serverStream;
+              final nextVal = serverStream;
+              if (emitNotificationOnToggle) {
+                if (replyBeforeNotification) {
+                  unawaited(
+                    Future<void>.delayed(const Duration(milliseconds: 10), () {
+                      transport.emitNotification('state/changed', <String, Object?>{
+                        'section': <String, Object?>{'type': 'model', 'stream': nextVal},
+                      });
+                    }),
+                  );
+                } else {
+                  transport.emitNotification('state/changed', <String, Object?>{
+                    'section': <String, Object?>{'type': 'model', 'stream': nextVal},
+                  });
+                }
+              }
+              return const <String, Object?>{};
+            }
+            return const <String, Object?>{};
+          },
+        );
+
+        final store = BothyStore(
+          transportFactory: () async => transport,
+          deviceBridge: FakeDeviceBridge(),
+          streamConfirmTimeout: const Duration(milliseconds: 40),
+        );
+        await store.connect();
+
+        // 1. Accepted toggle RPC flips fake server false -> true, but confirmation times out!
+        expect(await store.setStreamEnabled(true), isFalse);
+        expect(toggleCalls, 1);
+        expect(serverStream, isTrue);
+        expect(store.state.streamStateUncertain, isTrue);
+        expect(store.lastActionError, BothyStore.streamConfirmTimeoutError);
+        expect(store.isStreamToggleInFlight, isFalse);
+
+        // 2. Manual retry for the same target (keeping server state == true) MUST NOT
+        // send a second toggle that would flip the server back to false!
+        store.clearActionError();
+        expect(await store.setStreamEnabled(true), isFalse);
+        expect(toggleCalls, 1);
+        expect(serverStream, isTrue);
+        expect(store.state.streamStateUncertain, isTrue);
+        expect(store.lastActionError, BothyStore.streamConfirmTimeoutError);
+
+        // 3. Authoritative ModelSection arrives -> clears uncertainty without extra toggle.
+        transport.emitNotification('state/changed', <String, Object?>{
+          'section': <String, Object?>{'type': 'model', 'stream': serverStream},
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        expect(store.state.stream, isTrue);
+        expect(store.state.streamStateUncertain, isFalse);
+        expect(toggleCalls, 1);
+        expect(serverStream, isTrue);
+
+        // 4. Subsequent toggle with notifications restored works cleanly in this ordering mode.
+        emitNotificationOnToggle = true;
+        expect(await store.setStreamEnabled(false), isTrue);
+        expect(toggleCalls, 2);
+        expect(serverStream, isFalse);
+        expect(store.state.stream, isFalse);
+        store.dispose();
+      });
+    }
   });
 
   group('MOBILE-07 & MOBILE-09 — Data Clear Invalidation & Negative Results (Store)', () {
@@ -564,6 +652,81 @@ void registerHardeningStoreR2StateTests() {
           .map((GeneratedPicture p) => p.prompt)
           .toSet();
       expect(prompts, equals(<String>{'Owned opaque picture', 'Owned pending picture'}));
+    });
+
+    test('focusSwitchCompletionCannotReassignRunningThreadsPicture', () async {
+      final transport = FixtureTransport(
+        onRequest: (String method, Map<String, Object?> params) {
+          if (method == 'initialize') {
+            return sampleInitializeResult(activeThreadId: 'A');
+          }
+          if (method == 'thread/select') {
+            return <String, Object?>{
+              'threadId': params['threadId'],
+              'hasOlder': false,
+              'items': const <Object?>[],
+            };
+          }
+          return const <String, Object?>{};
+        },
+      );
+      final store = BothyStore(
+        transportFactory: () async => transport,
+        deviceBridge: FakeDeviceBridge(),
+      );
+      await store.connect();
+
+      // 1. Thread A starts run rA and owns its generated picture; A remains running.
+      transport.emitNotification('turn/started', <String, Object?>{
+        'threadId': 'A',
+        'requestId': 'rA',
+        'startedAtEpochMillis': 1000,
+      });
+      transport.emitNotification('state/changed', <String, Object?>{
+        'section': <String, Object?>{
+          'type': 'run',
+          'isRunning': true,
+          'runningThreads': <String, String>{'A': 'rA'},
+        },
+      });
+      transport.emitNotification('state/changed', <String, Object?>{
+        'section': <String, Object?>{
+          'type': 'offers',
+          'offers': const <String, Object?>{},
+          'pictures': <String, Object?>{
+            'rA': <String, Object?>{
+              'reference': 'blob://sha256:thread-a-pic',
+              'prompt': 'Thread A Picture',
+            },
+          },
+        },
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(store.state.activeOfferPictures.map((GeneratedPicture p) => p.prompt), <String>['Thread A Picture']);
+
+      // 2. Switch focus to idle thread B while A remains running.
+      expect(await store.selectThread('B'), isTrue);
+      expect(store.state.activeThreadId, 'B');
+      expect(store.state.activeOfferPictures, isEmpty);
+
+      // 3. Receive SDK focus-switch completion turn/completed(B, rA)!
+      transport.emitNotification('turn/completed', <String, Object?>{
+        'threadId': 'B',
+        'requestId': 'rA',
+        'result': <String, Object?>{'outcome': 'COMPLETED'},
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // B MUST NOT gain ownership or display A's picture; A remains owner and still running!
+      expect(store.state.activeOfferPictures, isEmpty);
+      expect(store.state.requestOwners['rA'], 'A');
+      expect(store.state.conflictedRequestIds, isNot(contains('rA')));
+      expect(store.state.runningThreads['A'], 'rA');
+
+      // 4. Switch back to A -> ONLY A displays the picture!
+      expect(await store.selectThread('A'), isTrue);
+      expect(store.state.activeOfferPictures.map((GeneratedPicture p) => p.prompt), <String>['Thread A Picture']);
+      store.dispose();
     });
   });
 

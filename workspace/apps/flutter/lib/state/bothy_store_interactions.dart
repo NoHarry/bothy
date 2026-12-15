@@ -58,7 +58,8 @@ extension BothyStoreInteractions on BothyStore {
         await handle.responder.respondResult(
           <String, Object?>{'decision': decision.wire},
         );
-        if (identical(_approvalHandles[pendingId], handle)) {
+        if (handle.responder.isSettled &&
+            identical(_approvalHandles[pendingId], handle)) {
           _approvalHandles.remove(pendingId);
         }
         if (!_disposed && generation == _connectGeneration) {
@@ -89,14 +90,16 @@ extension BothyStoreInteractions on BothyStore {
       if (handle != null &&
           handle.generation == generation &&
           !handle.responder.isSettled) {
-        await _settleReverseHandle(
-          pendingId,
-          handle,
+        await _settleOrRecoverReverseResponder(
+          generation: generation,
+          responder: handle.responder,
           code: JsonRpcErrorCodes.notInitialized,
           message: 'Resolved via approval/respond fallback.',
+          pendingId: pendingId,
+          handle: handle,
         );
       }
-      if (!_disposed && generation == _connectGeneration) {
+      if (!_disposed && generation == _connectGeneration && _state.connected) {
         _startApprovalRecoveryTimer(generation, pendingId, approval.threadId);
         return true;
       }
@@ -169,23 +172,23 @@ extension BothyStoreInteractions on BothyStore {
   ) {
     if (_disposed || generation != _connectGeneration) {
       unawaited(
-        responder
-            .respondError(
-              JsonRpcErrorCodes.rejected,
-              'Stale connection generation.',
-            )
-            .catchError((Object _) {}),
+        _settleOrRecoverReverseResponder(
+          generation: generation,
+          responder: responder,
+          code: JsonRpcErrorCodes.rejected,
+          message: 'Stale connection generation.',
+        ),
       );
       return;
     }
     if (_state.isApprovalTerminal(request.pendingId)) {
       unawaited(
-        responder
-            .respondError(
-              JsonRpcErrorCodes.rejected,
-              'Approval already resolved.',
-            )
-            .catchError((Object _) {}),
+        _settleOrRecoverReverseResponder(
+          generation: generation,
+          responder: responder,
+          code: JsonRpcErrorCodes.rejected,
+          message: 'Approval already resolved.',
+        ),
       );
       return;
     }
@@ -194,25 +197,25 @@ extension BothyStoreInteractions on BothyStore {
         request.threadId != _state.activeThreadId &&
         !_state.followedThreads.containsKey(request.threadId)) {
       unawaited(
-        responder
-            .respondError(
-              JsonRpcErrorCodes.rejected,
-              'Approval thread is not active.',
-            )
-            .catchError((Object _) {}),
+        _settleOrRecoverReverseResponder(
+          generation: generation,
+          responder: responder,
+          code: JsonRpcErrorCodes.rejected,
+          message: 'Approval thread is not active.',
+        ),
       );
       return;
     }
 
-    final previous = _approvalHandles.remove(request.pendingId);
+    final previous = _approvalHandles[request.pendingId];
     if (previous != null && !previous.responder.isSettled) {
       unawaited(
-        previous.responder
-            .respondError(
-              JsonRpcErrorCodes.rejected,
-              'Superseded by newer approval request.',
-            )
-            .catchError((Object _) {}),
+        _settleOrRecoverReverseResponder(
+          generation: previous.generation,
+          responder: previous.responder,
+          code: JsonRpcErrorCodes.rejected,
+          message: 'Superseded by newer approval request.',
+        ),
       );
     }
     _approvalHandles[request.pendingId] = _PendingReverseApproval(
@@ -223,27 +226,64 @@ extension BothyStoreInteractions on BothyStore {
 
     final nextReverse = Map<String, ApprovalRequest>.from(_state.reverseApprovals)
       ..[request.pendingId] = request;
+    final nextSuspended = Set<String>.from(_state.suspendedApprovalIds)
+      ..remove(request.pendingId);
     final nextDismissed = Set<String>.from(_state.dismissedApprovalIds)
       ..remove(request.pendingId);
     _state = _state.copyWith(
       reverseApprovals: nextReverse,
+      suspendedApprovalIds: nextSuspended,
       dismissedApprovalIds: nextDismissed,
     );
+    _bumpApprovalRevision();
     _notifyNow();
   }
 
-  Future<void> _settleReverseHandle(
-    String pendingId,
-    _PendingReverseApproval handle, {
+  /// Attempts bounded delivery of a terminal reverse-RPC error response.
+  ///
+  /// Retains any tracked handle in `_approvalHandles` until `isSettled == true`
+  /// or the connection closes. If delivery fails unrecoverably while the peer
+  /// remains open, triggers a controlled transport close so no waiter can ever
+  /// be orphaned on a live connection.
+  Future<void> _settleOrRecoverReverseResponder({
+    required int generation,
+    required ReverseRpcResponder responder,
     required int code,
     required String message,
+    String? pendingId,
+    _PendingReverseApproval? handle,
   }) async {
+    const maxAttempts = 2;
     try {
-      await handle.responder.respondError(code, message);
-    } catch (_) {
-      // Best-effort settlement; if transport closed responder is settled too.
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        if (responder.isSettled) return;
+        try {
+          await responder.respondError(code, message);
+          return;
+        } catch (_) {
+          if (responder.isSettled) return;
+          if (attempt + 1 < maxAttempts) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        }
+      }
+      if (!responder.isSettled &&
+          !_disposed &&
+          generation == _connectGeneration) {
+        final client = _client;
+        if (client != null && !client.isClosed) {
+          _lastActionError =
+              'Reverse approval response delivery failed; closing connection to recover.';
+          await _closeSpecificClient(client);
+        }
+      }
     } finally {
-      if (handle.responder.isSettled &&
+      if (handle != null) {
+        handle.terminalSettlementInProgress = false;
+      }
+      if (pendingId != null &&
+          handle != null &&
+          handle.responder.isSettled &&
           identical(_approvalHandles[pendingId], handle)) {
         _approvalHandles.remove(pendingId);
       }
@@ -253,15 +293,21 @@ extension BothyStoreInteractions on BothyStore {
   void _reconcileApprovalHandlesWithState() {
     for (final pendingId in _approvalHandles.keys.toList()) {
       if (!_state.reverseApprovals.containsKey(pendingId)) {
-        final existing = _approvalHandles.remove(pendingId);
-        if (existing != null && !existing.responder.isSettled) {
+        final existing = _approvalHandles[pendingId];
+        if (existing == null) continue;
+        if (existing.responder.isSettled) {
+          _approvalHandles.remove(pendingId);
+        } else if (!existing.terminalSettlementInProgress) {
+          existing.terminalSettlementInProgress = true;
           unawaited(
-            existing.responder
-                .respondError(
-                  JsonRpcErrorCodes.rejected,
-                  'Approval already resolved.',
-                )
-                .catchError((Object _) {}),
+            _settleOrRecoverReverseResponder(
+              generation: existing.generation,
+              responder: existing.responder,
+              code: JsonRpcErrorCodes.rejected,
+              message: 'Approval already resolved.',
+              pendingId: pendingId,
+              handle: existing,
+            ),
           );
         }
       }
@@ -309,10 +355,24 @@ extension BothyStoreInteractions on BothyStore {
     }
     final client = _client;
     if (client != null && threadId.isNotEmpty) {
+      final epochBefore = _selectionEpoch;
+      final transcriptRevBefore = _threadTranscriptRevision[threadId] ?? 0;
+      final approvalRevBefore = _approvalRevision;
+      final knownPendingIdsAtStart = _knownPendingApprovalIdsForThread(threadId);
       try {
         final snapshot = await client.readThread(threadId);
         if (_disposed || generation != _connectGeneration) return;
-        _state = _state.reconcileSnapshotApprovals(snapshot);
+        final allowAbsence = epochBefore == _selectionEpoch &&
+            (_threadTranscriptRevision[threadId] ?? 0) == transcriptRevBefore &&
+            _approvalRevision == approvalRevBefore &&
+            !snapshot.hasOlder;
+        _state = _state.reconcileSnapshotApprovals(
+          snapshot,
+          updateTranscript: false,
+          allowAbsenceInference: allowAbsence,
+          knownPendingIdsAtStart: knownPendingIdsAtStart,
+          targetPendingId: pendingId,
+        );
         _reconcileApprovalHandlesWithState();
       } catch (_) {
         if (_disposed || generation != _connectGeneration) return;

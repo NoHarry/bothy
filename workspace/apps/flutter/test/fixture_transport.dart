@@ -254,3 +254,67 @@ Map<String, Object?> sampleInitializeResult({
     },
   };
 }
+
+/// Concise transcript `toolCall` row builder for approval and transcript tests.
+Map<String, Object?> toolCallItemJson({
+  required int id,
+  required String toolName,
+  String? turnId = 'turn-1',
+  String? argumentsJson,
+  String status = 'RUNNING',
+  int startedAt = 1000,
+  int? finishedAt,
+}) =>
+    <String, Object?>{
+      'type': 'toolCall',
+      'id': id,
+      'turnId': ?turnId,
+      'toolName': toolName,
+      'argumentsJson': ?argumentsJson,
+      'status': status,
+      'startedAt': startedAt,
+      'finishedAt': ?finishedAt,
+    };
+
+/// Concise transcript `approval` row builder for approval lifecycle tests.
+Map<String, Object?> approvalItemJson({
+  required int id,
+  required String pendingId,
+  String? turnId = 'turn-1',
+  String domain = 'files',
+  String mode = 'ASK_EVERY_TIME',
+  String status = 'PENDING',
+  int createdAt = 1001,
+}) =>
+    <String, Object?>{
+      'type': 'approval',
+      'id': id,
+      'turnId': ?turnId,
+      'pendingId': pendingId,
+      'domain': domain,
+      'mode': mode,
+      'status': status,
+      'createdAt': createdAt,
+    };
+
+/// Concise reverse RPC `approval/request` params builder for tests.
+Map<String, Object?> reverseApprovalParams({
+  required String pendingId,
+  String threadId = 't1',
+  int itemId = 10,
+  String domain = 'files',
+  String mode = 'ASK_EVERY_TIME',
+  String toolName = '',
+  String? argumentsJson,
+  bool alwaysAsk = false,
+}) =>
+    <String, Object?>{
+      'threadId': threadId,
+      'itemId': itemId,
+      'pendingId': pendingId,
+      'domain': domain,
+      'mode': mode,
+      if (toolName.isNotEmpty) 'toolName': toolName,
+      'argumentsJson': ?argumentsJson,
+      if (alwaysAsk) 'alwaysAsk': true,
+    };

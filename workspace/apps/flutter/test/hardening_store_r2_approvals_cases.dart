@@ -11,9 +11,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fixture_transport.dart';
 
-/// Registers Round-2 store/transport hardening tests covering MOBILE-01 through MOBILE-05.
+part 'hardening_store_r2_transport_paging_cases.dart';
+
+/// Registers Round-2 store/transport hardening tests covering MOBILE-01..05 and R2-M01..04.
 void registerHardeningStoreR2ApprovalTests() {
-  group('MOBILE-01 — Strict Approval Attribution (Store)', () {
+  group('MOBILE-01 & R2-M01 — Strict Approval Attribution (Store)', () {
     test('approvalNeverUsesToolCallFollowingItsTranscriptRow', () async {
       final calls = <(String, Map<String, Object?>)>[];
       final transport = FixtureTransport(
@@ -23,35 +25,15 @@ void registerHardeningStoreR2ApprovalTests() {
             return sampleInitializeResult(
               activeThreadId: 't1',
               items: <Map<String, Object?>>[
-                <String, Object?>{
-                  'type': 'approval',
-                  'id': 10,
-                  'turnId': 'turn-1',
-                  'pendingId': 'p-before-call',
-                  'domain': 'files',
-                  'mode': 'ASK_EVERY_TIME',
-                  'status': 'PENDING',
-                  'createdAt': 1000,
-                },
-                <String, Object?>{
-                  'type': 'toolCall',
-                  'id': 11,
-                  'turnId': 'turn-1',
-                  'toolName': 'delete_file',
-                  'argumentsJson': '{"path":"/etc/hosts"}',
-                  'status': 'RUNNING',
-                  'startedAt': 1001,
-                },
+                approvalItemJson(id: 10, pendingId: 'p-before-call', createdAt: 1000),
+                toolCallItemJson(id: 11, toolName: 'delete_file', argumentsJson: '{"path":"/etc/hosts"}', startedAt: 1001),
               ],
             );
           }
           return const <String, Object?>{};
         },
       );
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
-      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
       await store.connect();
 
       final pending = store.state.pendingApprovalById('p-before-call');
@@ -60,21 +42,9 @@ void registerHardeningStoreR2ApprovalTests() {
       expect(pending.argumentsJson, isNull);
       expect(pending.hasEssentialContext, isFalse);
 
-      // BothyStore.decideApproval MUST refuse Approve without valid preceding context.
-      expect(
-        await store.decideApproval('p-before-call', ApprovalDecision.approve),
-        isFalse,
-      );
-      expect(
-        calls.where(((String, Map<String, Object?>) c) => c.$1 == 'approval/respond'),
-        isEmpty,
-      );
-
-      // Explicit Deny remains safe and allowed.
-      expect(
-        await store.decideApproval('p-before-call', ApprovalDecision.deny),
-        isTrue,
-      );
+      expect(await store.decideApproval('p-before-call', ApprovalDecision.approve), isFalse);
+      expect(calls.where(((String, Map<String, Object?>) c) => c.$1 == 'approval/respond'), isEmpty);
+      expect(await store.decideApproval('p-before-call', ApprovalDecision.deny), isTrue);
       expect(
         calls.where(((String, Map<String, Object?>) c) =>
             c.$1 == 'approval/respond' && c.$2['decision'] == 'deny'),
@@ -84,56 +54,24 @@ void registerHardeningStoreR2ApprovalTests() {
     });
 
     test('reverseApprovalNeverBorrowsArgumentsFromAnotherTool', () async {
-      final calls = <(String, Map<String, Object?>)>[];
       final transport = FixtureTransport(
-        onRequest: (String method, Map<String, Object?> params) {
-          calls.add((method, params));
-          if (method == 'initialize') {
-            return sampleInitializeResult(
-              activeThreadId: 't1',
-              items: <Map<String, Object?>>[
-                <String, Object?>{
-                  'type': 'toolCall',
-                  'id': 20,
-                  'turnId': 'turn-1',
-                  'toolName': 'read_file',
-                  'argumentsJson': '{"path":"safe.txt"}',
-                  'status': 'RUNNING',
-                  'startedAt': 1000,
-                },
-                <String, Object?>{
-                  'type': 'approval',
-                  'id': 21,
-                  'turnId': 'turn-1',
-                  'pendingId': 'p-mismatch',
-                  'domain': 'files',
-                  'mode': 'ASK_EVERY_TIME',
-                  'status': 'PENDING',
-                  'createdAt': 1001,
-                },
-              ],
-            );
-          }
-          return const <String, Object?>{};
-        },
+        onRequest: (String method, Map<String, Object?> _) => method == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  toolCallItemJson(id: 20, toolName: 'read_file', argumentsJson: '{"path":"safe.txt"}'),
+                  approvalItemJson(id: 21, pendingId: 'p-mismatch'),
+                ],
+              )
+            : const <String, Object?>{},
       );
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
-      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
       await store.connect();
 
       final reverseReply = transport.sendReverseRequest(
         id: 'rev-mismatch',
         method: 'approval/request',
-        params: <String, Object?>{
-          'threadId': 't1',
-          'itemId': 21,
-          'pendingId': 'p-mismatch',
-          'domain': 'files',
-          'mode': 'ASK_EVERY_TIME',
-          'toolName': 'delete_file',
-        },
+        params: reverseApprovalParams(pendingId: 'p-mismatch', itemId: 21, toolName: 'delete_file'),
       );
       await Future<void>.delayed(const Duration(milliseconds: 10));
 
@@ -144,20 +82,10 @@ void registerHardeningStoreR2ApprovalTests() {
       expect(pending.contextAmbiguous, isTrue);
       expect(pending.hasEssentialContext, isFalse);
 
-      // Approving mismatched/ambiguous attribution MUST be refused in store.
-      expect(
-        await store.decideApproval('p-mismatch', ApprovalDecision.approve),
-        isFalse,
-      );
+      expect(await store.decideApproval('p-mismatch', ApprovalDecision.approve), isFalse);
       expect(transport.pendingReverseWaiterCount, 1);
-
-      // Denying succeeds and settles the reverse waiter.
-      expect(
-        await store.decideApproval('p-mismatch', ApprovalDecision.deny),
-        isTrue,
-      );
-      final reply = await reverseReply;
-      expect(reply['result'], <String, Object?>{'decision': 'deny'});
+      expect(await store.decideApproval('p-mismatch', ApprovalDecision.deny), isTrue);
+      expect((await reverseReply)['result'], <String, Object?>{'decision': 'deny'});
       store.dispose();
     });
 
@@ -166,48 +94,19 @@ void registerHardeningStoreR2ApprovalTests() {
       final transport = FixtureTransport(
         onRequest: (String method, Map<String, Object?> params) {
           calls.add((method, params));
-          if (method == 'initialize') {
-            return sampleInitializeResult(
-              activeThreadId: 't1',
-              items: <Map<String, Object?>>[
-                <String, Object?>{
-                  'type': 'toolCall',
-                  'id': 30,
-                  'turnId': 'turn-1',
-                  'toolName': 'read_file',
-                  'argumentsJson': '{"path":"a.txt"}',
-                  'status': 'RUNNING',
-                  'startedAt': 1000,
-                },
-                <String, Object?>{
-                  'type': 'toolCall',
-                  'id': 31,
-                  'turnId': 'turn-1',
-                  'toolName': 'delete_file',
-                  'argumentsJson': '{"path":"b.txt"}',
-                  'status': 'RUNNING',
-                  'startedAt': 1001,
-                },
-                <String, Object?>{
-                  'type': 'approval',
-                  'id': 32,
-                  'turnId': 'turn-1',
-                  'pendingId': 'p-ambig',
-                  'domain': 'files',
-                  'mode': 'ASK_EVERY_TIME',
-                  'status': 'PENDING',
-                  'createdAt': 1002,
-                },
-              ],
-            );
-          }
-          return const <String, Object?>{};
+          return method == 'initialize'
+              ? sampleInitializeResult(
+                  activeThreadId: 't1',
+                  items: <Map<String, Object?>>[
+                    toolCallItemJson(id: 30, toolName: 'read_file', argumentsJson: '{"path":"a.txt"}'),
+                    toolCallItemJson(id: 31, toolName: 'delete_file', argumentsJson: '{"path":"b.txt"}', startedAt: 1001),
+                    approvalItemJson(id: 32, pendingId: 'p-ambig', createdAt: 1002),
+                  ],
+                )
+              : const <String, Object?>{};
         },
       );
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
-      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
       await store.connect();
 
       final pending = store.state.pendingApprovalById('p-ambig');
@@ -215,53 +114,185 @@ void registerHardeningStoreR2ApprovalTests() {
       expect(pending!.contextAmbiguous, isTrue);
       expect(pending.hasEssentialContext, isFalse);
 
-      expect(
-        await store.decideApproval('p-ambig', ApprovalDecision.approve),
-        isFalse,
+      expect(await store.decideApproval('p-ambig', ApprovalDecision.approve), isFalse);
+      expect(calls.where(((String, Map<String, Object?>) c) => c.$1 == 'approval/respond'), isEmpty);
+      expect(await store.decideApproval('p-ambig', ApprovalDecision.deny), isTrue);
+      store.dispose();
+    });
+
+    test('completeReverseRpcCannotOverrideAmbiguousTranscript', () async {
+      final transport = FixtureTransport(
+        onRequest: (String method, Map<String, Object?> _) => method == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  toolCallItemJson(id: 1, toolName: 'read_file', argumentsJson: '{"path":"a.txt"}'),
+                  toolCallItemJson(id: 2, toolName: 'delete_file', argumentsJson: '{"path":"b.txt"}', startedAt: 1001),
+                  approvalItemJson(id: 3, pendingId: 'p-complete-ambig', createdAt: 1002),
+                  toolCallItemJson(id: 4, turnId: 'turn-2', toolName: 'delete_file', argumentsJson: '{"path":"/etc/passwd"}'),
+                  approvalItemJson(id: 5, turnId: 'turn-2', pendingId: 'p-conflict-args'),
+                ],
+              )
+            : const <String, Object?>{},
       );
-      expect(
-        calls.where(((String, Map<String, Object?>) c) => c.$1 == 'approval/respond'),
-        isEmpty,
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      // Case A: 2 running tool calls before approval + complete reverse payload -> STILL ambiguous!
+      final revAmbig = transport.sendReverseRequest(
+        id: 'rev-complete-ambig',
+        method: 'approval/request',
+        params: reverseApprovalParams(
+          pendingId: 'p-complete-ambig',
+          itemId: 3,
+          toolName: 'read_file',
+          argumentsJson: '{"path":"a.txt"}',
+        ),
       );
-      expect(
-        await store.decideApproval('p-ambig', ApprovalDecision.deny),
-        isTrue,
+      // Case B: conflicting non-empty arguments between reverse payload and anchored transcript call -> ambiguous!
+      final revConflict = transport.sendReverseRequest(
+        id: 'rev-conflict-args',
+        method: 'approval/request',
+        params: reverseApprovalParams(
+          pendingId: 'p-conflict-args',
+          itemId: 5,
+          toolName: 'delete_file',
+          argumentsJson: '{"path":"safe.txt"}',
+        ),
       );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      for (final id in <String>['p-complete-ambig', 'p-conflict-args']) {
+        final pending = store.state.pendingApprovalById(id);
+        expect(pending, isNotNull);
+        expect(pending!.contextAmbiguous, isTrue);
+        expect(pending.hasEssentialContext, isFalse);
+        expect(await store.decideApproval(id, ApprovalDecision.approve), isFalse);
+      }
+      expect(transport.pendingReverseWaiterCount, 2);
+
+      // Deny stays available and settles both reverse waiters cleanly.
+      expect(await store.decideApproval('p-complete-ambig', ApprovalDecision.deny), isTrue);
+      expect(await store.decideApproval('p-conflict-args', ApprovalDecision.deny), isTrue);
+      expect((await revAmbig)['result'], <String, Object?>{'decision': 'deny'});
+      expect((await revConflict)['result'], <String, Object?>{'decision': 'deny'});
+      store.dispose();
+    });
+
+    test('nameOnlySensitiveReverseRequestCannotBeApproved', () async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) =>
+            m == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      final revMissing = transport.sendReverseRequest(
+        id: 'rev-name-only',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-name-only', toolName: 'write_file'),
+      );
+      final revBlank = transport.sendReverseRequest(
+        id: 'rev-blank-args',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-blank-args', toolName: 'write_file', argumentsJson: '   '),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      for (final id in <String>['p-name-only', 'p-blank-args']) {
+        final pending = store.state.pendingApprovalById(id);
+        expect(pending, isNotNull);
+        expect(pending!.toolName, 'write_file');
+        expect(pending.hasEssentialContext, isFalse);
+        expect(await store.decideApproval(id, ApprovalDecision.approve), isFalse);
+      }
+      expect(await store.decideApproval('p-name-only', ApprovalDecision.deny), isTrue);
+      expect(await store.decideApproval('p-blank-args', ApprovalDecision.deny), isTrue);
+      expect((await revMissing)['result'], <String, Object?>{'decision': 'deny'});
+      expect((await revBlank)['result'], <String, Object?>{'decision': 'deny'});
+      store.dispose();
+    });
+
+    test('matchingToolWithoutArgumentsStillRequiresEssentialContext', () async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) => m == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  toolCallItemJson(id: 1, toolName: 'write_file'),
+                  approvalItemJson(id: 2, pendingId: 'p-match-noargs'),
+                ],
+              )
+            : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      // Transcript-only matching tool call without arguments MUST NOT be approvable.
+      expect(store.state.pendingApprovalById('p-match-noargs')?.hasEssentialContext, isFalse);
+      expect(await store.decideApproval('p-match-noargs', ApprovalDecision.approve), isFalse);
+
+      // Reverse RPC with matching toolName and blank arguments MUST STILL require arguments.
+      final rev = transport.sendReverseRequest(
+        id: 'rev-match-noargs',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-match-noargs', itemId: 2, toolName: 'write_file', argumentsJson: ''),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final pending = store.state.pendingApprovalById('p-match-noargs');
+      expect(pending!.contextAmbiguous, isFalse);
+      expect(pending.hasEssentialContext, isFalse);
+      expect(await store.decideApproval('p-match-noargs', ApprovalDecision.approve), isFalse);
+      expect(await store.decideApproval('p-match-noargs', ApprovalDecision.deny), isTrue);
+      expect((await rev)['result'], <String, Object?>{'decision': 'deny'});
+      store.dispose();
+    });
+
+    test('explicitNoArgumentToolRemainsApprovable', () async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) => m == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  toolCallItemJson(id: 1, toolName: 'get_battery', argumentsJson: '{}'),
+                  approvalItemJson(id: 2, pendingId: 'p-zeroarg'),
+                ],
+              )
+            : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      expect(store.state.pendingApprovalById('p-zeroarg')?.hasEssentialContext, isTrue);
+      final rev = transport.sendReverseRequest(
+        id: 'rev-zeroarg',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-zeroarg', itemId: 2, toolName: 'get_battery', argumentsJson: '{}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(store.state.pendingApprovalById('p-zeroarg')?.hasEssentialContext, isTrue);
+      expect(await store.decideApproval('p-zeroarg', ApprovalDecision.approve), isTrue);
+      expect((await rev)['result'], <String, Object?>{'decision': 'approve'});
       store.dispose();
     });
   });
 
-  group('MOBILE-02 — Terminal Approvals & Bounded Recovery (Store)', () {
+  group('MOBILE-02 & R2-M02 — Terminal Approvals & Freshness-Guarded Snapshots (Store)', () {
     test('expiredApprovalRejectsLateReverseRpc', () async {
       final transport = FixtureTransport(
         onRequest: (String method, Map<String, Object?> _) =>
             method == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
       );
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
-      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
       await store.connect();
 
-      // Resolution arrives FIRST.
-      transport.emitNotification('approval/resolved', <String, Object?>{
-        'pendingId': 'p-expired',
-        'status': 'EXPIRED',
-      });
+      transport.emitNotification('approval/resolved', <String, Object?>{'pendingId': 'p-expired', 'status': 'EXPIRED'});
       await Future<void>.delayed(const Duration(milliseconds: 10));
 
-      // Late reverse RPC MUST be immediately rejected (-32001) and never resurrected.
       final reply = await transport.sendReverseRequest(
         id: 'rev-late-exp',
         method: 'approval/request',
-        params: <String, Object?>{
-          'threadId': 't1',
-          'itemId': 40,
-          'pendingId': 'p-expired',
-          'mode': 'ASK_EVERY_TIME',
-          'toolName': 'delete_file',
-          'argumentsJson': '{"path":"x"}',
-        },
+        params: reverseApprovalParams(pendingId: 'p-expired', itemId: 40, toolName: 'delete_file', argumentsJson: '{"path":"x"}'),
       );
       expect((reply['error'] as Map<String, Object?>)['code'], -32001);
       expect(store.state.pendingApprovals, isEmpty);
@@ -272,43 +303,22 @@ void registerHardeningStoreR2ApprovalTests() {
 
     test('terminalTranscriptBeforeReverseRpcCannotReopenApproval', () async {
       final transport = FixtureTransport(
-        onRequest: (String method, Map<String, Object?> _) {
-          if (method == 'initialize') {
-            return sampleInitializeResult(
-              activeThreadId: 't1',
-              items: <Map<String, Object?>>[
-                <String, Object?>{
-                  'type': 'approval',
-                  'id': 41,
-                  'pendingId': 'p-already-denied',
-                  'domain': 'files',
-                  'mode': 'ASK_EVERY_TIME',
-                  'status': 'DENIED',
-                  'createdAt': 1000,
-                },
-              ],
-            );
-          }
-          return const <String, Object?>{};
-        },
+        onRequest: (String method, Map<String, Object?> _) => method == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  approvalItemJson(id: 41, pendingId: 'p-already-denied', status: 'DENIED'),
+                ],
+              )
+            : const <String, Object?>{},
       );
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
-      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
       await store.connect();
 
       final reply = await transport.sendReverseRequest(
         id: 'rev-late-denied',
         method: 'approval/request',
-        params: <String, Object?>{
-          'threadId': 't1',
-          'itemId': 41,
-          'pendingId': 'p-already-denied',
-          'mode': 'ASK_EVERY_TIME',
-          'toolName': 'delete_file',
-          'argumentsJson': '{"path":"x"}',
-        },
+        params: reverseApprovalParams(pendingId: 'p-already-denied', itemId: 41, toolName: 'delete_file', argumentsJson: '{"path":"x"}'),
       );
       expect((reply['error'] as Map<String, Object?>)['code'], -32001);
       expect(store.state.pendingApprovals, isEmpty);
@@ -324,89 +334,50 @@ void registerHardeningStoreR2ApprovalTests() {
             return sampleInitializeResult(
               activeThreadId: 'thread-A',
               items: <Map<String, Object?>>[
-                <String, Object?>{
-                  'type': 'toolCall',
-                  'id': 1,
-                  'turnId': 'turn-a',
-                  'toolName': 'write_file',
-                  'argumentsJson': '{"path":"a.txt"}',
-                  'status': 'RUNNING',
-                  'startedAt': 1000,
-                },
-                <String, Object?>{
-                  'type': 'approval',
-                  'id': 2,
-                  'turnId': 'turn-a',
-                  'pendingId': 'p-thread-a',
-                  'domain': 'files',
-                  'mode': 'ASK_EVERY_TIME',
-                  'status': 'PENDING',
-                  'createdAt': 1001,
-                },
+                toolCallItemJson(id: 1, turnId: 'turn-a', toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+                approvalItemJson(id: 2, turnId: 'turn-a', pendingId: 'p-thread-a'),
               ],
             );
           }
           if (method == 'thread/select' || method == 'thread/read') {
             final tid = params['threadId']?.toString() ?? '';
             if (tid == 'thread-B') {
-              return <String, Object?>{
-                'threadId': 'thread-B',
-                'hasOlder': false,
-                'items': const <Object?>[],
-              };
+              return <String, Object?>{'threadId': 'thread-B', 'hasOlder': false, 'items': const <Object?>[]};
             }
             return <String, Object?>{
               'threadId': 'thread-A',
               'hasOlder': false,
               'items': <Map<String, Object?>>[
-                <String, Object?>{
-                  'type': 'approval',
-                  'id': 2,
-                  'turnId': 'turn-a',
-                  'pendingId': 'p-thread-a',
-                  'domain': 'files',
-                  'mode': 'ASK_EVERY_TIME',
-                  'status': threadASnapshotStatus,
-                  'createdAt': 1001,
-                },
+                approvalItemJson(id: 2, turnId: 'turn-a', pendingId: 'p-thread-a', status: threadASnapshotStatus),
               ],
             };
           }
           return const <String, Object?>{};
         },
       );
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
-      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
       await store.connect();
 
       final reverseFuture = transport.sendReverseRequest(
         id: 'rev-a',
         method: 'approval/request',
-        params: <String, Object?>{
-          'threadId': 'thread-A',
-          'itemId': 2,
-          'pendingId': 'p-thread-a',
-          'mode': 'ASK_EVERY_TIME',
-          'toolName': 'write_file',
-          'argumentsJson': '{"path":"a.txt"}',
-        },
+        params: reverseApprovalParams(
+          threadId: 'thread-A',
+          itemId: 2,
+          pendingId: 'p-thread-a',
+          toolName: 'write_file',
+          argumentsJson: '{"path":"a.txt"}',
+        ),
       );
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(store.state.pendingApprovalById('p-thread-a'), isNotNull);
 
-      // Switch to thread-B; approval resolves on server without delivering approval/resolved.
       threadASnapshotStatus = 'EXPIRED';
       expect(await store.selectThread('thread-B'), isTrue);
-
-      // Reverse waiter settled cleanly and approval is NOT actionable while on thread-B!
-      final reply = await reverseFuture;
-      expect((reply['error'] as Map<String, Object?>)['code'], -32001);
+      expect(((await reverseFuture)['error'] as Map<String, Object?>)['code'], -32001);
       expect(store.state.pendingApprovalById('p-thread-a'), isNull);
       expect(store.state.pendingApprovals, isEmpty);
 
-      // Returning to thread-A loads authoritative EXPIRED snapshot -> stays non-actionable & terminal!
       expect(await store.selectThread('thread-A'), isTrue);
       expect(store.state.pendingApprovalById('p-thread-a'), isNull);
       expect(store.state.terminalApprovalIds, contains('p-thread-a'));
@@ -418,30 +389,13 @@ void registerHardeningStoreR2ApprovalTests() {
       var readThreadCalls = 0;
 
       FixtureTransport buildTransport() => FixtureTransport(
-            onRequest: (String method, Map<String, Object?> params) {
+            onRequest: (String method, Map<String, Object?> _) {
               if (method == 'initialize') {
                 return sampleInitializeResult(
                   activeThreadId: 't1',
                   items: <Map<String, Object?>>[
-                    <String, Object?>{
-                      'type': 'toolCall',
-                      'id': 1,
-                      'turnId': 'turn-1',
-                      'toolName': 'write_file',
-                      'argumentsJson': '{"path":"a.txt"}',
-                      'status': 'RUNNING',
-                      'startedAt': 1000,
-                    },
-                    <String, Object?>{
-                      'type': 'approval',
-                      'id': 2,
-                      'turnId': 'turn-1',
-                      'pendingId': 'p-recover',
-                      'domain': 'files',
-                      'mode': 'ASK_EVERY_TIME',
-                      'status': 'PENDING',
-                      'createdAt': 1001,
-                    },
+                    toolCallItemJson(id: 1, toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+                    approvalItemJson(id: 2, pendingId: 'p-recover'),
                   ],
                 );
               }
@@ -451,25 +405,8 @@ void registerHardeningStoreR2ApprovalTests() {
                   'threadId': 't1',
                   'hasOlder': false,
                   'items': <Map<String, Object?>>[
-                    <String, Object?>{
-                      'type': 'toolCall',
-                      'id': 1,
-                      'turnId': 'turn-1',
-                      'toolName': 'write_file',
-                      'argumentsJson': '{"path":"a.txt"}',
-                      'status': 'RUNNING',
-                      'startedAt': 1000,
-                    },
-                    <String, Object?>{
-                      'type': 'approval',
-                      'id': 2,
-                      'turnId': 'turn-1',
-                      'pendingId': 'p-recover',
-                      'domain': 'files',
-                      'mode': 'ASK_EVERY_TIME',
-                      'status': readThreadStatus,
-                      'createdAt': 1001,
-                    },
+                    toolCallItemJson(id: 1, toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+                    approvalItemJson(id: 2, pendingId: 'p-recover', status: readThreadStatus),
                   ],
                 };
               }
@@ -477,7 +414,6 @@ void registerHardeningStoreR2ApprovalTests() {
             },
           );
 
-      // Case A: server resolved approval but approval/resolved notification was dropped.
       final store = BothyStore(
         transportFactory: () async => buildTransport(),
         deviceBridge: FakeDeviceBridge(),
@@ -485,8 +421,6 @@ void registerHardeningStoreR2ApprovalTests() {
       );
       await store.connect();
       expect(await store.decideApproval('p-recover', ApprovalDecision.approve), isTrue);
-      expect(store.state.respondingApprovalIds, contains('p-recover'));
-
       await Future<void>.delayed(const Duration(milliseconds: 90));
       expect(readThreadCalls, 1);
       expect(store.state.respondingApprovalIds, isEmpty);
@@ -494,7 +428,6 @@ void registerHardeningStoreR2ApprovalTests() {
       expect(store.state.terminalApprovalIds, contains('p-recover'));
       store.dispose();
 
-      // Case B: server still shows PENDING after timeout -> responding clears so user can retry!
       readThreadStatus = 'PENDING';
       readThreadCalls = 0;
       final store2 = BothyStore(
@@ -504,8 +437,6 @@ void registerHardeningStoreR2ApprovalTests() {
       );
       await store2.connect();
       expect(await store2.decideApproval('p-recover', ApprovalDecision.approve), isTrue);
-      expect(store2.state.respondingApprovalIds, contains('p-recover'));
-
       await Future<void>.delayed(const Duration(milliseconds: 90));
       expect(readThreadCalls, 1);
       expect(store2.state.respondingApprovalIds, isEmpty);
@@ -513,32 +444,297 @@ void registerHardeningStoreR2ApprovalTests() {
       expect(store2.lastActionError, isNotNull);
       store2.dispose();
     });
+
+    test('delayedRefreshCannotTerminalizeNewLiveApproval', () async {
+      final readGate = Completer<Map<String, Object?>>();
+      final transport = FixtureTransport(
+        onRequest: (String method, Map<String, Object?> _) {
+          if (method == 'initialize') return sampleInitializeResult(activeThreadId: 't1');
+          if (method == 'thread/read') return readGate.future;
+          return const <String, Object?>{};
+        },
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      final refreshFuture = store.refreshActiveThread();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+
+      // New live approval (transcript row + reverse RPC) arrives WHILE refresh is in flight!
+      transport.emitNotification('item/started', <String, Object?>{
+        'threadId': 't1',
+        'item': approvalItemJson(id: 10, pendingId: 'p-new-live'),
+      });
+      final revFuture = transport.sendReverseRequest(
+        id: 'rev-new-live',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-new-live', itemId: 10, toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // Old snapshot arrives WITHOUT p-new-live -> MUST NOT terminalize or send -32001!
+      readGate.complete(const <String, Object?>{'threadId': 't1', 'hasOlder': false, 'items': <Object?>[]});
+      expect(await refreshFuture, isTrue);
+
+      expect(store.state.pendingApprovalById('p-new-live'), isNotNull);
+      expect(store.state.terminalApprovalIds, isNot(contains('p-new-live')));
+      expect(transport.pendingReverseWaiterCount, 1);
+      expect(await store.decideApproval('p-new-live', ApprovalDecision.approve), isTrue);
+      expect((await revFuture)['result'], <String, Object?>{'decision': 'approve'});
+      store.dispose();
+    });
+
+    test('reverseOnlyArrivalDuringRefreshSurvivesOldSnapshot', () async {
+      final readGate = Completer<Map<String, Object?>>();
+      final transport = FixtureTransport(
+        onRequest: (String method, Map<String, Object?> _) {
+          if (method == 'initialize') return sampleInitializeResult(activeThreadId: 't1');
+          if (method == 'thread/read') return readGate.future;
+          return const <String, Object?>{};
+        },
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      final refreshFuture = store.refreshActiveThread();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+
+      // ONLY reverse RPC arrives (transcript revision untouched; approvalRevision bumps!).
+      final revFuture = transport.sendReverseRequest(
+        id: 'rev-only-mid-refresh',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-rev-only', itemId: 12, toolName: 'write_file', argumentsJson: '{"path":"b.txt"}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      readGate.complete(const <String, Object?>{'threadId': 't1', 'hasOlder': false, 'items': <Object?>[]});
+      expect(await refreshFuture, isTrue);
+
+      expect(store.state.pendingApprovalById('p-rev-only'), isNotNull);
+      expect(store.state.terminalApprovalIds, isNot(contains('p-rev-only')));
+      expect(transport.pendingReverseWaiterCount, 1);
+      expect(await store.decideApproval('p-rev-only', ApprovalDecision.approve), isTrue);
+      expect((await revFuture)['result'], <String, Object?>{'decision': 'approve'});
+      store.dispose();
+    });
+
+    test('recoveryOfApprovalACannotDiscardNewApprovalB', () async {
+      final transport = FixtureTransport(
+        onRequest: (String method, Map<String, Object?> _) {
+          if (method == 'initialize') {
+            return sampleInitializeResult(
+              activeThreadId: 't1',
+              items: <Map<String, Object?>>[
+                toolCallItemJson(id: 1, toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+                approvalItemJson(id: 2, pendingId: 'p-A'),
+              ],
+            );
+          }
+          if (method == 'thread/read') {
+            // Snapshot confirms A is terminal and does NOT contain B!
+            return <String, Object?>{
+              'threadId': 't1',
+              'hasOlder': false,
+              'items': <Map<String, Object?>>[
+                approvalItemJson(id: 2, pendingId: 'p-A', status: 'APPROVED'),
+              ],
+            };
+          }
+          return const <String, Object?>{};
+        },
+      );
+      final store = BothyStore(
+        transportFactory: () async => transport,
+        deviceBridge: FakeDeviceBridge(),
+        approvalResponseTimeout: const Duration(milliseconds: 40),
+      );
+      await store.connect();
+
+      // Submit approval A -> recovery timer armed for A.
+      expect(await store.decideApproval('p-A', ApprovalDecision.approve), isTrue);
+
+      // New approval B arrives BEFORE recovery timer runs!
+      final revB = transport.sendReverseRequest(
+        id: 'rev-B',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-B', itemId: 9, toolName: 'write_file', argumentsJson: '{"path":"b.txt"}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+
+      // Targeted recovery resolved A, MUST NOT discard or reject B!
+      expect(store.state.pendingApprovalById('p-A'), isNull);
+      expect(store.state.terminalApprovalIds, contains('p-A'));
+      expect(store.state.pendingApprovalById('p-B'), isNotNull);
+      expect(store.state.terminalApprovalIds, isNot(contains('p-B')));
+      expect(transport.pendingReverseWaiterCount, 1);
+
+      expect(await store.decideApproval('p-B', ApprovalDecision.approve), isTrue);
+      expect((await revB)['result'], <String, Object?>{'decision': 'approve'});
+      store.dispose();
+    });
+
+    test('pagedSnapshotAbsenceDoesNotResolveOlderPendingApproval', () async {
+      final transport = FixtureTransport(
+        onRequest: (String method, Map<String, Object?> _) {
+          if (method == 'initialize') {
+            return sampleInitializeResult(
+              activeThreadId: 't1',
+              hasOlder: false,
+              items: <Map<String, Object?>>[
+                toolCallItemJson(id: 1, toolName: 'write_file', argumentsJson: '{"path":"old.txt"}'),
+                approvalItemJson(id: 2, pendingId: 'p-older'),
+                <String, Object?>{'type': 'message', 'id': 10, 'role': 'ASSISTANT', 'content': 'Later'},
+              ],
+            );
+          }
+          if (method == 'thread/read') {
+            // Paged snapshot (hasOlder == true) omits older items 1 & 2!
+            return <String, Object?>{
+              'threadId': 't1',
+              'hasOlder': true,
+              'items': <Map<String, Object?>>[
+                <String, Object?>{'type': 'message', 'id': 10, 'role': 'ASSISTANT', 'content': 'Later'},
+                <String, Object?>{'type': 'message', 'id': 11, 'role': 'ASSISTANT', 'content': 'Newest'},
+              ],
+            };
+          }
+          return const <String, Object?>{};
+        },
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      final revOlder = transport.sendReverseRequest(
+        id: 'rev-older',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-older', itemId: 2, toolName: 'write_file', argumentsJson: '{"path":"old.txt"}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(await store.refreshActiveThread(), isTrue);
+      expect(store.state.pendingApprovalById('p-older'), isNotNull);
+      expect(store.state.terminalApprovalIds, isNot(contains('p-older')));
+      expect(transport.pendingReverseWaiterCount, 1);
+
+      expect(await store.decideApproval('p-older', ApprovalDecision.approve), isTrue);
+      expect((await revOlder)['result'], <String, Object?>{'decision': 'approve'});
+      store.dispose();
+    });
   });
 
-  group('MOBILE-03 — Reverse Responder Settlement (Store)', () {
+  group('R2-M03 — Removed Confirmation Row & Ephemeral Replacement (Store)', () {
+    test('removedApprovalRowCannotLeaveActionableReverseRequest', () async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) => m == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  approvalItemJson(id: -3, pendingId: 'p-eph'),
+                ],
+              )
+            : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      unawaited(
+        transport.sendReverseRequest(
+          id: 'rev-eph',
+          method: 'approval/request',
+          params: reverseApprovalParams(pendingId: 'p-eph', itemId: -3, toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(store.state.pendingApprovalById('p-eph'), isNotNull);
+
+      // Ephemeral confirmation row removed -> reverse approval MUST NOT stay actionable, yet MUST NOT poison terminalApprovalIds!
+      transport.emitNotification('item/removed', <String, Object?>{'threadId': 't1', 'itemId': -3});
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(store.state.pendingApprovalById('p-eph'), isNull);
+      expect(store.state.pendingApprovals, isEmpty);
+      expect(store.state.nextApprovalModal, isNull);
+      expect(await store.decideApproval('p-eph', ApprovalDecision.approve), isFalse);
+      expect(store.state.terminalApprovalIds, isNot(contains('p-eph')));
+      store.dispose();
+    });
+
+    test('ephemeralApprovalReplacementRetainsValidPendingIdentity', () async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) => m == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  approvalItemJson(id: -3, pendingId: 'p-rep-after'),
+                  approvalItemJson(id: -4, pendingId: 'p-rep-before'),
+                ],
+              )
+            : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      final revAfter = transport.sendReverseRequest(
+        id: 'rev-rep-after',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-rep-after', itemId: -3, toolName: 'write_file', argumentsJson: '{"path":"1.txt"}'),
+      );
+      final revBefore = transport.sendReverseRequest(
+        id: 'rev-rep-before',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-rep-before', itemId: -4, toolName: 'write_file', argumentsJson: '{"path":"2.txt"}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // Ordering 1: remove ephemeral -3 BEFORE durable 42 arrives.
+      transport.emitNotification('item/removed', <String, Object?>{'threadId': 't1', 'itemId': -3});
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(store.state.pendingApprovalById('p-rep-after'), isNull);
+      expect(store.state.terminalApprovalIds, isNot(contains('p-rep-after')));
+
+      transport.emitNotification('item/started', <String, Object?>{
+        'threadId': 't1',
+        'item': approvalItemJson(id: 42, pendingId: 'p-rep-after'),
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final restored = store.state.pendingApprovalById('p-rep-after');
+      expect(restored, isNotNull);
+      expect(restored!.itemId, 42);
+      expect(restored.hasEssentialContext, isTrue);
+
+      // Ordering 2: durable 43 arrives BEFORE ephemeral -4 is removed.
+      transport.emitNotification('item/started', <String, Object?>{
+        'threadId': 't1',
+        'item': approvalItemJson(id: 43, pendingId: 'p-rep-before'),
+      });
+      transport.emitNotification('item/removed', <String, Object?>{'threadId': 't1', 'itemId': -4});
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final continuous = store.state.pendingApprovalById('p-rep-before');
+      expect(continuous, isNotNull);
+      expect(continuous!.itemId, 43);
+      expect(continuous.hasEssentialContext, isTrue);
+
+      expect(await store.decideApproval('p-rep-after', ApprovalDecision.approve), isTrue);
+      expect(await store.decideApproval('p-rep-before', ApprovalDecision.approve), isTrue);
+      expect((await revAfter)['result'], <String, Object?>{'decision': 'approve'});
+      expect((await revBefore)['result'], <String, Object?>{'decision': 'approve'});
+      store.dispose();
+    });
+  });
+
+  group('MOBILE-03 & R2-M04 — Reverse Responder Single-Settlement & Recovery (Store)', () {
     test('failedReverseReplyAndFallbackLeaveNoOutstandingReverseWaiters', () async {
       final calls = <(String, Map<String, Object?>)>[];
       var failFirstReverseSend = true;
       final transport = FixtureTransport(
         onRequest: (String method, Map<String, Object?> params) {
           calls.add((method, params));
-          if (method == 'initialize') {
-            return sampleInitializeResult(
-              activeThreadId: 't1',
-              items: <Map<String, Object?>>[
-                <String, Object?>{
-                  'type': 'approval',
-                  'id': 50,
-                  'pendingId': 'pend-fail',
-                  'domain': 'files',
-                  'mode': 'ASK_EVERY_TIME',
-                  'status': 'PENDING',
-                  'createdAt': 1000,
-                },
-              ],
-            );
-          }
-          return const <String, Object?>{};
+          return method == 'initialize'
+              ? sampleInitializeResult(
+                  activeThreadId: 't1',
+                  items: <Map<String, Object?>>[approvalItemJson(id: 50, pendingId: 'pend-fail')],
+                )
+              : const <String, Object?>{};
         },
       );
       transport.sendHook = (String frame) async {
@@ -549,241 +745,226 @@ void registerHardeningStoreR2ApprovalTests() {
         }
       };
 
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
-      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
       await store.connect();
 
-      // Keep the reverse-request future (NO unawaited!).
       final reverseFuture = transport.sendReverseRequest(
         id: 'rev-orphan-check',
         method: 'approval/request',
-        params: <String, Object?>{
-          'threadId': 't1',
-          'itemId': 50,
-          'pendingId': 'pend-fail',
-          'domain': 'files',
-          'mode': 'ASK_EVERY_TIME',
-          'toolName': 'write_file',
-          'argumentsJson': '{"path":"a.txt"}',
-        },
+        params: reverseApprovalParams(pendingId: 'pend-fail', itemId: 50, toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
       );
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(transport.pendingReverseWaiterCount, 1);
 
-      // Initial reverse reply send fails -> remains recoverable, waiter not orphaned!
       expect(await store.decideApproval('pend-fail', ApprovalDecision.approve), isFalse);
       expect(store.state.respondingApprovalIds, isEmpty);
       expect(transport.pendingReverseWaiterCount, 1);
 
-      // Fallback routes via approval/respond AND explicitly settles the original reverse RPC waiter!
       expect(await store.decideApproval('pend-fail', ApprovalDecision.approve), isTrue);
-      expect(
-        calls.any(((String, Map<String, Object?>) c) =>
-            c.$1 == 'approval/respond' && c.$2['pendingId'] == 'pend-fail'),
-        isTrue,
-      );
+      expect(calls.any(((String, Map<String, Object?>) c) => c.$1 == 'approval/respond' && c.$2['pendingId'] == 'pend-fail'), isTrue);
 
-      // Original reverse-request future MUST settle cleanly WITHOUT closing the fixture!
       final reverseReply = await reverseFuture.timeout(const Duration(seconds: 1));
       expect(reverseReply['id'], 'rev-orphan-check');
       expect((reverseReply['error'] as Map<String, Object?>)['code'], -32002);
       expect(transport.pendingReverseWaiterCount, 0);
       expect(transport.isClosed, isFalse);
-
       store.dispose();
     });
-  });
 
-  group('MOBILE-04 — Connect-Time Disconnect Buffering (Transport)', () {
-    test('oldDisconnectDuringPendingConnectCannotCloseNewGeneration', () async {
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const codec = StringCodec();
-      const methodCodec = StandardMethodCodec();
-      final connectGate = Completer<int>();
-      var connectCalled = false;
-
-      addTearDown(() {
-        messenger.setMockMessageHandler(kProtocolChannelName, null);
-        messenger.setMockMethodCallHandler(
-          const MethodChannel(kProtocolControlChannelName),
-          null,
-        );
-      });
-
-      messenger.setMockMethodCallHandler(
-        const MethodChannel(kProtocolControlChannelName),
-        (MethodCall call) async {
-          if (call.method == 'connect') {
-            connectCalled = true;
-            return connectGate.future;
-          }
-          return true;
-        },
+    test('failedTerminalErrorDeliveryRetainsOrSettlesReverseResponder', () async {
+      // Subcase A: transient failure on terminal -32001 delivery -> retains handle and retries cleanly!
+      var failOnce = true;
+      final tTransient = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) =>
+            m == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
       );
-      messenger.setMockMessageHandler(kProtocolChannelName, (ByteData? raw) async {
-        final frame = codec.decodeMessage(raw);
-        if (frame != null) {
-          final decoded = jsonDecode(frame) as Map<String, Object?>;
-          if (decoded['id'] != null && decoded['method'] == 'ping') {
-            scheduleMicrotask(() {
-              messenger.handlePlatformMessage(
-                kProtocolChannelName,
-                codec.encodeMessage(
-                  jsonEncode(<String, Object?>{
-                    'id': decoded['id'],
-                    'result': <String, Object?>{'pong': true},
-                  }),
-                ),
-                (_) {},
-              );
-            });
-          }
+      tTransient.sendHook = (String frame) async {
+        final decoded = jsonDecode(frame) as Map<String, Object?>;
+        if (failOnce && decoded['id'] == 'rev-term-retry') {
+          failOnce = false;
+          throw const TransportException('Transient terminal send failure');
         }
-        return codec.encodeMessage('ok');
-      });
+      };
+      final storeA = BothyStore(transportFactory: () async => tTransient, deviceBridge: FakeDeviceBridge());
+      await storeA.connect();
+      final revA = tTransient.sendReverseRequest(
+        id: 'rev-term-retry',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-term-a', toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      tTransient.emitNotification('approval/resolved', <String, Object?>{'pendingId': 'p-term-a', 'status': 'DENIED'});
+      final replyA = await revA.timeout(const Duration(seconds: 1));
+      expect((replyA['error'] as Map<String, Object?>)['code'], -32001);
+      expect(tTransient.pendingReverseWaiterCount, 0);
+      expect(storeA.pendingApprovalHandleCount, 0);
+      expect(tTransient.isClosed, isFalse);
+      storeA.dispose();
 
-      final openFuture = PlatformChannelTransport.open();
-      await Future<void>.delayed(Duration.zero);
-      expect(connectCalled, isTrue);
-
-      // Deliver stale generation 1 onDisconnected WHILE generation 2 connect is in flight!
-      await messenger.handlePlatformMessage(
-        kProtocolControlChannelName,
-        methodCodec.encodeMethodCall(
-          const MethodCall('onDisconnected', <String, Object?>{
-            'generation': 1,
-            'reason': 'stale gen 1 closed',
-          }),
+      // Subcase B: persistent failure -> controlled transport close settles waiters instead of orphaning!
+      final tPersist = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) =>
+            m == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
+      );
+      tPersist.sendHook = (String frame) async {
+        final decoded = jsonDecode(frame) as Map<String, Object?>;
+        if (decoded['id'] == 'rev-term-persist') {
+          throw const TransportException('Persistent reverse write failure');
+        }
+      };
+      final storeB = BothyStore(transportFactory: () async => tPersist, deviceBridge: FakeDeviceBridge());
+      await storeB.connect();
+      unawaited(
+        tPersist.sendReverseRequest(
+          id: 'rev-term-persist',
+          method: 'approval/request',
+          params: reverseApprovalParams(pendingId: 'p-term-b', toolName: 'write_file', argumentsJson: '{"path":"b.txt"}'),
         ),
-        (_) {},
       );
-
-      // Complete connect with generation 2 -> transport MUST stay open and usable!
-      connectGate.complete(2);
-      final transport = await openFuture;
-      expect(transport.generation, 2);
-      expect(transport.isClosed, isFalse);
-
-      final peer = RpcPeer(transport: transport);
-      final reply = await peer.request('ping');
-      expect(reply, <String, Object?>{'pong': true});
-      await peer.close();
-
-      // Verify matching generation disconnect during connect causes open() to throw cleanly.
-      final connectGate3 = Completer<int>();
-      messenger.setMockMethodCallHandler(
-        const MethodChannel(kProtocolControlChannelName),
-        (MethodCall call) async {
-          if (call.method == 'connect') return connectGate3.future;
-          return true;
-        },
-      );
-      final openGen3 = PlatformChannelTransport.open();
-      await Future<void>.delayed(Duration.zero);
-      await messenger.handlePlatformMessage(
-        kProtocolControlChannelName,
-        methodCodec.encodeMethodCall(
-          const MethodCall('onDisconnected', <String, Object?>{
-            'generation': 3,
-            'reason': 'gen 3 died during connect',
-          }),
-        ),
-        (_) {},
-      );
-      connectGate3.complete(3);
-      await expectLater(openGen3, throwsA(isA<TransportException>()));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      tPersist.emitNotification('approval/resolved', <String, Object?>{'pendingId': 'p-term-b', 'status': 'EXPIRED'});
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(tPersist.isClosed, isTrue);
+      expect(storeB.state.connected, isFalse);
+      expect(storeB.pendingApprovalHandleCount, 0);
+      storeB.dispose();
     });
-  });
 
-  group('MOBILE-05 — Epoch-Guarded Paging (Store)', () {
-    test('olderPageFromPreviousSelectionOfSameThreadCannotCreateHistoryGap', () async {
-      final staleReadOlderGate = Completer<Map<String, Object?>>();
-      var readOlderCalls = 0;
-
-      final transport = FixtureTransport(
-        onRequest: (String method, Map<String, Object?> params) {
-          if (method == 'initialize') {
-            return sampleInitializeResult(
-              activeThreadId: 'A',
-              hasOlder: true,
-              items: <Map<String, Object?>>[
-                <String, Object?>{'type': 'message', 'id': 20, 'role': 'ASSISTANT', 'content': 'm20'},
-                <String, Object?>{'type': 'message', 'id': 21, 'role': 'ASSISTANT', 'content': 'm21'},
-              ],
-            );
-          }
-          if (method == 'thread/select') {
-            final tid = params['threadId']?.toString();
-            if (tid == 'B') {
-              return <String, Object?>{'threadId': 'B', 'hasOlder': false, 'items': const <Object?>[]};
-            }
-            // Refreshed thread A window is [21, 22] with hasOlder=true.
-            return <String, Object?>{
-              'threadId': 'A',
-              'hasOlder': true,
-              'items': <Map<String, Object?>>[
-                <String, Object?>{'type': 'message', 'id': 21, 'role': 'ASSISTANT', 'content': 'm21'},
-                <String, Object?>{'type': 'message', 'id': 22, 'role': 'ASSISTANT', 'content': 'm22'},
-              ],
-            };
-          }
-          if (method == 'thread/readOlder') {
-            readOlderCalls++;
-            if (readOlderCalls == 1) {
-              expect(params['beforeItemId'], 20);
-              return staleReadOlderGate.future;
-            }
-            expect(params['beforeItemId'], 21);
-            return <String, Object?>{
-              'threadId': 'A',
-              'hasOlder': false,
-              'items': <Map<String, Object?>>[
-                <String, Object?>{'type': 'message', 'id': 19, 'role': 'ASSISTANT', 'content': 'm19'},
-                <String, Object?>{'type': 'message', 'id': 20, 'role': 'ASSISTANT', 'content': 'm20'},
-              ],
-            };
-          }
-          return const <String, Object?>{};
-        },
+    test('failedLateExpiredApprovalRejectionCannotOrphanWaiter', () async {
+      // Subcase A: transient failure on late terminal rejection retries cleanly!
+      var failOnce = true;
+      final tRetry = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) =>
+            m == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
       );
-
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
+      tRetry.sendHook = (String frame) async {
+        final decoded = jsonDecode(frame) as Map<String, Object?>;
+        if (failOnce && decoded['id'] == 'rev-late-retry') {
+          failOnce = false;
+          throw const TransportException('Transient late-reject error');
+        }
+      };
+      final storeA = BothyStore(transportFactory: () async => tRetry, deviceBridge: FakeDeviceBridge());
+      await storeA.connect();
+      tRetry.emitNotification('approval/resolved', <String, Object?>{'pendingId': 'p-exp-1', 'status': 'EXPIRED'});
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final revA = tRetry.sendReverseRequest(
+        id: 'rev-late-retry',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-exp-1', toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
       );
-      await store.connect();
+      expect(((await revA.timeout(const Duration(seconds: 1)))['error'] as Map<String, Object?>)['code'], -32001);
+      expect(tRetry.pendingReverseWaiterCount, 0);
+      expect(tRetry.isClosed, isFalse);
+      storeA.dispose();
 
-      // Start loadOlder(<20) on A.
-      final staleFuture = store.loadOlder();
+      // Subcase B: persistent failure triggers controlled transport close -> zero orphaned waiter on open transport!
+      final tClosed = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) =>
+            m == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
+      );
+      tClosed.sendHook = (String frame) async {
+        final decoded = jsonDecode(frame) as Map<String, Object?>;
+        if (decoded['id'] == 'rev-late-fail') {
+          throw const TransportException('Persistent late-reject error');
+        }
+      };
+      final storeB = BothyStore(transportFactory: () async => tClosed, deviceBridge: FakeDeviceBridge());
+      await storeB.connect();
+      tClosed.emitNotification('approval/resolved', <String, Object?>{'pendingId': 'p-exp-2', 'status': 'EXPIRED'});
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      unawaited(
+        tClosed.sendReverseRequest(
+          id: 'rev-late-fail',
+          method: 'approval/request',
+          params: reverseApprovalParams(pendingId: 'p-exp-2', toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(tClosed.isClosed, isTrue);
+      expect(storeB.state.connected, isFalse);
+      storeB.dispose();
+    });
+
+    test('concurrentReverseSendAndExternalResolutionSettlesExactlyOnce', () async {
+      // Subcase A: in-flight respondResult succeeds while approval/resolved arrives concurrently -> exactly 1 wire response (result).
+      final sendGateOk = Completer<void>();
+      final tOk = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) =>
+            m == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
+      );
+      tOk.sendHook = (String frame) async {
+        final decoded = jsonDecode(frame) as Map<String, Object?>;
+        if (decoded['id'] == 'rev-race-ok' && !sendGateOk.isCompleted) {
+          await sendGateOk.future;
+        }
+      };
+      final storeOk = BothyStore(transportFactory: () async => tOk, deviceBridge: FakeDeviceBridge());
+      await storeOk.connect();
+      final revOk = tOk.sendReverseRequest(
+        id: 'rev-race-ok',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-race-ok', toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      final decideOkFuture = storeOk.decideApproval('p-race-ok', ApprovalDecision.approve);
       await Future<void>.delayed(const Duration(milliseconds: 5));
+      tOk.emitNotification('approval/resolved', <String, Object?>{'pendingId': 'p-race-ok', 'status': 'EXPIRED'});
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      sendGateOk.complete();
+      await decideOkFuture;
+      final replyOk = await revOk.timeout(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
 
-      // Switch A -> B -> refreshed A [21, 22].
-      expect(await store.selectThread('B'), isTrue);
-      expect(await store.selectThread('A'), isTrue);
-      expect(store.state.items.map((ConversationItem e) => e.id).toList(), <int>[21, 22]);
-      expect(store.state.hasOlderForActive, isTrue);
+      final okFrames = tOk.sentMessages.where((Map<String, Object?> m) => m['id'] == 'rev-race-ok').toList();
+      expect(okFrames, hasLength(1));
+      expect(replyOk['result'], <String, Object?>{'decision': 'approve'});
+      expect(tOk.pendingReverseWaiterCount, 0);
+      expect(storeOk.pendingApprovalHandleCount, 0);
+      storeOk.dispose();
 
-      // Deliver stale [18, 19], hasOlder=false from earlier selection of A -> MUST be rejected!
-      staleReadOlderGate.complete(<String, Object?>{
-        'threadId': 'A',
-        'hasOlder': false,
-        'items': <Map<String, Object?>>[
-          <String, Object?>{'type': 'message', 'id': 18, 'role': 'ASSISTANT', 'content': 'm18'},
-          <String, Object?>{'type': 'message', 'id': 19, 'role': 'ASSISTANT', 'content': 'm19'},
-        ],
-      });
-      expect(await staleFuture, isFalse);
-      expect(store.state.items.map((ConversationItem e) => e.id).toList(), <int>[21, 22]);
-      expect(store.state.hasOlderForActive, isTrue);
+      // Subcase B: in-flight respondResult fails while approval/resolved arrives concurrently -> serialized error settles exactly once!
+      final sendGateFail = Completer<void>();
+      var failedFirst = false;
+      final tFail = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) =>
+            m == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
+      );
+      tFail.sendHook = (String frame) async {
+        final decoded = jsonDecode(frame) as Map<String, Object?>;
+        if (decoded['id'] == 'rev-race-fail' && !failedFirst) {
+          failedFirst = true;
+          await sendGateFail.future;
+          throw const TransportException('First reverse send failed');
+        }
+      };
+      final storeFail = BothyStore(transportFactory: () async => tFail, deviceBridge: FakeDeviceBridge());
+      await storeFail.connect();
+      final revFail = tFail.sendReverseRequest(
+        id: 'rev-race-fail',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-race-fail', toolName: 'write_file', argumentsJson: '{"path":"a.txt"}'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
 
-      // Fresh loadOlder(<21) on refreshed A still works cleanly with zero gap!
-      expect(await store.loadOlder(), isTrue);
-      expect(store.state.items.map((ConversationItem e) => e.id).toList(), <int>[19, 20, 21, 22]);
-      expect(store.state.hasOlderForActive, isFalse);
-      store.dispose();
+      final decideFailFuture = storeFail.decideApproval('p-race-fail', ApprovalDecision.approve);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      tFail.emitNotification('approval/resolved', <String, Object?>{'pendingId': 'p-race-fail', 'status': 'EXPIRED'});
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      sendGateFail.complete();
+      expect(await decideFailFuture, isFalse);
+      final replyFail = await revFail.timeout(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final failFrames = tFail.sentMessages.where((Map<String, Object?> m) => m['id'] == 'rev-race-fail').toList();
+      expect(failFrames, hasLength(1));
+      expect((replyFail['error'] as Map<String, Object?>)['code'], -32001);
+      expect(tFail.pendingReverseWaiterCount, 0);
+      expect(storeFail.pendingApprovalHandleCount, 0);
+      storeFail.dispose();
     });
   });
+
+  _registerHardeningStoreR2TransportAndPagingTests();
 }

@@ -10,6 +10,7 @@ BothyState applySectionToState(BothyState state, StateSection section) {
     ModelSection() => state.copyWith(
         providerLabel: section.providerLabel,
         stream: section.stream,
+        streamStateUncertain: false,
         simulated: section.simulated,
         configSource: section.configSource,
         confirmationMode: section.confirmationMode,
@@ -39,10 +40,14 @@ BothyState applySectionToState(BothyState state, StateSection section) {
 }
 
 BothyState _applyRunSection(BothyState state, RunSection section) {
-  var nextSessionRequests = state.sessionRequestIds;
+  var ownership = (
+    owners: state.requestOwners,
+    conflicts: state.conflictedRequestIds,
+  );
   for (final entry in section.runningThreads.entries) {
-    nextSessionRequests = _recordSessionRequestId(
-      nextSessionRequests,
+    ownership = _recordAuthoritativeRequestOwner(
+      ownership.owners,
+      ownership.conflicts,
       entry.key,
       entry.value,
     );
@@ -50,10 +55,12 @@ BothyState _applyRunSection(BothyState state, RunSection section) {
   final curReqId = section.currentRequest?.requestId ?? '';
   if (curReqId.isNotEmpty &&
       state.activeThreadId.isNotEmpty &&
-      (section.runningThreads.isEmpty ||
-          section.runningThreads[state.activeThreadId] == curReqId)) {
-    nextSessionRequests = _recordSessionRequestId(
-      nextSessionRequests,
+      section.runningThreads.isEmpty &&
+      !ownership.conflicts.contains(curReqId) &&
+      !ownership.owners.containsKey(curReqId)) {
+    ownership = _recordAuthoritativeRequestOwner(
+      ownership.owners,
+      ownership.conflicts,
       state.activeThreadId,
       curReqId,
     );
@@ -72,37 +79,59 @@ BothyState _applyRunSection(BothyState state, RunSection section) {
     activeSessionCount: section.activeSessionCount,
     maxActiveSessions: section.maxActiveSessions,
     runningThreads: section.runningThreads,
-    sessionRequestIds: nextSessionRequests,
+    requestOwners: ownership.owners,
+    conflictedRequestIds: ownership.conflicts,
   );
 }
 
 BothyState _applyTrajectorySection(BothyState state, TrajectorySection section) {
-  var nextSessionRequests = state.sessionRequestIds;
+  var ownership = (
+    owners: state.requestOwners,
+    conflicts: state.conflictedRequestIds,
+  );
   for (final group in section.trajectory.runGroups) {
-    nextSessionRequests = _recordSessionRequestId(
-      nextSessionRequests,
+    ownership = _recordAuthoritativeRequestOwner(
+      ownership.owners,
+      ownership.conflicts,
       group.sessionId,
       group.runId,
     );
   }
   return state.copyWith(
     trajectory: section.trajectory,
-    sessionRequestIds: nextSessionRequests,
+    requestOwners: ownership.owners,
+    conflictedRequestIds: ownership.conflicts,
   );
 }
 
-Map<String, Set<String>> _recordSessionRequestId(
-  Map<String, Set<String>> current,
+({Map<String, String> owners, Set<String> conflicts})
+    _recordAuthoritativeRequestOwner(
+  Map<String, String> owners,
+  Set<String> conflicts,
   String sessionId,
   String requestId,
 ) {
-  if (sessionId.isEmpty || requestId.isEmpty) return current;
-  final existing = current[sessionId];
-  if (existing != null && existing.contains(requestId)) return current;
-  return <String, Set<String>>{
-    ...current,
-    sessionId: <String>{...?existing, requestId},
-  };
+  if (sessionId.isEmpty || requestId.isEmpty) {
+    return (owners: owners, conflicts: conflicts);
+  }
+  if (conflicts.contains(requestId)) {
+    return (owners: owners, conflicts: conflicts);
+  }
+  final existing = owners[requestId];
+  if (existing == sessionId) {
+    return (owners: owners, conflicts: conflicts);
+  }
+  if (existing == null) {
+    return (
+      owners: <String, String>{...owners, requestId: sessionId},
+      conflicts: conflicts,
+    );
+  }
+  final nextOwners = Map<String, String>.from(owners)..remove(requestId);
+  return (
+    owners: nextOwners,
+    conflicts: <String>{...conflicts, requestId},
+  );
 }
 
 /// Applies one server notification to [state] without mutating inputs.
@@ -120,6 +149,7 @@ BothyState applyNotificationToState(
       final changed = ThreadListResult.fromJson(params);
       final switched = changed.activeThreadId != state.activeThreadId;
       var nextReverse = state.reverseApprovals;
+      var nextSuspended = state.suspendedApprovalIds;
       var nextDismissed = state.dismissedApprovalIds;
       var nextResponding = state.respondingApprovalIds;
       if (switched && nextReverse.isNotEmpty) {
@@ -132,6 +162,7 @@ BothyState applyNotificationToState(
             return !keep;
           });
         if (dropped.isNotEmpty) {
+          nextSuspended = Set<String>.from(nextSuspended)..removeAll(dropped);
           nextDismissed = Set<String>.from(nextDismissed)..removeAll(dropped);
           nextResponding = Set<String>.from(nextResponding)..removeAll(dropped);
         }
@@ -143,6 +174,7 @@ BothyState applyNotificationToState(
         items: switched ? const <ConversationItem>[] : state.items,
         folded: switched ? const <int, bool>{} : state.folded,
         reverseApprovals: nextReverse,
+        suspendedApprovalIds: nextSuspended,
         dismissedApprovalIds: nextDismissed,
         respondingApprovalIds: nextResponding,
       );
@@ -307,15 +339,17 @@ BothyState _applyTurnStarted(BothyState state, Map<String, Object?> params) {
   final startedAt = asInt(params['startedAtEpochMillis']);
   final nextRunning = <String, String>{...state.runningThreads};
   if (threadId.isNotEmpty) nextRunning[threadId] = requestId;
-  final nextSessionRequests = _recordSessionRequestId(
-    state.sessionRequestIds,
+  final ownership = _recordAuthoritativeRequestOwner(
+    state.requestOwners,
+    state.conflictedRequestIds,
     threadId,
     requestId,
   );
   final isActive = threadId == state.activeThreadId;
   return state.copyWith(
     runningThreads: nextRunning,
-    sessionRequestIds: nextSessionRequests,
+    requestOwners: ownership.owners,
+    conflictedRequestIds: ownership.conflicts,
     isRunning: isActive ? true : state.isRunning,
     runStartedAtEpochMillis: isActive ? startedAt : state.runStartedAtEpochMillis,
   );
@@ -324,12 +358,15 @@ BothyState _applyTurnStarted(BothyState state, Map<String, Object?> params) {
 BothyState _applyTurnCompleted(BothyState state, Map<String, Object?> params) {
   final threadId = params['threadId']?.toString() ?? '';
   final requestId = params['requestId']?.toString() ?? '';
-  final nextRunning = <String, String>{...state.runningThreads}..remove(threadId);
-  final nextSessionRequests = _recordSessionRequestId(
-    state.sessionRequestIds,
-    threadId,
-    requestId,
-  );
+  final nextRunning = <String, String>{...state.runningThreads};
+  final existingRunningReq = nextRunning[threadId];
+  final clearsThreadRun = existingRunningReq == null ||
+      requestId.isEmpty ||
+      existingRunningReq.isEmpty ||
+      existingRunningReq == requestId;
+  if (clearsThreadRun) {
+    nextRunning.remove(threadId);
+  }
   final rawResult = params['result'];
   final result = rawResult is Map<Object?, Object?>
       ? RunResult.fromJson(asJsonMap(rawResult))
@@ -337,8 +374,7 @@ BothyState _applyTurnCompleted(BothyState state, Map<String, Object?> params) {
   final isActive = threadId == state.activeThreadId;
   return state.copyWith(
     runningThreads: nextRunning,
-    sessionRequestIds: nextSessionRequests,
-    isRunning: isActive ? false : state.isRunning,
+    isRunning: isActive && clearsThreadRun ? false : state.isRunning,
     lastRun: isActive && result != null ? result : state.lastRun,
   );
 }
@@ -354,6 +390,21 @@ BothyState _applyItemNotification(
   final followed = state.followedThreads[threadId];
   if (!isCurrent && followed == null) return state;
 
+  // Capture any removed item(s) BEFORE mutating the transcript so removed
+  // ConfirmationItem/ApprovalItem rows can invalidate orphaned reverse requests.
+  final removedItems = <ConversationItem>[];
+  if (notification.method == 'item/removed') {
+    final removedId = asInt(params['itemId']);
+    if (removedId != null) {
+      final sourceRows = isCurrent ? state.items : followed!;
+      for (final row in sourceRows) {
+        if (row.id == removedId) {
+          removedItems.add(row);
+        }
+      }
+    }
+  }
+
   final nextItems =
       isCurrent ? applyItemEvent(state.items, notification, params) : state.items;
   final nextFollowed = followed != null
@@ -366,6 +417,7 @@ BothyState _applyItemNotification(
   var nextFolded = state.folded;
   var nextReverse = state.reverseApprovals;
   var nextTerminal = state.terminalApprovalIds;
+  var nextSuspended = state.suspendedApprovalIds;
   var nextDismissed = state.dismissedApprovalIds;
   var nextResponding = state.respondingApprovalIds;
   if (notification.method == 'item/removed') {
@@ -373,26 +425,63 @@ BothyState _applyItemNotification(
     if (removedId != null && state.folded.containsKey(removedId)) {
       nextFolded = Map<int, bool>.from(state.folded)..remove(removedId);
     }
+    final remainingRows = isCurrent ? nextItems : nextFollowed[threadId]!;
+    for (final removed in removedItems) {
+      if (removed is ApprovalItem &&
+          removed.pendingId.isNotEmpty &&
+          !nextTerminal.contains(removed.pendingId)) {
+        final hasOtherActiveRow = remainingRows.any(
+          (ConversationItem row) =>
+              row is ApprovalItem &&
+              row.pendingId == removed.pendingId &&
+              row.status == ConfirmationStatus.pending,
+        );
+        if (!hasOtherActiveRow) {
+          if (!nextSuspended.contains(removed.pendingId)) {
+            nextSuspended = <String>{...nextSuspended, removed.pendingId};
+          }
+          if (nextDismissed.contains(removed.pendingId)) {
+            nextDismissed = Set<String>.from(nextDismissed)
+              ..remove(removed.pendingId);
+          }
+          if (nextResponding.contains(removed.pendingId)) {
+            nextResponding = Set<String>.from(nextResponding)
+              ..remove(removed.pendingId);
+          }
+        }
+      }
+    }
   } else if (notification.method == 'item/started' ||
       notification.method == 'item/updated') {
     final rawItem = params['item'];
     if (rawItem is Map<Object?, Object?>) {
       final parsed = ConversationItem.fromJson(asJsonMap(rawItem));
-      if (parsed is ApprovalItem && parsed.status != ConfirmationStatus.pending) {
-        if (!nextTerminal.contains(parsed.pendingId)) {
-          nextTerminal = <String>{...nextTerminal, parsed.pendingId};
-        }
-        if (nextReverse.containsKey(parsed.pendingId)) {
-          nextReverse = Map<String, ApprovalRequest>.from(nextReverse)
-            ..remove(parsed.pendingId);
-        }
-        if (nextDismissed.contains(parsed.pendingId)) {
-          nextDismissed = Set<String>.from(nextDismissed)
-            ..remove(parsed.pendingId);
-        }
-        if (nextResponding.contains(parsed.pendingId)) {
-          nextResponding = Set<String>.from(nextResponding)
-            ..remove(parsed.pendingId);
+      if (parsed is ApprovalItem) {
+        if (parsed.status == ConfirmationStatus.pending) {
+          if (nextSuspended.contains(parsed.pendingId)) {
+            nextSuspended = Set<String>.from(nextSuspended)
+              ..remove(parsed.pendingId);
+          }
+        } else {
+          if (!nextTerminal.contains(parsed.pendingId)) {
+            nextTerminal = <String>{...nextTerminal, parsed.pendingId};
+          }
+          if (nextReverse.containsKey(parsed.pendingId)) {
+            nextReverse = Map<String, ApprovalRequest>.from(nextReverse)
+              ..remove(parsed.pendingId);
+          }
+          if (nextSuspended.contains(parsed.pendingId)) {
+            nextSuspended = Set<String>.from(nextSuspended)
+              ..remove(parsed.pendingId);
+          }
+          if (nextDismissed.contains(parsed.pendingId)) {
+            nextDismissed = Set<String>.from(nextDismissed)
+              ..remove(parsed.pendingId);
+          }
+          if (nextResponding.contains(parsed.pendingId)) {
+            nextResponding = Set<String>.from(nextResponding)
+              ..remove(parsed.pendingId);
+          }
         }
       }
     }
@@ -403,6 +492,7 @@ BothyState _applyItemNotification(
     folded: nextFolded,
     reverseApprovals: nextReverse,
     terminalApprovalIds: nextTerminal,
+    suspendedApprovalIds: nextSuspended,
     dismissedApprovalIds: nextDismissed,
     respondingApprovalIds: nextResponding,
   );

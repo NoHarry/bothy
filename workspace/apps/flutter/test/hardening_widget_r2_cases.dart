@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:bothy_mobile/app.dart';
@@ -35,78 +36,49 @@ Widget _wrapR2App(Widget home) {
 
 /// Registers Phase 1 Round-2 widget hardening regression tests.
 void registerHardeningWidgetR2Tests() {
-  group('MOBILE-01 — Approval Context Guard (Widget)', () {
-    testWidgets('ambiguousApprovalContextCannotBeApproved (Widget)', (WidgetTester tester) async {
-      final calls = <(String, Map<String, Object?>)>[];
-      final transport = FixtureTransport(
-        onRequest: (String method, Map<String, Object?> params) {
-          calls.add((method, params));
-          if (method == 'initialize') {
-            return sampleInitializeResult(
-              activeThreadId: 't1',
-              items: <Map<String, Object?>>[
-                <String, Object?>{
-                  'type': 'toolCall',
-                  'id': 1,
-                  'turnId': 'turn-1',
-                  'toolName': 'read_file',
-                  'argumentsJson': '{"path":"safe.txt"}',
-                  'status': 'RUNNING',
-                  'startedAt': 1000,
-                },
-                <String, Object?>{
-                  'type': 'toolCall',
-                  'id': 2,
-                  'turnId': 'turn-1',
-                  'toolName': 'delete_file',
-                  'argumentsJson': '{"path":"danger.txt"}',
-                  'status': 'RUNNING',
-                  'startedAt': 1001,
-                },
-                <String, Object?>{
-                  'type': 'approval',
-                  'id': 3,
-                  'turnId': 'turn-1',
-                  'pendingId': 'p-ambig-ui',
-                  'domain': 'files',
-                  'mode': 'ASK_EVERY_TIME',
-                  'status': 'PENDING',
-                  'createdAt': 1002,
-                },
-              ],
-            );
-          }
-          return const <String, Object?>{};
-        },
-      );
-      final store = BothyStore(
-        transportFactory: () async => transport,
-        deviceBridge: FakeDeviceBridge(),
-      );
-      await store.connect();
-
+  group('MOBILE-01 & R2-M01 — Approval Context Guard (Widget)', () {
+    Future<void> pumpApprovalSheet(
+      WidgetTester tester,
+      BothyStore store,
+      String pendingId,
+    ) async {
       await tester.pumpWidget(
         _wrapR2App(
           Scaffold(
             body: ApprovalSheet(
               store: store,
               connectionGeneration: store.connectionGeneration,
-              pendingId: 'p-ambig-ui',
+              pendingId: pendingId,
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
+    }
 
-      // Approve button MUST be disabled when attribution is ambiguous; Deny stays enabled!
-      final approveBtn = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Approve'),
+    testWidgets('ambiguousApprovalContextCannotBeApproved (Widget)', (WidgetTester tester) async {
+      final calls = <(String, Map<String, Object?>)>[];
+      final transport = FixtureTransport(
+        onRequest: (String method, Map<String, Object?> params) {
+          calls.add((method, params));
+          return method == 'initialize'
+              ? sampleInitializeResult(
+                  activeThreadId: 't1',
+                  items: <Map<String, Object?>>[
+                    toolCallItemJson(id: 1, toolName: 'read_file', argumentsJson: '{"path":"safe.txt"}'),
+                    toolCallItemJson(id: 2, toolName: 'delete_file', argumentsJson: '{"path":"danger.txt"}', startedAt: 1001),
+                    approvalItemJson(id: 3, pendingId: 'p-ambig-ui', createdAt: 1002),
+                  ],
+                )
+              : const <String, Object?>{};
+        },
       );
-      final denyBtn = tester.widget<OutlinedButton>(
-        find.widgetWithText(OutlinedButton, 'Deny'),
-      );
-      expect(approveBtn.onPressed, isNull);
-      expect(denyBtn.onPressed, isNotNull);
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+      await pumpApprovalSheet(tester, store, 'p-ambig-ui');
+
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Approve')).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Deny')).onPressed, isNotNull);
 
       await tester.tap(find.text('Deny'));
       await tester.pumpAndSettle();
@@ -117,6 +89,120 @@ void registerHardeningWidgetR2Tests() {
             c.$2['decision'] == 'deny'),
         isTrue,
       );
+      store.dispose();
+    });
+
+    testWidgets('completeReverseRpcCannotOverrideAmbiguousTranscript', (WidgetTester tester) async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) => m == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  toolCallItemJson(id: 1, toolName: 'read_file', argumentsJson: '{"path":"a.txt"}'),
+                  toolCallItemJson(id: 2, toolName: 'delete_file', argumentsJson: '{"path":"b.txt"}'),
+                  approvalItemJson(id: 3, pendingId: 'p-rev-ambig-ui'),
+                ],
+              )
+            : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+      final replyFuture = transport.sendReverseRequest(
+        id: 'rev-ui-ambig',
+        method: 'approval/request',
+        params: reverseApprovalParams(
+          pendingId: 'p-rev-ambig-ui',
+          itemId: 3,
+          toolName: 'read_file',
+          argumentsJson: '{"path":"a.txt"}',
+        ),
+      );
+      await pumpApprovalSheet(tester, store, 'p-rev-ambig-ui');
+
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Approve')).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Deny')).onPressed, isNotNull);
+      await tester.tap(find.text('Deny'));
+      await tester.pumpAndSettle();
+      expect((await replyFuture)['result'], <String, Object?>{'decision': 'deny'});
+      store.dispose();
+    });
+
+    testWidgets('nameOnlySensitiveReverseRequestCannotBeApproved', (WidgetTester tester) async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) =>
+            m == 'initialize' ? sampleInitializeResult(activeThreadId: 't1') : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+      final replyFuture = transport.sendReverseRequest(
+        id: 'rev-ui-nameonly',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-nameonly-ui', toolName: 'write_file'),
+      );
+      await pumpApprovalSheet(tester, store, 'p-nameonly-ui');
+
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Approve')).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Deny')).onPressed, isNotNull);
+      await tester.tap(find.text('Deny'));
+      await tester.pumpAndSettle();
+      expect((await replyFuture)['result'], <String, Object?>{'decision': 'deny'});
+      store.dispose();
+    });
+
+    testWidgets('matchingToolWithoutArgumentsStillRequiresEssentialContext', (WidgetTester tester) async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) => m == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  toolCallItemJson(id: 1, toolName: 'write_file'),
+                  approvalItemJson(id: 2, pendingId: 'p-noargs-ui'),
+                ],
+              )
+            : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+      final replyFuture = transport.sendReverseRequest(
+        id: 'rev-ui-noargs',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-noargs-ui', itemId: 2, toolName: 'write_file', argumentsJson: '   '),
+      );
+      await pumpApprovalSheet(tester, store, 'p-noargs-ui');
+
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Approve')).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Deny')).onPressed, isNotNull);
+      await tester.tap(find.text('Deny'));
+      await tester.pumpAndSettle();
+      expect((await replyFuture)['result'], <String, Object?>{'decision': 'deny'});
+      store.dispose();
+    });
+
+    testWidgets('explicitNoArgumentToolRemainsApprovable', (WidgetTester tester) async {
+      final transport = FixtureTransport(
+        onRequest: (String m, Map<String, Object?> _) => m == 'initialize'
+            ? sampleInitializeResult(
+                activeThreadId: 't1',
+                items: <Map<String, Object?>>[
+                  toolCallItemJson(id: 1, toolName: 'get_battery', argumentsJson: '{}'),
+                  approvalItemJson(id: 2, pendingId: 'p-zeroarg-ui'),
+                ],
+              )
+            : const <String, Object?>{},
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+      final replyFuture = transport.sendReverseRequest(
+        id: 'rev-ui-zeroarg',
+        method: 'approval/request',
+        params: reverseApprovalParams(pendingId: 'p-zeroarg-ui', itemId: 2, toolName: 'get_battery', argumentsJson: '{}'),
+      );
+      await pumpApprovalSheet(tester, store, 'p-zeroarg-ui');
+
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Approve')).onPressed, isNotNull);
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      expect((await replyFuture)['result'], <String, Object?>{'decision': 'approve'});
       store.dispose();
     });
   });
@@ -195,6 +281,200 @@ void registerHardeningWidgetR2Tests() {
       expect(find.text('Image unavailable'), findsOneWidget);
       store.dispose();
     });
+
+    testWidgets('retainedPageAndPictureCardsReloadAfterReconnect', (WidgetTester tester) async {
+      var gen = 0;
+      var pageReads = 0;
+      var picReads = 0;
+      Completer<void>? gen2InitStarted;
+      Completer<Map<String, Object?>>? gen2InitGate;
+
+      final store = BothyStore(
+        transportFactory: () async {
+          final currentGen = ++gen;
+          return FixtureTransport(
+            onRequest: (String method, Map<String, Object?> _) {
+              if (method == 'initialize') {
+                if (currentGen == 1) return sampleInitializeResult();
+                if (gen2InitStarted != null && !gen2InitStarted!.isCompleted) {
+                  gen2InitStarted!.complete();
+                }
+                return gen2InitGate!.future;
+              }
+              if (method == 'pages/read') {
+                pageReads++;
+                return <String, Object?>{'html': '<h1>Gen $currentGen Page</h1>'};
+              }
+              if (method == 'pictures/read') {
+                picReads++;
+                return <String, Object?>{'base64': _widgetTestPngBase64};
+              }
+              return const <String, Object?>{};
+            },
+          );
+        },
+        deviceBridge: FakeDeviceBridge(),
+      );
+      await tester.runAsync(() => store.connect());
+
+      await tester.pumpWidget(
+        _wrapR2App(
+          Scaffold(
+            body: ListView(
+              children: <Widget>[
+                DrawnPageCard(store: store, page: const ShownPage(reference: 'drawn-pages/s1/r.html', title: 'Reconnect Page')),
+                SavedPictureCard(store: store, reference: 'generated-images/s1/r.png', caption: 'Reconnect Pic'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(pageReads, 1);
+      expect(picReads, 1);
+      expect(find.text('Gen 1 Page'), findsOneWidget);
+
+      // Start reconnect: cards observe generation 2 while connected == false!
+      late Future<void> reconnectFuture;
+      await tester.runAsync(() async {
+        gen2InitStarted = Completer<void>();
+        gen2InitGate = Completer<Map<String, Object?>>();
+        reconnectFuture = store.connect();
+        await gen2InitStarted!.future;
+      });
+      await tester.pump();
+      expect(store.state.connected, isFalse);
+      expect(find.text('Gen 1 Page'), findsNothing);
+
+      // Finish handshake (connected false -> true) -> BOTH cards MUST reload on gen 2!
+      await tester.runAsync(() async {
+        gen2InitGate!.complete(sampleInitializeResult());
+        await reconnectFuture;
+      });
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(pageReads, 2);
+      expect(picReads, 2);
+      expect(find.text('Gen 2 Page'), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      store.dispose();
+    });
+
+    testWidgets('delayedPostClearPageReadCannotExposePreviousHtml', (WidgetTester tester) async {
+      var cleared = false;
+      final postClearGate = Completer<Map<String, Object?>>();
+      final transport = FixtureTransport(
+        onRequest: (String method, Map<String, Object?> _) {
+          if (method == 'initialize') return sampleInitializeResult();
+          if (method == 'pages/read') {
+            return cleared ? postClearGate.future : const <String, Object?>{'html': '<h1>Secret Before Clear</h1>'};
+          }
+          if (method == 'data/clear') {
+            cleared = true;
+            return const <String, Object?>{'cleared': true};
+          }
+          return const <String, Object?>{};
+        },
+      );
+      final store = BothyStore(transportFactory: () async => transport, deviceBridge: FakeDeviceBridge());
+      await store.connect();
+
+      await tester.pumpWidget(
+        _wrapR2App(
+          Scaffold(
+            body: DrawnPageCard(store: store, page: const ShownPage(reference: 'drawn-pages/s1/secret.html', title: 'Secret')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Secret Before Clear'), findsOneWidget);
+      expect(find.byTooltip('Open Full View'), findsOneWidget);
+
+      // Clear data while post-clear pages/read is STILL in flight; inspect intermediate frame BEFORE pumpAndSettle!
+      expect(await store.clearData(), isTrue);
+      await tester.pump();
+
+      expect(find.text('Secret Before Clear'), findsNothing);
+      expect(find.byTooltip('Open Full View'), findsNothing);
+      expect(find.text('Loading…'), findsOneWidget);
+
+      postClearGate.complete(const <String, Object?>{});
+      await tester.pumpAndSettle();
+      expect(find.text('Page content unavailable'), findsOneWidget);
+      expect(find.byTooltip('Open Full View'), findsNothing);
+      store.dispose();
+    });
+
+    testWidgets('sameReferenceChangedGenerationDropsPriorSnapshotImmediately', (WidgetTester tester) async {
+      var gen = 0;
+      final gen2PageGate = Completer<Map<String, Object?>>();
+      final gen2PicGate = Completer<Map<String, Object?>>();
+
+      final store = BothyStore(
+        transportFactory: () async {
+          final currentGen = ++gen;
+          return FixtureTransport(
+            onRequest: (String method, Map<String, Object?> _) {
+              if (method == 'initialize') return sampleInitializeResult();
+              if (method == 'pages/read') {
+                return currentGen == 1
+                    ? const <String, Object?>{'html': '<h1>Old Gen 1 HTML</h1>'}
+                    : gen2PageGate.future;
+              }
+              if (method == 'pictures/read') {
+                return currentGen == 1
+                    ? <String, Object?>{'base64': _widgetTestPngBase64}
+                    : gen2PicGate.future;
+              }
+              return const <String, Object?>{};
+            },
+          );
+        },
+        deviceBridge: FakeDeviceBridge(),
+      );
+      await tester.runAsync(() => store.connect());
+
+      await tester.pumpWidget(
+        _wrapR2App(
+          Scaffold(
+            body: ListView(
+              children: <Widget>[
+                DrawnPageCard(store: store, page: const ShownPage(reference: 'drawn-pages/s1/same.html', title: 'Same Ref')),
+                SavedPictureCard(store: store, reference: 'generated-images/s1/same.png', caption: 'Same Pic'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Old Gen 1 HTML'), findsOneWidget);
+      expect(find.byTooltip('Open Full View'), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+
+      // Reconnect to gen 2 while gen 2 reads remain pending; inspect intermediate frame BEFORE pumpAndSettle!
+      await tester.runAsync(() => store.connect());
+      await tester.pump();
+
+      expect(find.text('Old Gen 1 HTML'), findsNothing);
+      expect(find.byTooltip('Open Full View'), findsNothing);
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('Loading…'), findsOneWidget);
+      expect(find.text('Loading image…'), findsOneWidget);
+
+      await tester.runAsync(() async {
+        gen2PageGate.complete(const <String, Object?>{'html': '<h1>Fresh Gen 2 HTML</h1>'});
+        gen2PicGate.complete(<String, Object?>{'base64': _widgetTestPngBase64});
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Fresh Gen 2 HTML'), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      store.dispose();
+    });
   });
 
   group('MOBILE-08 — Choice Identity & Dirty Reconciliation (Widget)', () {
@@ -228,124 +508,53 @@ void registerHardeningWidgetR2Tests() {
         );
       }
 
-      // 1. Initial [Auto, Fast] (default Auto=0). User picks Fast (index 1).
-      await tester.pumpWidget(
-        buildOfferWidget(
-          const ChoiceControl(
+      ChoiceControl choiceOf(List<String> labels, List<int> value) => ChoiceControl(
             label: 'Mode',
-            options: <ChoiceOption>[
-              ChoiceOption(label: 'Auto'),
-              ChoiceOption(label: 'Fast'),
-            ],
-            value: <int>[0],
+            options: labels.map((String l) => ChoiceOption(label: l)).toList(),
+            value: value,
             multiple: false,
-          ),
-        ),
-      );
+          );
+
+      // 1. Initial [Auto, Fast] (default Auto=0). User picks Fast (index 1).
+      await tester.pumpWidget(buildOfferWidget(choiceOf(const <String>['Auto', 'Fast'], const <int>[0])));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Fast'));
       await tester.pumpAndSettle();
 
       // 2. Option reordering [Auto, Fast] -> [Fast, Auto] (server default Auto=1).
-      // Must preserve user's selected identity 'Fast' (now index 0), NOT raw index 1!
-      await tester.pumpWidget(
-        buildOfferWidget(
-          const ChoiceControl(
-            label: 'Mode',
-            options: <ChoiceOption>[
-              ChoiceOption(label: 'Fast'),
-              ChoiceOption(label: 'Auto'),
-            ],
-            value: <int>[1],
-            multiple: false,
-          ),
-        ),
-      );
+      await tester.pumpWidget(buildOfferWidget(choiceOf(const <String>['Fast', 'Auto'], const <int>[1])));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Apply changes'));
       await tester.pumpAndSettle();
       expect(sent.last, 'Mode to Fast');
 
       // 3. Option removal: [Fast, Auto] -> [Eco, Balanced] (default Balanced=1).
-      // 'Fast' was removed -> must reset safely to server default 'Balanced'!
-      await tester.pumpWidget(
-        buildOfferWidget(
-          const ChoiceControl(
-            label: 'Mode',
-            options: <ChoiceOption>[
-              ChoiceOption(label: 'Eco'),
-              ChoiceOption(label: 'Balanced'),
-            ],
-            value: <int>[1],
-            multiple: false,
-          ),
-        ),
-      );
+      await tester.pumpWidget(buildOfferWidget(choiceOf(const <String>['Eco', 'Balanced'], const <int>[1])));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Apply changes'));
       await tester.pumpAndSettle();
       expect(sent.last, 'Mode to Balanced');
 
       // 4. Changed server default on UNEDITED control: [Eco, Balanced] default changes 1 -> 0 (Eco).
-      // Because user has not edited after reset, control MUST adopt server's new default 'Eco'!
-      await tester.pumpWidget(
-        buildOfferWidget(
-          const ChoiceControl(
-            label: 'Mode',
-            options: <ChoiceOption>[
-              ChoiceOption(label: 'Eco'),
-              ChoiceOption(label: 'Balanced'),
-            ],
-            value: <int>[0],
-            multiple: false,
-          ),
-        ),
-      );
+      await tester.pumpWidget(buildOfferWidget(choiceOf(const <String>['Eco', 'Balanced'], const <int>[0])));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Apply changes'));
       await tester.pumpAndSettle();
       expect(sent.last, 'Mode to Eco');
 
       // 5. Duplicate labels in NEW list: user picks 'Eco', then server sends [Eco, Eco, Pro] default [2] (Pro).
-      // Ambiguous duplicate 'Eco' -> must reset safely to server default 'Pro'!
       await tester.tap(find.text('Eco'));
       await tester.pumpAndSettle();
-      await tester.pumpWidget(
-        buildOfferWidget(
-          const ChoiceControl(
-            label: 'Mode',
-            options: <ChoiceOption>[
-              ChoiceOption(label: 'Eco'),
-              ChoiceOption(label: 'Eco'),
-              ChoiceOption(label: 'Pro'),
-            ],
-            value: <int>[2],
-            multiple: false,
-          ),
-        ),
-      );
+      await tester.pumpWidget(buildOfferWidget(choiceOf(const <String>['Eco', 'Eco', 'Pro'], const <int>[2])));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Apply changes'));
       await tester.pumpAndSettle();
       expect(sent.last, 'Mode to Pro');
 
       // 6. Duplicate labels in OLD list: user taps first 'Eco', then server changes to [Eco, Pro] default [1] (Pro).
-      // Ambiguous in old list -> must reset safely to server default 'Pro'!
       await tester.tap(find.text('Eco').first);
       await tester.pumpAndSettle();
-      await tester.pumpWidget(
-        buildOfferWidget(
-          const ChoiceControl(
-            label: 'Mode',
-            options: <ChoiceOption>[
-              ChoiceOption(label: 'Eco'),
-              ChoiceOption(label: 'Pro'),
-            ],
-            value: <int>[1],
-            multiple: false,
-          ),
-        ),
-      );
+      await tester.pumpWidget(buildOfferWidget(choiceOf(const <String>['Eco', 'Pro'], const <int>[1])));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Apply changes'));
       await tester.pumpAndSettle();
@@ -588,6 +797,167 @@ void registerHardeningWidgetR2Tests() {
         find.textContaining('Second Thread Msg 39'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('R2-M08 — Route-Aware Settings Failure Feedback (Widget)', () {
+    FixtureTransport buildSettingsErrorTransport({
+      FixtureRpcError? mcpDeleteError,
+      FixtureRpcError? basicToolError,
+    }) {
+      return FixtureTransport(
+        onRequest: (String method, Map<String, Object?> _) {
+          if (method == 'initialize') {
+            return sampleInitializeResult(
+              activeThreadId: 't1',
+              sections: <Map<String, Object?>>[
+                <String, Object?>{
+                  'type': 'preferences',
+                  'preferences': <String, Object?>{
+                    'basicTools': <Map<String, Object?>>[
+                      <String, Object?>{
+                        'name': 'web_search',
+                        'description': 'Search the web',
+                        'enabled': true,
+                      },
+                    ],
+                  },
+                },
+                <String, Object?>{
+                  'type': 'mcp',
+                  'mcpProviders': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'id': 'mcp-1',
+                      'label': 'Docs MCP',
+                      'enabled': true,
+                      'server': <String, Object?>{
+                        'id': 'mcp-1',
+                        'label': 'Docs MCP',
+                        'url': 'https://mcp.example.com',
+                        'enabled': true,
+                      },
+                    },
+                  ],
+                },
+              ],
+            );
+          }
+          if (method == 'mcp/status') {
+            return const <String, Object?>{
+              'titles': <String, String>{'mcp-1': 'Docs MCP'},
+              'secrets': <String, Object?>{},
+            };
+          }
+          if (method == 'mcp/delete' && mcpDeleteError != null) {
+            return mcpDeleteError;
+          }
+          if (method == 'tools/setBasic' && basicToolError != null) {
+            return basicToolError;
+          }
+          return const <String, Object?>{};
+        },
+      );
+    }
+
+    Future<void> navigateChatToToolsSettings(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tools, MCP & Skills'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('failedMcpDeletionShowsErrorOnSettingsRoute', (WidgetTester tester) async {
+      final transport = buildSettingsErrorTransport(
+        mcpDeleteError: const FixtureRpcError(-32001, 'Cannot delete active MCP server'),
+      );
+      await tester.pumpWidget(
+        BothyMobileApp(
+          transportFactory: () async => transport,
+          deviceBridge: FakeDeviceBridge(),
+          preferences: AppPreferencesStore(language: AppLanguage.en),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await navigateChatToToolsSettings(tester);
+
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      // Failure MUST appear immediately on the Settings route!
+      expect(find.text('Cannot delete active MCP server'), findsOneWidget);
+      expect(find.text('Tools, MCP & Skills'), findsOneWidget);
+    });
+
+    testWidgets('failedToolToggleShowsErrorWithoutReturningToChat', (WidgetTester tester) async {
+      final transport = buildSettingsErrorTransport(
+        basicToolError: const FixtureRpcError(-32001, 'Tool toggle rejected by policy'),
+      );
+      await tester.pumpWidget(
+        BothyMobileApp(
+          transportFactory: () async => transport,
+          deviceBridge: FakeDeviceBridge(),
+          preferences: AppPreferencesStore(language: AppLanguage.en),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await navigateChatToToolsSettings(tester);
+
+      await tester.tap(find.text('web_search'));
+      await tester.pumpAndSettle();
+
+      // Failure MUST surface right on Tools, MCP & Skills without popping back to Chat!
+      expect(find.text('Tool toggle rejected by policy'), findsOneWidget);
+      expect(find.text('Tools, MCP & Skills'), findsOneWidget);
+    });
+
+    testWidgets('consumedSettingsErrorDoesNotReappearOnChat', (WidgetTester tester) async {
+      final transport = buildSettingsErrorTransport(
+        basicToolError: const FixtureRpcError(-32001, 'Settings error shown once'),
+      );
+      final store = BothyStore(
+        transportFactory: () async => transport,
+        deviceBridge: FakeDeviceBridge(),
+      );
+      await store.connect();
+
+      await tester.pumpWidget(
+        BothyMobileApp(
+          store: store,
+          deviceBridge: FakeDeviceBridge(),
+          preferences: AppPreferencesStore(language: AppLanguage.en),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await navigateChatToToolsSettings(tester);
+
+      await tester.tap(find.text('web_search'));
+      await tester.pumpAndSettle();
+      expect(find.text('Settings error shown once'), findsOneWidget);
+      expect(store.lastActionError, isNull);
+
+      // Pop back to SettingsHome -> pop back to ChatScreen.
+      Navigator.of(tester.element(find.text('Tools, MCP & Skills'))).pop();
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.text('Settings'))).pop();
+      await tester.pumpAndSettle();
+
+      // Trigger store activity on ChatScreen -> consumed settings error MUST NOT reappear!
+      transport.emitNotification('item/started', <String, Object?>{
+        'threadId': 't1',
+        'item': <String, Object?>{
+          'type': 'message',
+          'id': 88,
+          'role': 'ASSISTANT',
+          'content': 'Back on chat',
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Back on chat'), findsOneWidget);
+      expect(find.text('Settings error shown once'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      store.dispose();
     });
   });
 }

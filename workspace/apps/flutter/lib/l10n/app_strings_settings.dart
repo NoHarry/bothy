@@ -59,6 +59,15 @@ extension AppStringsSettings on AppStrings {
   String get visionInputLabel => _t('支持图像输入', 'Image Input (Vision)');
   String get approvalModeSection => _t('工具调用确认策略', 'Tool Approval Policy');
   String get streamingReplyLabel => _t('流式输出回复', 'Stream Responses');
+  String get streamStateUncertainSubtitle => _t(
+        '流式状态待服务端确认，请刷新同步后再切换',
+        'Streaming state awaiting server confirmation; refresh to sync before toggling.',
+      );
+  String get streamConfirmTimeoutError => _t(
+        '流式开关状态未收到服务端确认，请刷新或重连后再试。',
+        'Streaming state update was not confirmed by server. Refresh or reconnect before retrying.',
+      );
+  String get settingsActionFailed => _t('设置操作失败，请重试。', 'Settings update failed. Please try again.');
   String get deleteProfileConfirm => _t('删除该模型配置？', 'Delete this provider profile?');
 
   String confirmationModeLabel(ConfirmationMode mode) => switch (mode) {

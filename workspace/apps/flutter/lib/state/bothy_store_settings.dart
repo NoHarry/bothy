@@ -145,10 +145,17 @@ extension BothyStoreSettings on BothyStore {
 
   /// Drives streaming state toward [desired], serializing in-flight toggles,
   /// awaiting authoritative `ModelSection` confirmation before releasing busy state,
-  /// coalescing repeated/opposite requests against the pending target, and never
-  /// sending an automatic second toggle on timeout or RPC error.
+  /// coalescing repeated/opposite requests against the pending target, marking
+  /// [BothyState.streamStateUncertain] on confirmation timeout after an accepted
+  /// toggle RPC, and refusing further raw toggles until authoritative state arrives.
   Future<bool> setStreamEnabled(bool desired) async {
     if (_disposed || !_state.connected) return false;
+    if (_state.streamStateUncertain) {
+      _uncertainDesiredStreamTarget = desired;
+      _lastActionError = BothyStore.streamConfirmTimeoutError;
+      _notifyNow();
+      return false;
+    }
     _desiredStreamTarget = desired;
     if (_streamToggleInFlight) return true;
     if (_state.stream == desired) {
@@ -165,6 +172,7 @@ extension BothyStoreSettings on BothyStore {
       while (!_disposed &&
           generation == _connectGeneration &&
           _state.connected &&
+          !_state.streamStateUncertain &&
           _desiredStreamTarget != null &&
           _state.stream != _desiredStreamTarget) {
         final targetForStep = _desiredStreamTarget!;
@@ -183,6 +191,15 @@ extension BothyStoreSettings on BothyStore {
             targetForStep,
           );
           if (!confirmed || _disposed || generation != _connectGeneration) {
+            if (!_disposed &&
+                generation == _connectGeneration &&
+                _state.connected &&
+                _state.stream != targetForStep) {
+              _uncertainDesiredStreamTarget =
+                  _desiredStreamTarget ?? targetForStep;
+              _state = _state.copyWith(streamStateUncertain: true);
+              _lastActionError = BothyStore.streamConfirmTimeoutError;
+            }
             ok = false;
             break;
           }
@@ -201,6 +218,21 @@ extension BothyStoreSettings on BothyStore {
   }
 
   Future<bool> toggleStream() => setStreamEnabled(!effectiveStream);
+
+  void _onStateChangedForStream(JsonRpcNotification notification) {
+    _checkStreamConfirmation();
+    final rawSection = asJsonMap(notification.params)['section'];
+    if (rawSection is Map<Object?, Object?> &&
+        asJsonMap(rawSection)['type']?.toString() == 'model' &&
+        !_state.streamStateUncertain &&
+        _uncertainDesiredStreamTarget != null) {
+      final desired = _uncertainDesiredStreamTarget!;
+      _uncertainDesiredStreamTarget = null;
+      if (!_streamToggleInFlight && _state.stream != desired) {
+        unawaited(setStreamEnabled(desired));
+      }
+    }
+  }
 
   void _checkStreamConfirmation() {
     final target = _pendingStreamTarget;
@@ -238,6 +270,7 @@ extension BothyStoreSettings on BothyStore {
     _streamToggleInFlight = false;
     _pendingStreamTarget = null;
     _desiredStreamTarget = null;
+    _uncertainDesiredStreamTarget = null;
   }
 
   Future<bool> setBasicTool(String name, {required bool enabled}) =>
@@ -444,13 +477,13 @@ extension BothyStoreSettings on BothyStore {
   Future<String?> loadPageHtml(String reference) async {
     final generation = _connectGeneration;
     final epoch = _dataEpoch;
+    final client = _client;
+    if (client == null || !_state.connected) return null;
     final cached = _pageCache.remove(reference);
     if (cached != null) {
       _pageCache[reference] = cached;
       return cached;
     }
-    final client = _client;
-    if (client == null || !_state.connected) return null;
     try {
       final result = await client.readPage(reference);
       if (_disposed ||
@@ -471,13 +504,13 @@ extension BothyStoreSettings on BothyStore {
   Future<Uint8List?> loadPictureBytes(String reference) async {
     final generation = _connectGeneration;
     final epoch = _dataEpoch;
+    final client = _client;
+    if (client == null || !_state.connected) return null;
     final cached = _pictureCache.remove(reference);
     if (cached != null) {
       _pictureCache[reference] = cached;
       return cached;
     }
-    final client = _client;
-    if (client == null || !_state.connected) return null;
     try {
       final result = await client.readPicture(reference);
       if (_disposed ||

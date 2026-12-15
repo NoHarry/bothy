@@ -90,10 +90,7 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
     );
     if (!mounted) return;
     if (!ok) {
-      final err = widget.store.lastActionError;
-      if (err != null) {
-        widget.store.clearActionError();
-      }
+      final err = widget.store.consumeLastActionError();
       setState(() => _inlineError = err ?? 'Failed to send approval decision.');
     }
   }

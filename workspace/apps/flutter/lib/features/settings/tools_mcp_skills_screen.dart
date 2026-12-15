@@ -7,6 +7,7 @@ import '../../l10n/app_strings.dart';
 import '../../protocol/models.dart';
 import '../../protocol/settings_models.dart';
 import '../../state/bothy_store.dart';
+import 'settings_action_feedback.dart';
 
 /// Settings screen for Basic Tools, Streamable HTTP MCP servers, and Runtime Skills.
 class ToolsMcpSkillsScreen extends StatefulWidget {
@@ -36,17 +37,18 @@ class _ToolsMcpSkillsScreenState extends State<ToolsMcpSkillsScreen> {
     final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
 
-    return AnimatedBuilder(
-      animation: widget.store,
-      builder: (BuildContext context, Widget? _) {
-        final state = widget.store.state;
-        final basicTools = state.preferences.basicTools;
-        final skills = state.preferences.runtimeSkills;
-        final mcpServers = state.mcpProviders
-            .where((McpProviderState p) => !_deviceServerIds.contains(p.id))
-            .toList();
+    return SettingsRouteScope(
+      builder: (BuildContext context) => AnimatedBuilder(
+        animation: widget.store,
+        builder: (BuildContext context, Widget? _) {
+          final state = widget.store.state;
+          final basicTools = state.preferences.basicTools;
+          final skills = state.preferences.runtimeSkills;
+          final mcpServers = state.mcpProviders
+              .where((McpProviderState p) => !_deviceServerIds.contains(p.id))
+              .toList();
 
-        return Scaffold(
+          return Scaffold(
           appBar: AppBar(
             title: Text(strings.settingsToolsTitle),
             actions: [
@@ -80,9 +82,15 @@ class _ToolsMcpSkillsScreenState extends State<ToolsMcpSkillsScreen> {
                               : null,
                           value: basicTools[i].enabled,
                           onChanged: state.connected && !basicTools[i].required
-                              ? (bool on) => widget.store.setBasicTool(
-                                    basicTools[i].name,
-                                    enabled: on,
+                              ? (bool on) => unawaited(
+                                    runSettingsAction(
+                                      context,
+                                      widget.store,
+                                      () => widget.store.setBasicTool(
+                                        basicTools[i].name,
+                                        enabled: on,
+                                      ),
+                                    ),
                                   )
                               : null,
                         ),
@@ -126,9 +134,15 @@ class _ToolsMcpSkillsScreenState extends State<ToolsMcpSkillsScreen> {
                           title: widget.store.mcpStatus.titles[mcpServers[i].id] ??
                               mcpServers[i].label,
                           connected: state.connected,
-                          onToggle: (bool on) => widget.store.setMcpEnabled(
-                            mcpServers[i].id,
-                            enabled: on,
+                          onToggle: (bool on) => unawaited(
+                            runSettingsAction(
+                              context,
+                              widget.store,
+                              () => widget.store.setMcpEnabled(
+                                mcpServers[i].id,
+                                enabled: on,
+                              ),
+                            ),
                           ),
                           onInspect: () => _inspectTools(
                             context,
@@ -175,9 +189,15 @@ class _ToolsMcpSkillsScreenState extends State<ToolsMcpSkillsScreen> {
                               : null,
                           value: skills[i].enabled,
                           onChanged: state.connected
-                              ? (bool on) => widget.store.setSkillEnabled(
-                                    skills[i].id,
-                                    enabled: on,
+                              ? (bool on) => unawaited(
+                                    runSettingsAction(
+                                      context,
+                                      widget.store,
+                                      () => widget.store.setSkillEnabled(
+                                        skills[i].id,
+                                        enabled: on,
+                                      ),
+                                    ),
                                   )
                               : null,
                         ),
@@ -188,7 +208,8 @@ class _ToolsMcpSkillsScreenState extends State<ToolsMcpSkillsScreen> {
             ],
           ),
         );
-      },
+        },
+      ),
     );
   }
 
@@ -299,8 +320,12 @@ class _ToolsMcpSkillsScreenState extends State<ToolsMcpSkillsScreen> {
         ],
       ),
     );
-    if (ok == true) {
-      await widget.store.deleteMcpServer(provider.id);
+    if (ok == true && context.mounted) {
+      await runSettingsAction(
+        context,
+        widget.store,
+        () => widget.store.deleteMcpServer(provider.id),
+      );
     }
   }
 }
@@ -408,6 +433,7 @@ class _McpServerEditorDialogState extends State<_McpServerEditorDialog> {
       if (result.ok) {
         Navigator.of(context).pop(true);
       } else {
+        widget.store.consumeLastActionError();
         setState(
           () => _errorMessage =
               result.error?.describe() ?? strings.connectionFailed,

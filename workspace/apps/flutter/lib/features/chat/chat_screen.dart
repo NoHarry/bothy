@@ -194,15 +194,16 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
-    final actionError = widget.store.lastActionError;
-    if (actionError != null && !_isSheetOpen && isCurrentRoute) {
-      widget.store.clearActionError();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(actionError)),
-        );
-      });
+    if (!_isSheetOpen && isCurrentRoute) {
+      final actionError = widget.store.consumeLastActionError();
+      if (actionError != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(actionError)),
+          );
+        });
+      }
     }
 
     _maybeScheduleNextModal();

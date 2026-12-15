@@ -6,6 +6,7 @@ import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/settings_models.dart';
 import '../../state/bothy_store.dart';
+import 'settings_action_feedback.dart';
 
 /// Usage analytics (`usage/read`) and local data clearing (`data/clear`).
 class UsageDataScreen extends StatefulWidget {
@@ -18,10 +19,25 @@ class UsageDataScreen extends StatefulWidget {
 }
 
 class _UsageDataScreenState extends State<UsageDataScreen> {
+  final GlobalKey<ScaffoldMessengerState> _messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+
   @override
   void initState() {
     super.initState();
-    unawaited(widget.store.refreshUsage());
+    unawaited(_initialRefresh());
+  }
+
+  Future<void> _initialRefresh() async {
+    final ok = await widget.store.refreshUsage();
+    if (!ok && mounted) {
+      final err = widget.store.consumeLastActionError();
+      if (err != null && err.trim().isNotEmpty) {
+        _messengerKey.currentState
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(err)));
+      }
+    }
   }
 
   @override
@@ -29,11 +45,13 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
     final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
 
-    return AnimatedBuilder(
-      animation: widget.store,
-      builder: (BuildContext context, Widget? _) {
-        final state = widget.store.state;
-        final data = widget.store.usageData ?? const UsageData();
+    return SettingsRouteScope(
+      messengerKey: _messengerKey,
+      builder: (BuildContext context) => AnimatedBuilder(
+        animation: widget.store,
+        builder: (BuildContext context, Widget? _) {
+          final state = widget.store.state;
+          final data = widget.store.usageData ?? const UsageData();
         final byModel = <String, ModelUsage>{};
         var total = const ModelUsage();
         double totalCostUsd = 0;
@@ -73,7 +91,13 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
               IconButton(
                 icon: const Icon(Icons.refresh_rounded),
                 tooltip: strings.refresh,
-                onPressed: widget.store.refreshUsage,
+                onPressed: () => unawaited(
+                  runSettingsAction(
+                    context,
+                    widget.store,
+                    widget.store.refreshUsage,
+                  ),
+                ),
               ),
             ],
           ),
@@ -229,7 +253,8 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
             ],
           ),
         );
-      },
+        },
+      ),
     );
   }
 
@@ -264,24 +289,19 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
         ],
       ),
     );
-    if (confirmed == true) {
-      final cleared = await widget.store.clearData(includeMemory: includeMemory);
-      if (!context.mounted) return;
-      if (cleared) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.clearDataSuccess)),
-        );
-      } else {
-        final err = widget.store.lastActionError;
-        if (err != null) {
-          widget.store.clearActionError();
-        }
-        final message = (err == null || err == BothyStore.clearDataFailedError)
-            ? strings.clearDataFailed
-            : err;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(message)),
-        );
+    if (confirmed == true && context.mounted) {
+      final cleared = await runSettingsAction(
+        context,
+        widget.store,
+        () => widget.store.clearData(includeMemory: includeMemory),
+        fallbackMessage: strings.clearDataFailed,
+        sentinelError: BothyStore.clearDataFailedError,
+        localizedSentinelMessage: strings.clearDataFailed,
+      );
+      if (cleared && context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(strings.clearDataSuccess)));
       }
     }
   }

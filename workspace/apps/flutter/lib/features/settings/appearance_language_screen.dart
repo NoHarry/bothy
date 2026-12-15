@@ -7,6 +7,7 @@ import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../state/app_preferences.dart';
 import '../../state/bothy_store.dart';
+import 'settings_action_feedback.dart';
 
 /// Appearance (Light/Dark/System), Language (System/中文/English), and Debug TCP transport settings.
 class AppearanceLanguageScreen extends StatefulWidget {
@@ -49,12 +50,13 @@ class _AppearanceLanguageScreenState extends State<AppearanceLanguageScreen> {
     final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
 
-    return AnimatedBuilder(
-      animation: widget.preferences,
-      builder: (BuildContext context, Widget? _) {
-        final prefs = widget.preferences;
+    return SettingsRouteScope(
+      builder: (BuildContext context) => AnimatedBuilder(
+        animation: widget.preferences,
+        builder: (BuildContext context, Widget? _) {
+          final prefs = widget.preferences;
 
-        return Scaffold(
+          return Scaffold(
           appBar: AppBar(title: Text(strings.settingsAppearanceTitle)),
           body: ListView(
             padding: const EdgeInsets.symmetric(
@@ -108,19 +110,25 @@ class _AppearanceLanguageScreenState extends State<AppearanceLanguageScreen> {
                     _ChoiceTile<AppLanguage>(
                       title: strings.languageSystem,
                       selected: prefs.language == AppLanguage.system,
-                      onTap: () => _setLanguage(AppLanguage.system),
+                      onTap: () => unawaited(
+                        _setLanguage(context, AppLanguage.system),
+                      ),
                     ),
                     Divider(color: colors.borderSubtle),
                     _ChoiceTile<AppLanguage>(
                       title: strings.languageZh,
                       selected: prefs.language == AppLanguage.zh,
-                      onTap: () => _setLanguage(AppLanguage.zh),
+                      onTap: () => unawaited(
+                        _setLanguage(context, AppLanguage.zh),
+                      ),
                     ),
                     Divider(color: colors.borderSubtle),
                     _ChoiceTile<AppLanguage>(
                       title: strings.languageEn,
                       selected: prefs.language == AppLanguage.en,
-                      onTap: () => _setLanguage(AppLanguage.en),
+                      onTap: () => unawaited(
+                        _setLanguage(context, AppLanguage.en),
+                      ),
                     ),
                   ],
                 ),
@@ -184,13 +192,20 @@ class _AppearanceLanguageScreenState extends State<AppearanceLanguageScreen> {
             ],
           ),
         );
-      },
+        },
+      ),
     );
   }
 
-  Future<void> _setLanguage(AppLanguage language) async {
+  Future<void> _setLanguage(BuildContext context, AppLanguage language) async {
     await widget.preferences.setLanguage(language);
-    unawaited(widget.store.notifyLanguageChanged());
+    if (widget.store.state.connected && context.mounted) {
+      await runSettingsAction(
+        context,
+        widget.store,
+        widget.store.notifyLanguageChanged,
+      );
+    }
   }
 
   Future<void> _applyTransportAndReconnect() async {

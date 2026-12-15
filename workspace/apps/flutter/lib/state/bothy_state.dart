@@ -3,53 +3,13 @@ import '../protocol/json_rpc.dart';
 import '../protocol/models.dart';
 import '../protocol/settings_models.dart';
 import '../transport/device_bridge.dart';
+import 'approval_context.dart';
 import 'bothy_reducer.dart';
+
+export 'approval_context.dart';
 
 /// Lifecycle phase of the transport/protocol session.
 enum ConnectionPhase { disconnected, connecting, connected, error }
-
-/// Unified pending tool approval reconciled from reverse RPC `approval/request`
-/// and/or pending transcript `ApprovalItem` rows (with strictly anchored preceding
-/// `ToolCallItem` context).
-class PendingApproval {
-  const PendingApproval({
-    required this.pendingId,
-    required this.threadId,
-    required this.itemId,
-    required this.mode,
-    this.domain = '',
-    this.toolName = '',
-    this.argumentsJson,
-    this.alwaysAsk = false,
-    this.fromReverseRpc = false,
-    this.contextAmbiguous = false,
-  });
-
-  final String pendingId;
-  final String threadId;
-  final int itemId;
-  final String domain;
-  final ConfirmationMode mode;
-  final String toolName;
-  final String? argumentsJson;
-  final bool alwaysAsk;
-  final bool fromReverseRpc;
-  final bool contextAmbiguous;
-
-  /// True when unambiguous tool context is known to let the user make an informed approval.
-  bool get hasEssentialContext =>
-      !contextAmbiguous && toolName.trim().isNotEmpty;
-}
-
-class _ToolCallCorrelation {
-  const _ToolCallCorrelation({
-    this.matched,
-    this.ambiguous = false,
-  });
-
-  final ToolCallItem? matched;
-  final bool ambiguous;
-}
 
 /// Immutable, server-authoritative UI state mirroring Kotlin `ServerState`.
 class BothyState {
@@ -81,6 +41,7 @@ class BothyState {
     this.runningThreads = const <String, String>{},
     this.providerLabel = '',
     this.stream = false,
+    this.streamStateUncertain = false,
     this.simulated = false,
     this.configSource = '',
     this.confirmationMode = ConfirmationMode.askEveryTime,
@@ -93,11 +54,13 @@ class BothyState {
     this.usageRevision = 0,
     this.offers = const <String, Offer>{},
     this.offerPictures = const <String, GeneratedPicture>{},
-    this.sessionRequestIds = const <String, Set<String>>{},
+    this.requestOwners = const <String, String>{},
+    this.conflictedRequestIds = const <String>{},
     this.trajectory = const TrajectorySnapshot(),
     this.extensions = const <String, ExtensionSection>{},
     this.reverseApprovals = const <String, ApprovalRequest>{},
     this.terminalApprovalIds = const <String>{},
+    this.suspendedApprovalIds = const <String>{},
     this.dismissedApprovalIds = const <String>{},
     this.respondingApprovalIds = const <String>{},
     this.pendingInteractions = const <InteractionRequest>[],
@@ -134,6 +97,7 @@ class BothyState {
 
   final String providerLabel;
   final bool stream;
+  final bool streamStateUncertain;
   final bool simulated;
   final String configSource;
   final ConfirmationMode confirmationMode;
@@ -147,12 +111,14 @@ class BothyState {
   final int usageRevision;
   final Map<String, Offer> offers;
   final Map<String, GeneratedPicture> offerPictures;
-  final Map<String, Set<String>> sessionRequestIds;
+  final Map<String, String> requestOwners;
+  final Set<String> conflictedRequestIds;
   final TrajectorySnapshot trajectory;
   final Map<String, ExtensionSection> extensions;
 
   final Map<String, ApprovalRequest> reverseApprovals;
   final Set<String> terminalApprovalIds;
+  final Set<String> suspendedApprovalIds;
   final Set<String> dismissedApprovalIds;
   final Set<String> respondingApprovalIds;
   final List<InteractionRequest> pendingInteractions;
@@ -187,9 +153,10 @@ class BothyState {
     return offer;
   }
 
-  /// Generated pictures scoped strictly to authoritative run/request ownership
-  /// for the active session (never inferred from tool-call IDs, turn/thread IDs,
-  /// or path substrings, and excluding images already attached to [activeOffer] cards).
+  /// Generated pictures scoped strictly to authoritative single-session request
+  /// ownership for the active session (never inferred from tool-call IDs, turn/thread
+  /// IDs, path substrings, or contradictory focus-switch completions; conflicted
+  /// requests are hidden, and images already attached to [activeOffer] cards are excluded).
   List<GeneratedPicture> get activeOfferPictures {
     if (activeThreadId.isEmpty || offerPictures.isEmpty) {
       return const <GeneratedPicture>[];
@@ -203,24 +170,40 @@ class BothyState {
             if (item.image != null && item.image!.isNotEmpty) item.image!,
         ],
     };
-    final ownedRequestIds = <String>{
-      ...?sessionRequestIds[activeThreadId],
-      if (runningThreads[activeThreadId] != null &&
-          runningThreads[activeThreadId]!.isNotEmpty)
-        runningThreads[activeThreadId]!,
-    };
-    if (ownedRequestIds.isEmpty) {
-      return const <GeneratedPicture>[];
-    }
     final result = <GeneratedPicture>[];
     for (final entry in offerPictures.entries) {
+      final requestId = entry.key;
+      if (conflictedRequestIds.contains(requestId)) continue;
       final ref = entry.value.reference;
       if (ref != null && cardRefs.contains(ref)) continue;
-      if (ownedRequestIds.contains(entry.key)) {
+
+      final owner = requestOwners[requestId];
+      final runningOwner = _uniqueRunningOwnerFor(requestId);
+      if (runningOwner == _kConflictedRunningOwner) continue;
+      if (owner != null) {
+        if (owner == activeThreadId &&
+            (runningOwner == null || runningOwner == activeThreadId)) {
+          result.add(entry.value);
+        }
+      } else if (runningOwner == activeThreadId) {
         result.add(entry.value);
       }
     }
     return result;
+  }
+
+  static const String _kConflictedRunningOwner = '\u0000conflict';
+
+  String? _uniqueRunningOwnerFor(String requestId) {
+    String? found;
+    for (final entry in runningThreads.entries) {
+      if (entry.value != requestId) continue;
+      if (found != null && found != entry.key) {
+        return _kConflictedRunningOwner;
+      }
+      found = entry.key;
+    }
+    return found;
   }
 
   List<QuestionCardEntry> get questionCards {
@@ -256,59 +239,25 @@ class BothyState {
   List<PendingApproval> get pendingApprovals {
     final byId = <String, PendingApproval>{};
     for (final req in reverseApprovals.values) {
-      if (terminalApprovalIds.contains(req.pendingId)) continue;
-      var toolName = req.toolName;
-      var argumentsJson = req.argumentsJson;
-      var contextAmbiguous = false;
-      final hasArgs = argumentsJson != null && argumentsJson.trim().isNotEmpty;
-      if (toolName.trim().isEmpty || !hasArgs) {
-        final threadItems = req.threadId == activeThreadId
-            ? items
-            : followedThreads[req.threadId];
-        if (threadItems != null) {
-          final approvalIndex = threadItems.indexWhere(
-            (ConversationItem i) =>
-                i is ApprovalItem && i.pendingId == req.pendingId,
-          );
-          if (approvalIndex >= 0) {
-            final correlation = _correlatePrecedingToolCall(
-              threadItems,
-              approvalIndex: approvalIndex,
-            );
-            if (toolName.trim().isEmpty) {
-              contextAmbiguous = correlation.ambiguous;
-              if (!correlation.ambiguous && correlation.matched != null) {
-                toolName = correlation.matched!.toolName;
-                if (!hasArgs) {
-                  argumentsJson = correlation.matched!.argumentsJson;
-                }
-              }
-            } else if (!hasArgs) {
-              if (correlation.ambiguous) {
-                contextAmbiguous = true;
-              } else if (correlation.matched != null) {
-                if (correlation.matched!.toolName == toolName) {
-                  argumentsJson = correlation.matched!.argumentsJson;
-                } else {
-                  // NEVER borrow arguments from a differently named tool call.
-                  contextAmbiguous = true;
-                }
-              }
-            }
-          }
-        }
+      if (terminalApprovalIds.contains(req.pendingId) ||
+          suspendedApprovalIds.contains(req.pendingId)) {
+        continue;
       }
-      byId[req.pendingId] = PendingApproval(
+      final threadItems =
+          (req.threadId.isEmpty || req.threadId == activeThreadId)
+              ? items
+              : followedThreads[req.threadId];
+      byId[req.pendingId] = resolveApprovalContext(
         pendingId: req.pendingId,
         threadId: req.threadId,
         itemId: req.itemId,
         domain: req.domain,
         mode: req.mode,
-        toolName: toolName,
-        argumentsJson: argumentsJson,
         alwaysAsk: req.alwaysAsk,
         fromReverseRpc: true,
-        contextAmbiguous: contextAmbiguous,
+        reverseToolName: req.toolName,
+        reverseArgumentsJson: req.argumentsJson,
+        threadItems: threadItems,
       );
     }
     for (var i = 0; i < items.length; i++) {
@@ -316,26 +265,18 @@ class BothyState {
       if (item is ApprovalItem &&
           item.status == ConfirmationStatus.pending &&
           !terminalApprovalIds.contains(item.pendingId) &&
+          !suspendedApprovalIds.contains(item.pendingId) &&
           !byId.containsKey(item.pendingId)) {
-        final correlation = _correlatePrecedingToolCall(
-          items,
-          approvalIndex: i,
-        );
-        byId[item.pendingId] = PendingApproval(
+        byId[item.pendingId] = resolveApprovalContext(
           pendingId: item.pendingId,
           threadId: activeThreadId,
           itemId: item.id,
           domain: item.domain,
           mode: item.mode,
-          toolName: correlation.ambiguous
-              ? ''
-              : (correlation.matched?.toolName ?? ''),
-          argumentsJson: correlation.ambiguous
-              ? null
-              : correlation.matched?.argumentsJson,
           alwaysAsk: item.alwaysAsk,
           fromReverseRpc: false,
-          contextAmbiguous: correlation.ambiguous,
+          threadItems: items,
+          explicitApprovalIndex: i,
         );
       }
     }
@@ -438,23 +379,58 @@ class BothyState {
   ) =>
       applyOlderPageToState(this, page, missed);
 
-  BothyState withThreadSelected(ThreadSnapshot thread) {
+  BothyState withThreadSelected(
+    ThreadSnapshot thread, {
+    bool allowAbsenceInference = true,
+    Set<String>? knownPendingIdsAtStart,
+    bool preserveLoadedOlderPrefix = false,
+  }) {
+    var nextItems = thread.items;
+    var nextHasOlder = thread.hasOlder;
+    if (preserveLoadedOlderPrefix &&
+        thread.threadId == activeThreadId &&
+        thread.hasOlder &&
+        thread.items.isNotEmpty &&
+        items.isNotEmpty) {
+      final boundaryIdx = items.indexWhere(
+        (ConversationItem i) => i.id == thread.items.first.id,
+      );
+      if (boundaryIdx > 0) {
+        final snapshotIds = thread.items.map((ConversationItem i) => i.id).toSet();
+        final olderPrefix = items
+            .sublist(0, boundaryIdx)
+            .where((ConversationItem i) => !snapshotIds.contains(i.id))
+            .toList();
+        if (olderPrefix.isNotEmpty) {
+          nextItems = <ConversationItem>[...olderPrefix, ...thread.items];
+          nextHasOlder = threadHasOlder[thread.threadId] ?? thread.hasOlder;
+        }
+      }
+    }
+
     final nextFollowed = Map<String, List<ConversationItem>>.from(followedThreads);
     if (nextFollowed.containsKey(thread.threadId)) {
-      nextFollowed[thread.threadId] = thread.items;
+      nextFollowed[thread.threadId] = nextItems;
     }
     final pendingInSnapshot = <String>{
-      for (final item in thread.items)
+      for (final item in nextItems)
         if (item is ApprovalItem && item.status == ConfirmationStatus.pending)
           item.pendingId,
     };
     final nextTerminal = Set<String>.from(terminalApprovalIds);
-    for (final item in thread.items) {
+    for (final item in nextItems) {
       if (item is ApprovalItem && item.status != ConfirmationStatus.pending) {
         nextTerminal.add(item.pendingId);
       }
     }
+    bool canInferAbsenceFor(String id) =>
+        allowAbsenceInference &&
+        !thread.hasOlder &&
+        (knownPendingIdsAtStart == null || knownPendingIdsAtStart.contains(id));
+
     final nextReverse = <String, ApprovalRequest>{};
+    final nextSuspended = Set<String>.from(suspendedApprovalIds)
+      ..removeAll(pendingInSnapshot);
     final droppedIds = <String>{};
     for (final entry in reverseApprovals.entries) {
       final id = entry.key;
@@ -464,8 +440,8 @@ class BothyState {
         continue;
       }
       if (req.threadId == thread.threadId) {
-        if (!pendingInSnapshot.contains(id)) {
-          // Authoritative snapshot of this thread no longer has pendingId as pending.
+        if (!pendingInSnapshot.contains(id) && canInferAbsenceFor(id)) {
+          // Fresh non-paged snapshot of this thread no longer has pendingId as pending.
           nextTerminal.add(id);
           droppedIds.add(id);
           continue;
@@ -479,6 +455,9 @@ class BothyState {
         droppedIds.add(id);
       }
     }
+    nextSuspended
+      ..removeAll(droppedIds)
+      ..removeAll(nextTerminal);
     final nextDismissed = Set<String>.from(dismissedApprovalIds)
       ..removeAll(droppedIds)
       ..removeAll(nextTerminal);
@@ -487,28 +466,43 @@ class BothyState {
       ..removeAll(nextTerminal);
     return copyWith(
       activeThreadId: thread.threadId,
-      items: thread.items,
+      items: nextItems,
       folded: thread.threadId == activeThreadId ? folded : const <int, bool>{},
       followedThreads: nextFollowed,
       threadHasOlder: <String, bool>{
         ...threadHasOlder,
-        thread.threadId: thread.hasOlder,
+        thread.threadId: nextHasOlder,
       },
       reverseApprovals: nextReverse,
       terminalApprovalIds: nextTerminal,
+      suspendedApprovalIds: nextSuspended,
       dismissedApprovalIds: nextDismissed,
       respondingApprovalIds: nextResponding,
     );
   }
 
-  /// Reconciles approvals against an authoritative [ThreadSnapshot] without clobbering
-  /// concurrent live transcript deltas unless [updateTranscript] is true.
+  /// Reconciles approvals against a [ThreadSnapshot] strictly by freshness.
+  ///
+  /// Explicitly terminal confirmation rows in [thread] are always applied,
+  /// whereas absence-based terminalization is ONLY allowed when:
+  /// - [allowAbsenceInference] is true (transcript & approval revisions did not move),
+  /// - `thread.hasOlder` is false (complete non-paged snapshot),
+  /// - `pendingId` existed in [knownPendingIdsAtStart] (did not arrive mid-read), and
+  /// - [targetPendingId] is either null or matches `pendingId` (targeted recovery).
   BothyState reconcileSnapshotApprovals(
     ThreadSnapshot thread, {
     bool updateTranscript = false,
+    bool allowAbsenceInference = true,
+    Set<String>? knownPendingIdsAtStart,
+    String? targetPendingId,
   }) {
     if (updateTranscript && thread.threadId == activeThreadId) {
-      return withThreadSelected(thread);
+      return withThreadSelected(
+        thread,
+        allowAbsenceInference: allowAbsenceInference,
+        knownPendingIdsAtStart: knownPendingIdsAtStart,
+        preserveLoadedOlderPrefix: true,
+      );
     }
     final pendingInSnapshot = <String>{
       for (final item in thread.items)
@@ -520,15 +514,28 @@ class BothyState {
         if (item is ApprovalItem && item.status != ConfirmationStatus.pending)
           item.pendingId: item.status,
     };
+    bool canInferAbsenceFor(String id) =>
+        allowAbsenceInference &&
+        !thread.hasOlder &&
+        (knownPendingIdsAtStart == null || knownPendingIdsAtStart.contains(id)) &&
+        (targetPendingId == null || targetPendingId == id);
+
     final nextTerminal = <String>{...terminalApprovalIds, ...terminalStatuses.keys};
     final nextReverse = Map<String, ApprovalRequest>.from(reverseApprovals);
+    final nextSuspended = Set<String>.from(suspendedApprovalIds)
+      ..removeAll(pendingInSnapshot);
     final droppedIds = <String>{};
     for (final entry in reverseApprovals.entries) {
-      if (entry.value.threadId == thread.threadId &&
-          !pendingInSnapshot.contains(entry.key)) {
-        nextTerminal.add(entry.key);
-        nextReverse.remove(entry.key);
-        droppedIds.add(entry.key);
+      final id = entry.key;
+      if (nextTerminal.contains(id)) {
+        nextReverse.remove(id);
+        droppedIds.add(id);
+      } else if (entry.value.threadId == thread.threadId &&
+          !pendingInSnapshot.contains(id) &&
+          canInferAbsenceFor(id)) {
+        nextTerminal.add(id);
+        nextReverse.remove(id);
+        droppedIds.add(id);
       }
     }
     var nextItems = items;
@@ -552,7 +559,8 @@ class BothyState {
               at: item.at,
             );
           }
-          if (!pendingInSnapshot.contains(item.pendingId)) {
+          if (!pendingInSnapshot.contains(item.pendingId) &&
+              canInferAbsenceFor(item.pendingId)) {
             nextTerminal.add(item.pendingId);
             droppedIds.add(item.pendingId);
           }
@@ -562,9 +570,14 @@ class BothyState {
       if (changed) nextItems = updated;
     }
     final nextFollowed = Map<String, List<ConversationItem>>.from(followedThreads);
-    if (nextFollowed.containsKey(thread.threadId)) {
+    if (nextFollowed.containsKey(thread.threadId) &&
+        allowAbsenceInference &&
+        !thread.hasOlder) {
       nextFollowed[thread.threadId] = thread.items;
     }
+    nextSuspended
+      ..removeAll(droppedIds)
+      ..removeAll(nextTerminal);
     final nextDismissed = Set<String>.from(dismissedApprovalIds)
       ..removeAll(droppedIds)
       ..removeAll(nextTerminal);
@@ -576,6 +589,7 @@ class BothyState {
       followedThreads: nextFollowed,
       reverseApprovals: nextReverse,
       terminalApprovalIds: nextTerminal,
+      suspendedApprovalIds: nextSuspended,
       dismissedApprovalIds: nextDismissed,
       respondingApprovalIds: nextResponding,
     );
@@ -585,33 +599,43 @@ class BothyState {
     final nextTerminal = <String>{...terminalApprovalIds, resolved.pendingId};
     final nextReverse = Map<String, ApprovalRequest>.from(reverseApprovals)
       ..remove(resolved.pendingId);
+    final nextSuspended = Set<String>.from(suspendedApprovalIds)
+      ..remove(resolved.pendingId);
     final nextDismissed = Set<String>.from(dismissedApprovalIds)
       ..remove(resolved.pendingId);
     final nextResponding = Set<String>.from(respondingApprovalIds)
       ..remove(resolved.pendingId);
-    final updatedItems = items.map((ConversationItem item) {
-      if (item is ApprovalItem && item.pendingId == resolved.pendingId) {
-        return ApprovalItem(
-          id: item.id,
-          pendingId: item.pendingId,
-          domain: item.domain,
-          mode: item.mode,
-          status: resolved.status,
-          createdAt: item.createdAt,
-          resolvedAt: item.resolvedAt,
-          alwaysAsk: item.alwaysAsk,
-          turnId: item.turnId,
-          at: item.at,
-        );
-      }
-      return item;
-    }).toList();
+    List<ConversationItem> markResolved(List<ConversationItem> list) =>
+        list.map((ConversationItem item) {
+          if (item is ApprovalItem && item.pendingId == resolved.pendingId) {
+            return ApprovalItem(
+              id: item.id,
+              pendingId: item.pendingId,
+              domain: item.domain,
+              mode: item.mode,
+              status: resolved.status,
+              createdAt: item.createdAt,
+              resolvedAt: item.resolvedAt,
+              alwaysAsk: item.alwaysAsk,
+              turnId: item.turnId,
+              at: item.at,
+            );
+          }
+          return item;
+        }).toList();
+    final updatedItems = markResolved(items);
+    final updatedFollowed = <String, List<ConversationItem>>{
+      for (final entry in followedThreads.entries)
+        entry.key: markResolved(entry.value),
+    };
     return copyWith(
       reverseApprovals: nextReverse,
       terminalApprovalIds: nextTerminal,
+      suspendedApprovalIds: nextSuspended,
       dismissedApprovalIds: nextDismissed,
       respondingApprovalIds: nextResponding,
       items: updatedItems,
+      followedThreads: updatedFollowed,
     );
   }
 
@@ -647,6 +671,7 @@ class BothyState {
     Map<String, String>? runningThreads,
     String? providerLabel,
     bool? stream,
+    bool? streamStateUncertain,
     bool? simulated,
     String? configSource,
     ConfirmationMode? confirmationMode,
@@ -659,11 +684,13 @@ class BothyState {
     int? usageRevision,
     Map<String, Offer>? offers,
     Map<String, GeneratedPicture>? offerPictures,
-    Map<String, Set<String>>? sessionRequestIds,
+    Map<String, String>? requestOwners,
+    Set<String>? conflictedRequestIds,
     TrajectorySnapshot? trajectory,
     Map<String, ExtensionSection>? extensions,
     Map<String, ApprovalRequest>? reverseApprovals,
     Set<String>? terminalApprovalIds,
+    Set<String>? suspendedApprovalIds,
     Set<String>? dismissedApprovalIds,
     Set<String>? respondingApprovalIds,
     List<InteractionRequest>? pendingInteractions,
@@ -702,6 +729,8 @@ class BothyState {
         runningThreads: runningThreads ?? this.runningThreads,
         providerLabel: providerLabel ?? this.providerLabel,
         stream: stream ?? this.stream,
+        streamStateUncertain:
+            streamStateUncertain ?? this.streamStateUncertain,
         simulated: simulated ?? this.simulated,
         configSource: configSource ?? this.configSource,
         confirmationMode: confirmationMode ?? this.confirmationMode,
@@ -714,11 +743,15 @@ class BothyState {
         usageRevision: usageRevision ?? this.usageRevision,
         offers: offers ?? this.offers,
         offerPictures: offerPictures ?? this.offerPictures,
-        sessionRequestIds: sessionRequestIds ?? this.sessionRequestIds,
+        requestOwners: requestOwners ?? this.requestOwners,
+        conflictedRequestIds:
+            conflictedRequestIds ?? this.conflictedRequestIds,
         trajectory: trajectory ?? this.trajectory,
         extensions: extensions ?? this.extensions,
         reverseApprovals: reverseApprovals ?? this.reverseApprovals,
         terminalApprovalIds: terminalApprovalIds ?? this.terminalApprovalIds,
+        suspendedApprovalIds:
+            suspendedApprovalIds ?? this.suspendedApprovalIds,
         dismissedApprovalIds: dismissedApprovalIds ?? this.dismissedApprovalIds,
         respondingApprovalIds:
             respondingApprovalIds ?? this.respondingApprovalIds,
@@ -726,55 +759,4 @@ class BothyState {
         dismissedInteractionIds:
             dismissedInteractionIds ?? this.dismissedInteractionIds,
       );
-
-  /// Correlates an approval strictly against the latest preceding [ToolCallItem]
-  /// within the same turn, anchored at [approvalIndex] (matching SDK `StatePublisher.toolCallFor`).
-  ///
-  /// Never searches after [approvalIndex], never searches without an approval row anchor,
-  /// and marks attribution ambiguous when multiple active tool calls precede the approval.
-  static _ToolCallCorrelation _correlatePrecedingToolCall(
-    List<ConversationItem> threadItems, {
-    required int approvalIndex,
-  }) {
-    if (approvalIndex <= 0 || approvalIndex >= threadItems.length) {
-      return const _ToolCallCorrelation();
-    }
-    final anchor = threadItems[approvalIndex];
-    final approvalTurnId = anchor.turnId;
-    final preceding = <ToolCallItem>[];
-
-    for (var i = approvalIndex - 1; i >= 0; i--) {
-      final item = threadItems[i];
-      if (item is UserMessageItem && item.isTurnStart) break;
-      if (approvalTurnId != null && approvalTurnId.isNotEmpty) {
-        if (item.turnId != null &&
-            item.turnId!.isNotEmpty &&
-            item.turnId != approvalTurnId) {
-          break;
-        }
-        if (item is ToolCallItem && item.turnId == approvalTurnId) {
-          preceding.add(item);
-        }
-      } else if (item is ToolCallItem) {
-        preceding.add(item);
-      }
-    }
-    if (preceding.isEmpty) {
-      return const _ToolCallCorrelation();
-    }
-
-    bool isActiveCall(ToolCallItem t) =>
-        t.status == ToolCallStatus.running ||
-        (t.status == ToolCallStatus.unknown && t.finishedAt == null);
-
-    final latest = preceding.first;
-    final activeCalls = preceding.where(isActiveCall).toList();
-    if (activeCalls.length > 1) {
-      return const _ToolCallCorrelation(ambiguous: true);
-    }
-    if (!isActiveCall(latest)) {
-      return _ToolCallCorrelation(ambiguous: activeCalls.isNotEmpty);
-    }
-    return _ToolCallCorrelation(matched: latest);
-  }
 }

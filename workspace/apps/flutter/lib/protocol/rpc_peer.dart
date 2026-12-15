@@ -33,10 +33,14 @@ class ReverseRpcResponder {
   final bool Function() _isPeerClosed;
 
   bool _settled = false;
-  bool _sending = false;
+  bool _settledByError = false;
+  Completer<void>? _inFlight;
 
   /// True once a result or error response has been delivered or the peer closed.
   bool get isSettled => _settled || _isPeerClosed();
+
+  /// True while a wire response delivery is currently in flight.
+  bool get isSending => _inFlight != null;
 
   /// Delivers a JSON-RPC result response for this reverse request.
   Future<void> respondResult(Object? result) => _deliver(
@@ -53,29 +57,40 @@ class ReverseRpcResponder {
       );
 
   Future<void> _deliver(JsonRpcResponse response) async {
-    if (_settled) return;
+    while (_inFlight != null) {
+      await _inFlight!.future;
+    }
+    if (_settled) {
+      if (_settledByError && !response.isError) {
+        throw const JsonRpcException(
+          JsonRpcErrorCodes.rejected,
+          'Reverse RPC already settled with an error response.',
+        );
+      }
+      return;
+    }
     if (_isPeerClosed()) {
       _settled = true;
+      _settledByError = true;
+      if (response.isError) return;
       throw const JsonRpcException(
         JsonRpcErrorCodes.connectionClosed,
         'RPC connection closed before reverse response could be sent.',
       );
     }
-    if (_sending) {
-      throw const JsonRpcException(
-        JsonRpcErrorCodes.internalError,
-        'Reverse RPC response delivery already in flight.',
-      );
-    }
-    _sending = true;
+    final gate = Completer<void>();
+    _inFlight = gate;
     try {
       final sendError = await _sendResponse(response);
       if (sendError == null) {
         _settled = true;
+        _settledByError = response.isError;
         return;
       }
       if (_isPeerClosed()) {
         _settled = true;
+        _settledByError = true;
+        if (response.isError) return;
       }
       if (sendError is JsonRpcException) throw sendError;
       throw JsonRpcException(
@@ -83,7 +98,12 @@ class ReverseRpcResponder {
         sendError.toString(),
       );
     } finally {
-      _sending = false;
+      if (identical(_inFlight, gate)) {
+        _inFlight = null;
+      }
+      if (!gate.isCompleted) {
+        gate.complete();
+      }
     }
   }
 }
