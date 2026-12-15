@@ -225,29 +225,46 @@ extension BothyStoreInteractions on BothyStore {
       responder: responder,
     );
 
-    final nextReverse = Map<String, ApprovalRequest>.from(_state.reverseApprovals)
-      ..[request.pendingId] = request;
-    final nextSuspended = Set<String>.from(_state.suspendedApprovalIds);
-    if (nextSuspended.contains(request.pendingId) &&
-        _state.hasLivePendingApprovalRow(
-          request.pendingId,
-          threadId: request.threadId,
-        )) {
-      nextSuspended.remove(request.pendingId);
+    final synced = _state.withSyncedApprovalEvidence();
+    final nextReverse =
+        Map<String, ApprovalRequest>.from(synced.reverseApprovals)
+          ..[request.pendingId] = request;
+    final nextEvidence =
+        Map<String, ApprovalEvidence>.from(synced.approvalEvidence);
+    final effectiveThreadId = request.threadId.isEmpty
+        ? synced.activeThreadId
+        : request.threadId;
+    final existingEv = nextEvidence[request.pendingId];
+    // Preserve ALL existing safety evidence (observed tool/args, ambiguity,
+    // suspension, durable anchorItemId). Reverse RPC ALONE NEVER clears
+    // `suspended` and NEVER discards retained transcript context.
+    if (existingEv == null) {
+      nextEvidence[request.pendingId] = ApprovalEvidence(
+        pendingId: request.pendingId,
+        threadId: effectiveThreadId,
+        anchorItemId: request.itemId != 0 ? request.itemId : null,
+        observedDomain: request.domain,
+      );
+    } else if (!existingEv.terminal) {
+      nextEvidence[request.pendingId] = existingEv.copyWith(
+        threadId: existingEv.threadId.isEmpty ? effectiveThreadId : null,
+        anchorItemId: existingEv.anchorItemId ??
+            (request.itemId != 0 ? request.itemId : null),
+      );
     }
     final nextRetained =
-        Map<String, PendingApproval>.from(_state.retainedPendingApprovals)
+        Map<String, PendingApproval>.from(synced.retainedPendingApprovals)
           ..remove(request.pendingId);
-    final nextDismissed = Set<String>.from(_state.dismissedApprovalIds)
+    final nextDismissed = Set<String>.from(synced.dismissedApprovalIds)
       ..remove(request.pendingId);
-    _state = _state
+    _state = synced
         .copyWith(
+          approvalEvidence: nextEvidence,
           reverseApprovals: nextReverse,
-          suspendedApprovalIds: nextSuspended,
           retainedPendingApprovals: nextRetained,
           dismissedApprovalIds: nextDismissed,
         )
-        .withLatchedAmbiguity();
+        .withSyncedApprovalEvidence();
     _bumpApprovalRevision();
     _notifyNow();
   }

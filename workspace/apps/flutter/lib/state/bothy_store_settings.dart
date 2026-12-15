@@ -153,7 +153,6 @@ extension BothyStoreSettings on BothyStore {
   Future<bool> setStreamEnabled(bool desired) async {
     if (_disposed || !_state.connected) return false;
     if (_state.streamStateUncertain) {
-      _uncertainDesiredStreamTarget = desired;
       _recordActionError(BothyStore.streamConfirmTimeoutError);
       return false;
     }
@@ -190,9 +189,10 @@ extension BothyStoreSettings on BothyStore {
             if (!knownNotApplied &&
                 _state.connected &&
                 _state.stream != targetForStep) {
-              _uncertainDesiredStreamTarget =
-                  _desiredStreamTarget ?? targetForStep;
-              _state = _state.copyWith(streamStateUncertain: true);
+              _state = _state.copyWith(
+                streamStateUncertain: true,
+                uncertainStreamTarget: targetForStep,
+              );
               _recordActionError(
                 BothyStore.streamConfirmTimeoutError,
                 notify: false,
@@ -217,9 +217,10 @@ extension BothyStoreSettings on BothyStore {
                 generation == _connectGeneration &&
                 _state.connected &&
                 _state.stream != targetForStep) {
-              _uncertainDesiredStreamTarget =
-                  _desiredStreamTarget ?? targetForStep;
-              _state = _state.copyWith(streamStateUncertain: true);
+              _state = _state.copyWith(
+                streamStateUncertain: true,
+                uncertainStreamTarget: targetForStep,
+              );
               _recordActionError(
                 BothyStore.streamConfirmTimeoutError,
                 notify: false,
@@ -246,17 +247,6 @@ extension BothyStoreSettings on BothyStore {
 
   void _onStateChangedForStream(JsonRpcNotification notification) {
     _checkStreamConfirmation();
-    final rawSection = asJsonMap(notification.params)['section'];
-    if (rawSection is Map<Object?, Object?> &&
-        asJsonMap(rawSection)['type']?.toString() == 'model' &&
-        !_state.streamStateUncertain &&
-        _uncertainDesiredStreamTarget != null) {
-      final desired = _uncertainDesiredStreamTarget!;
-      _uncertainDesiredStreamTarget = null;
-      if (!_streamToggleInFlight && _state.stream != desired) {
-        unawaited(setStreamEnabled(desired));
-      }
-    }
   }
 
   void _checkStreamConfirmation() {
@@ -295,7 +285,6 @@ extension BothyStoreSettings on BothyStore {
     _streamToggleInFlight = false;
     _pendingStreamTarget = null;
     _desiredStreamTarget = null;
-    _uncertainDesiredStreamTarget = null;
   }
 
   Future<bool> setBasicTool(String name, {required bool enabled}) =>

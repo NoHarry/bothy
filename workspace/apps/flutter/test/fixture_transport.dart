@@ -22,6 +22,9 @@ class FixtureTransport implements BothyTransport {
   /// Optional artificial delay or error when `send` is invoked.
   Future<void> Function(String frame)? sendHook;
 
+  /// Optional artificial delay or error when `close` is invoked.
+  Future<void> Function()? closeHook;
+
   @override
   Stream<String> get incoming => _incoming.stream;
 
@@ -140,6 +143,10 @@ class FixtureTransport implements BothyTransport {
 
   @override
   Future<void> close() async {
+    if (_closed) return;
+    if (closeHook != null) {
+      await closeHook!();
+    }
     if (_closed) return;
     _closed = true;
     if (!_done.isCompleted) _done.complete();

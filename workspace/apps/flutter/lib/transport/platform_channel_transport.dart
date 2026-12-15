@@ -171,6 +171,8 @@ class PlatformChannelTransport implements BothyTransport {
     }
   }
 
+  static const Duration _kDisconnectTimeout = Duration(milliseconds: 250);
+
   @override
   Future<void> close() async {
     if (_closed) return;
@@ -179,14 +181,16 @@ class PlatformChannelTransport implements BothyTransport {
     await _closeLocalOnly();
     if (gen == null && !owned) return;
     try {
-      if (gen != null) {
-        await _controlChannel.invokeMethod<Object?>(
-          'disconnect',
-          <String, Object?>{'generation': gen},
-        );
-      } else {
-        await _controlChannel.invokeMethod<Object?>('disconnect');
-      }
+      final disconnectFuture = gen != null
+          ? _controlChannel.invokeMethod<Object?>(
+              'disconnect',
+              <String, Object?>{'generation': gen},
+            )
+          : _controlChannel.invokeMethod<Object?>('disconnect');
+      unawaited(disconnectFuture.then<void>((_) {}, onError: (Object _) {}));
+      await disconnectFuture.timeout(_kDisconnectTimeout);
+    } on TimeoutException {
+      // Bounded native disconnect during teardown.
     } on PlatformException {
       // Best-effort native disconnect during teardown.
     } on MissingPluginException {

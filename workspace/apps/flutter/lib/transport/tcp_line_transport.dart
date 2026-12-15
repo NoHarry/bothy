@@ -108,23 +108,29 @@ class TcpLineTransport implements BothyTransport {
     return next;
   }
 
+  static const Duration _kSocketCloseTimeout = Duration(milliseconds: 250);
+
   @override
   Future<void> close() => _finalizeClose();
 
   Future<void> _finalizeClose() async {
     if (_closed) return;
     _closed = true;
-    await _subscription.cancel();
+    if (!_doneCompleter.isCompleted) {
+      _doneCompleter.complete();
+    }
+    unawaited(_subscription.cancel().catchError((Object _) {}));
+    unawaited(_incomingController.close().catchError((Object _) {}));
     try {
-      await _socket.close();
+      final closeFuture = _socket.close();
+      unawaited(closeFuture.then<void>((_) {}, onError: (Object _) {}));
+      await closeFuture.timeout(_kSocketCloseTimeout);
+    } on TimeoutException {
+      _socket.destroy();
     } on SocketException {
       _socket.destroy();
     } on StateError {
       _socket.destroy();
     }
-    if (!_doneCompleter.isCompleted) {
-      _doneCompleter.complete();
-    }
-    await _incomingController.close();
   }
 }

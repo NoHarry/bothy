@@ -42,14 +42,14 @@ class ReverseRpcResponder {
     required this.requestId,
     required this._sendResponse,
     required this._isPeerClosed,
-    required this._closePeer,
+    required this._closePeerImmediately,
   });
 
   final JsonRpcId requestId;
   final Future<_ReverseSendResult> Function(JsonRpcResponse response)
       _sendResponse;
   final bool Function() _isPeerClosed;
-  final Future<void> Function() _closePeer;
+  final void Function() _closePeerImmediately;
 
   bool _settled = false;
   bool _settledByError = false;
@@ -121,7 +121,7 @@ class ReverseRpcResponder {
       }
       if (outcome.timedOut) {
         _compromised = true;
-        await _closePeer();
+        _closePeerImmediately();
         throw outcome.error!;
       }
       if (_isPeerClosed()) {
@@ -340,11 +340,43 @@ class RpcPeer {
     }
   }
 
+  /// Bounded deadline for physical transport teardown after logical shutdown.
+  static const Duration kDefaultTransportCloseTimeout =
+      Duration(milliseconds: 250);
+
+  /// Synchronously closes the logical peer (marking closed, failing pending
+  /// outbound requests, firing [onClosed] so reverse handles clear immediately)
+  /// and starts bounded asynchronous physical transport cleanup without waiting
+  /// on a potentially stalled `transport.close()`.
+  void closeImmediately({Duration? transportCloseTimeout}) {
+    _failPendingAndClose(null);
+    unawaited(
+      _cleanupTransportBounded(
+        transportCloseTimeout ?? kDefaultTransportCloseTimeout,
+      ),
+    );
+  }
+
   /// Closes the peer, underlying transport, and fails all in-flight requests cleanly.
   Future<void> close() async {
     _failPendingAndClose(null);
     await _incomingSub.cancel();
     await _transport.close();
+  }
+
+  Future<void> _cleanupTransportBounded(Duration timeout) async {
+    final closeFuture = _transport.close();
+    unawaited(closeFuture.then<void>((_) {}, onError: (Object _) {}));
+    final subCancel = _incomingSub.cancel();
+    unawaited(subCancel.then<void>((_) {}, onError: (Object _) {}));
+    try {
+      await Future.wait<void>(<Future<void>>[
+        subCancel.catchError((Object _) {}),
+        closeFuture.catchError((Object _) {}),
+      ]).timeout(timeout);
+    } catch (_) {
+      // Bounded best-effort physical cleanup; logical peer is already closed.
+    }
   }
 
   void _handleFrame(String frame) {
@@ -390,7 +422,7 @@ class RpcPeer {
         requestId: request.id,
         sendResponse: _sendResponse,
         isPeerClosed: () => _closed,
-        closePeer: close,
+        closePeerImmediately: closeImmediately,
       );
       try {
         managed(request, responder);
@@ -424,7 +456,7 @@ class RpcPeer {
           ),
         ),
       );
-      if (outcome.timedOut) await close();
+      if (outcome.timedOut) closeImmediately();
       return;
     }
     final delivery = Completer<void>();
@@ -449,7 +481,7 @@ class RpcPeer {
       if (outcome.error == null) {
         if (!delivery.isCompleted) delivery.complete();
       } else {
-        if (outcome.timedOut) await close();
+        if (outcome.timedOut) closeImmediately();
         _completeDeliveryError(delivery, outcome.error!);
       }
     } on JsonRpcException catch (error) {
@@ -457,7 +489,7 @@ class RpcPeer {
         final outcome = await _sendResponse(
           JsonRpcResponse.error(id: request.id, error: error.toError()),
         );
-        if (outcome.timedOut) await close();
+        if (outcome.timedOut) closeImmediately();
       }
       _completeDeliveryError(delivery, error);
     } catch (error) {
@@ -471,7 +503,7 @@ class RpcPeer {
             ),
           ),
         );
-        if (outcome.timedOut) await close();
+        if (outcome.timedOut) closeImmediately();
       }
       _completeDeliveryError(delivery, error);
     }

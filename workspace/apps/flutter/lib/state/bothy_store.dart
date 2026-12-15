@@ -136,7 +136,6 @@ class BothyStore extends ChangeNotifier {
   bool _streamToggleInFlight = false;
   bool? _pendingStreamTarget;
   bool? _desiredStreamTarget;
-  bool? _uncertainDesiredStreamTarget;
   Completer<bool>? _streamConfirmCompleter;
   Timer? _streamConfirmTimer;
 
@@ -294,14 +293,14 @@ class BothyStore extends ChangeNotifier {
       final preInitReverse = _state.connectionGeneration == generation
           ? Map<String, ApprovalRequest>.from(_state.reverseApprovals)
           : const <String, ApprovalRequest>{};
-      final preInitTerminal = _state.connectionGeneration == generation
-          ? Set<String>.from(_state.terminalApprovalIds)
-          : const <String>{};
+      final preInitEvidence = _state.connectionGeneration == generation
+          ? Map<String, ApprovalEvidence>.from(_state.approvalEvidence)
+          : const <String, ApprovalEvidence>{};
       var next = BothyState.fromInitialize(
         handshake.initializeResult,
         connectionGeneration: generation,
         initialReverseApprovals: preInitReverse,
-        initialTerminalApprovalIds: preInitTerminal,
+        initialApprovalEvidence: preInitEvidence,
       );
       for (final early in handshake.earlyNotifications) {
         if (_notificationAffectsApprovals(early)) {
@@ -716,9 +715,9 @@ class BothyStore extends ChangeNotifier {
       _state = _state.copyWith(
         connectionPhase: ConnectionPhase.disconnected,
         streamStateUncertain: false,
+        clearUncertainStreamTarget: true,
+        approvalEvidence: const <String, ApprovalEvidence>{},
         reverseApprovals: const <String, ApprovalRequest>{},
-        suspendedApprovalIds: const <String>{},
-        ambiguousApprovalIds: const <String>{},
         retainedPendingApprovals: const <String, PendingApproval>{},
         respondingApprovalIds: const <String>{},
         pendingInteractions: const <InteractionRequest>[],
@@ -787,6 +786,7 @@ class BothyStore extends ChangeNotifier {
     switch (notification.method) {
       case 'approval/resolved':
       case 'thread/selected':
+      case 'thread/deleted':
         return true;
       case 'item/started':
       case 'item/updated':
@@ -800,10 +800,18 @@ class BothyStore extends ChangeNotifier {
         final rows = threadId == _state.activeThreadId
             ? _state.items
             : _state.followedThreads[threadId];
-        if (rows == null) return false;
-        return rows.any(
-          (ConversationItem item) =>
-              item.id == removedId && item is ApprovalItem,
+        if (rows != null &&
+            rows.any(
+              (ConversationItem item) =>
+                  item.id == removedId && item is ApprovalItem,
+            )) {
+          return true;
+        }
+        return _state.approvalEvidence.values.any(
+          (ApprovalEvidence ev) =>
+              !ev.terminal &&
+              ev.anchorItemId == removedId &&
+              (ev.threadId.isEmpty || ev.threadId == threadId),
         );
       default:
         return false;
