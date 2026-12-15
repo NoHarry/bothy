@@ -13,6 +13,8 @@ import cc.noharry.agent.appserver.memory.userMemoryEnabled
 import cc.noharry.agent.appserver.model.FetchFallback
 import cc.noharry.agent.appserver.model.ProviderConfig
 import cc.noharry.agent.appserver.model.SearchBackend
+import cc.noharry.agent.appserver.protocol.McpServerDraft
+import cc.noharry.agent.appserver.protocol.McpServerKind
 import cc.noharry.agent.appserver.runtime.ProviderPresets
 import cc.noharry.agent.appserver.server.AppServerConfig
 import cc.noharry.agent.appserver.server.AppServerTesting
@@ -104,7 +106,8 @@ class StoredNamesTest {
     @Test
     fun mcpServersTheirTokensAndTheConnectionSettingsAreReadWhereTheyMoved() {
         prefs("debug_mcp_servers").edit().putString("servers", """[{"id":"maps","label":"地图","kind":"HTTP","enabled":true,"url":"https://mcp.example.com/mcp"}]""").commit()
-        File(app.noBackupFilesDir, "mcp-secrets/maps.json").apply { parentFile!!.mkdirs() }.writeText("""{"token":"tok-v030","headers":{},"query":{}}""")
+        val legacySecret = File(app.noBackupFilesDir, "mcp-secrets/maps.json").apply { parentFile!!.mkdirs() }
+        legacySecret.writeText("""{"token":"tok-v030","headers":{},"query":{}}""")
         prefs("debug_mcp_provider_config").edit().putBoolean("mcp_provider_tools_json", true).commit()
         prefs("debug_search_backend").edit().putBoolean("deepseek-anthropic", true).commit()
         prefs("debug_fetch_fallback").edit().putBoolean("enabled", false).commit()
@@ -115,7 +118,15 @@ class StoredNamesTest {
 
         val server = loadMcpServers(app).single()
         assertEquals("maps" to "https://mcp.example.com/mcp", server.id to server.url)
-        assertEquals(mapOf("Authorization" to "Bearer tok-v030"), McpSecrets.requestHeaders(app, "maps"))
+        // Unbound pre-v2 legacy MCP secrets are never silently transmitted; re-saving re-binds them to the origin.
+        assertTrue(legacySecret.isFile)
+        assertEquals(emptyMap<String, String>(), McpSecrets.requestHeaders(app, "maps"))
+        val blankEdit = AppServerTesting.saveMcpServer(app, McpServerDraft("maps", "地图", McpServerKind.HTTP, url = "https://mcp.example.com/mcp"))
+        assertTrue(blankEdit.isFailure)
+        val migrated = AppServerTesting.saveMcpServer(app, McpServerDraft("maps", "地图", McpServerKind.HTTP, url = "https://mcp.example.com/mcp", token = "tok-v100"))
+        assertTrue(migrated.isSuccess)
+        assertFalse(legacySecret.exists())
+        assertEquals(mapOf("Authorization" to "Bearer tok-v100"), McpSecrets.requestHeaders(app, "maps"))
         assertTrue(loadMcpProviders(app).first { it.id == "tools_json" }.enabled)
         assertTrue(SearchBackend.usesApi(app, "deepseek-anthropic"))
         assertFalse(FetchFallback.enabled(app))
