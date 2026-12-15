@@ -1,22 +1,30 @@
 import Flutter
 import Foundation
 
-/// Phase 0 iOS stub plugin for the Bothy Mobile protocol and device channels.
+/// Phase 0 iOS stub plugin for the Bothy Mobile protocol, protocol_control, and device channels.
 ///
 /// Embedded iOS runtime support arrives with the Phase 3 KMP backend; until then, JSON-RPC requests
-/// receive a structured `-32003` error and `getDeviceStatus` reports iOS capability flags.
+/// receive a structured `-32003` error (`IOS_RUNTIME_PENDING`, non-retryable) and `getDeviceStatus`
+/// reports iOS capability flags.
 public final class BothyChannelPlugin: NSObject, FlutterPlugin {
   private static let protocolChannelName = "cc.noharry.bothy.mobile/protocol"
+  private static let protocolControlChannelName = "cc.noharry.bothy.mobile/protocol_control"
   private static let deviceChannelName = "cc.noharry.bothy.mobile/device"
   private static let iosPendingCode = -32003
+  private static let iosPendingErrorCode = "IOS_RUNTIME_PENDING"
   private static let iosPendingMessage =
     "IOS_RUNTIME_PENDING: Embedded iOS runtime awaits Phase 3 KMP backend; " +
     "use Debug TCP transport for simulator UI testing."
 
   private let protocolChannel: FlutterBasicMessageChannel
+  private let protocolControlChannel: FlutterMethodChannel
 
-  private init(protocolChannel: FlutterBasicMessageChannel) {
+  private init(
+    protocolChannel: FlutterBasicMessageChannel,
+    protocolControlChannel: FlutterMethodChannel
+  ) {
     self.protocolChannel = protocolChannel
+    self.protocolControlChannel = protocolControlChannel
     super.init()
   }
 
@@ -27,15 +35,36 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
       binaryMessenger: messenger,
       codec: FlutterStringCodec.sharedInstance()
     )
+    let protocolControlChannel = FlutterMethodChannel(
+      name: protocolControlChannelName,
+      binaryMessenger: messenger
+    )
     let deviceChannel = FlutterMethodChannel(
       name: deviceChannelName,
       binaryMessenger: messenger
     )
-    let instance = BothyChannelPlugin(protocolChannel: protocolChannel)
+    let instance = BothyChannelPlugin(
+      protocolChannel: protocolChannel,
+      protocolControlChannel: protocolControlChannel
+    )
     registrar.addMethodCallDelegate(instance, channel: deviceChannel)
+    protocolControlChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "connect", "disconnect":
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     protocolChannel.setMessageHandler { [weak instance] message, reply in
+      guard
+        let frame = message as? String,
+        !frame.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      else {
+        reply("error:empty_frame")
+        return
+      }
       reply("ok")
-      guard let frame = message as? String else { return }
       instance?.handleProtocolFrame(frame)
     }
   }
@@ -57,6 +86,8 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
     guard
       let data = frame.data(using: .utf8),
       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let method = json["method"] as? String,
+      !method.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       let id = json["id"],
       !(id is NSNull)
     else {
@@ -67,6 +98,10 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
       "error": [
         "code": Self.iosPendingCode,
         "message": Self.iosPendingMessage,
+        "data": [
+          "code": Self.iosPendingErrorCode,
+          "retryable": false,
+        ],
       ],
     ]
     guard

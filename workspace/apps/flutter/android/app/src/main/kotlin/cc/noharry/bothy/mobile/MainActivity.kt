@@ -1,5 +1,6 @@
 package cc.noharry.bothy.mobile
 
+import androidx.annotation.UiThread
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -10,6 +11,7 @@ class MainActivity : FlutterActivity() {
     private var channelBridge: MobileChannelBridge? = null
     private var deviceChannel: MobileDeviceChannel? = null
 
+    @UiThread
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         detachChannels()
@@ -18,6 +20,7 @@ class MainActivity : FlutterActivity() {
         deviceChannel = MobileDeviceChannel(this, messenger)
     }
 
+    @UiThread
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         detachChannels()
         super.cleanUpFlutterEngine(flutterEngine)
@@ -28,12 +31,13 @@ class MainActivity : FlutterActivity() {
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
-        if (deviceChannel?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+        if (deviceChannel?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) {
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
+    @UiThread
     private fun detachChannels() {
         channelBridge?.detach()
         channelBridge = null

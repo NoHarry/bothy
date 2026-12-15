@@ -107,7 +107,7 @@ architecture:
       import_prefix: "cc.noharry.bothy.app"
     # Standalone Flutter Mobile Phone Edition Android host: imports only bothy-mobile-server, never runtime SDK directly.
     - name: "bothy_mobile"
-      path: "workspace/apps/flutter/android/app/src/main/**"
+      path: "workspace/apps/flutter/android/app/src/main"
       level: 0
       import_prefix: "cc.noharry.bothy.mobile"
     # Bothy's server uses cc.noharry:agent-app-server and agent-app-protocol 0.6.1 from Maven Central by default.
@@ -119,7 +119,7 @@ architecture:
     # Standalone server for Bothy Mobile (Flutter Phone Edition): wraps agent-app-server, models, android-use,
     # device capabilities, cards, pages, and memory without automotive, voice, or local-LLM baggage.
     - name: "bothy_mobile_server"
-      path: "workspace/apps/android/bothy-mobile-server/src/main/**"
+      path: "workspace/apps/android/bothy-mobile-server/src/main"
       level: 1
       import_prefix: "cc.noharry.bothy.mobile.server"
     # Bothy's part of the protocol (voice, checks, on-device model, connectors), on the app server's protocol:

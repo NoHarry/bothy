@@ -46,6 +46,10 @@ android {
             "META-INF/beans.xml",
         )
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 kotlin {
@@ -60,6 +64,12 @@ flutter {
 
 dependencies {
     implementation("cc.noharry.bothy:bothy-mobile-server")
+    implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.core:core:1.18.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.12.2")
+    testImplementation("androidx.test:core:1.5.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 }

@@ -7,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Verifies Bothy Mobile server dependency hygiene, manifest hygiene, and safe defaults. */
+/** Verifies Bothy Mobile server and Flutter Android host dependency, manifest, and backup hygiene. */
 class MobileReleaseHardeningTest {
     @Test
     fun buildFileExcludesCarVoiceLlmAndEmbeddedKeys() {
@@ -48,7 +48,81 @@ class MobileReleaseHardeningTest {
         assertFalse(config.persona.identity.contains("车机"))
     }
 
+    @Test
+    fun flutterAndroidHostNeverImportsRuntimeOrCarServerPackages() {
+        val kotlinDir = File(FLUTTER_ANDROID_MAIN, "kotlin")
+        assertTrue("Expected Flutter Android Kotlin dir at ${kotlinDir.path}", kotlinDir.isDirectory)
+        val kotlinFiles = kotlinDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue("Expected at least one Flutter Android Kotlin source file", kotlinFiles.isNotEmpty())
+
+        for (file in kotlinFiles) {
+            val text = file.readText()
+            FORBIDDEN_FLUTTER_IMPORTS.forEach { prefix ->
+                assertFalse(
+                    "${file.path} must not import or reference $prefix",
+                    text.contains("import $prefix"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun flutterAndroidManifestEnforcesBackupExclusionsAndPermissionHygiene() {
+        val manifestFile = File(FLUTTER_ANDROID_MAIN, "AndroidManifest.xml")
+        assertTrue("Expected Flutter AndroidManifest at ${manifestFile.path}", manifestFile.isFile)
+        val manifest = manifestFile.readText()
+
+        assertTrue(manifest.contains("""android:allowBackup="false""""))
+        assertTrue(manifest.contains("""android:dataExtractionRules="@xml/data_extraction_rules""""))
+        assertTrue(manifest.contains("""android:fullBackupContent="@xml/backup_rules""""))
+        FORBIDDEN_PERMISSIONS.forEach { perm ->
+            assertFalse("Flutter AndroidManifest must not declare $perm", manifest.contains(perm))
+        }
+
+        val dataExtraction = File(FLUTTER_ANDROID_MAIN, "res/xml/data_extraction_rules.xml")
+        val backupRules = File(FLUTTER_ANDROID_MAIN, "res/xml/backup_rules.xml")
+        assertTrue("Missing ${dataExtraction.path}", dataExtraction.isFile)
+        assertTrue("Missing ${backupRules.path}", backupRules.isFile)
+        assertBackupDomainsExcluded(dataExtraction.readText(), requireCloudAndTransfer = true)
+        assertBackupDomainsExcluded(backupRules.readText(), requireCloudAndTransfer = false)
+    }
+
+    @Test
+    fun flutterGradleMirrorsAndroidRuntimeRepositoryPolicy() {
+        val flutterBuild = File("../../flutter/android/build.gradle.kts")
+        assertTrue("Expected Flutter Gradle build at ${flutterBuild.path}", flutterBuild.isFile)
+        val text = flutterBuild.readText()
+        assertTrue(text.contains("agentRuntimeRepo"))
+        assertTrue(text.contains("agentRuntimeVersion"))
+        assertTrue(text.contains("""endsWith("-SNAPSHOT")"""))
+        assertTrue(text.contains("mavenLocal()"))
+    }
+
+    private fun assertBackupDomainsExcluded(xml: String, requireCloudAndTransfer: Boolean) {
+        val sections = if (requireCloudAndTransfer) {
+            listOf(
+                xml.substringAfter("<cloud-backup>").substringBefore("</cloud-backup>"),
+                xml.substringAfter("<device-transfer>").substringBefore("</device-transfer>"),
+            )
+        } else {
+            listOf(xml)
+        }
+        sections.forEach { section ->
+            listOf("sharedpref", "file", "database").forEach { domain ->
+                assertTrue(
+                    "Expected backup exclusion for domain=$domain in section",
+                    section.contains("""<exclude domain="$domain" path="." />"""),
+                )
+            }
+        }
+    }
+
     private companion object {
+        val FLUTTER_ANDROID_MAIN = File("../../flutter/android/app/src/main")
+        val FORBIDDEN_FLUTTER_IMPORTS = listOf(
+            "cc.noharry.agent.",
+            "cc.noharry.bothy.server.",
+        )
         val FORBIDDEN_DEPS = listOf(
             "bothy-voice",
             "bothy-llm",

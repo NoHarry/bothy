@@ -1,0 +1,338 @@
+import '../protocol/interaction_models.dart';
+import '../protocol/json_rpc.dart';
+import '../protocol/models.dart';
+import 'bothy_state.dart';
+
+/// Applies a single [StateSection] snapshot to [state].
+BothyState applySectionToState(BothyState state, StateSection section) {
+  return switch (section) {
+    RunSection() => state.copyWith(
+        activity: section.activity,
+        activityTool: section.tool,
+        runtimeStatus: section.runtimeStatus,
+        isRunning: section.isRunning,
+        currentRequest: section.currentRequest,
+        clearCurrentRequest: section.currentRequest == null,
+        runStartedAtEpochMillis: section.runStartedAtEpochMillis,
+        clearRunStartedAt: section.runStartedAtEpochMillis == null,
+        lastRun: section.lastRun,
+        clearLastRun: section.lastRun == null,
+        activeSessionCount: section.activeSessionCount,
+        maxActiveSessions: section.maxActiveSessions,
+        runningThreads: section.runningThreads,
+      ),
+    ModelSection() => state.copyWith(
+        providerLabel: section.providerLabel,
+        stream: section.stream,
+        simulated: section.simulated,
+        configSource: section.configSource,
+        confirmationMode: section.confirmationMode,
+        configEditor: section.configEditor,
+      ),
+    ContextSection() => state.copyWith(
+        tokenUsage: section.tokenUsage,
+        contextUsage: section.contextUsage,
+      ),
+    McpSection() => state.copyWith(mcpProviders: section.mcpProviders),
+    PreferencesSection() => state.copyWith(preferences: section.preferences),
+    MemorySection() => state.copyWith(memory: section.memory),
+    UsageSection() => state.copyWith(usageRevision: section.revision),
+    OffersSection() => state.copyWith(
+        offers: section.offers,
+        offerPictures: section.pictures,
+      ),
+    TrajectorySection() => state.copyWith(trajectory: section.trajectory),
+    ExtensionSection() => state.copyWith(
+        extensions: <String, ExtensionSection>{
+          ...state.extensions,
+          section.name: section,
+        },
+      ),
+    UnknownStateSection() => state,
+  };
+}
+
+/// Applies one server notification to [state] without mutating inputs.
+BothyState applyNotificationToState(
+  BothyState state,
+  JsonRpcNotification notification,
+) {
+  final params = asJsonMap(notification.params);
+  switch (notification.method) {
+    case 'server/features':
+      return state.copyWith(
+        features: asJsonList(params['features']).map((Object? e) => '$e').toSet(),
+      );
+    case 'thread/list/changed':
+      final changed = ThreadListResult.fromJson(params);
+      final switched = changed.activeThreadId != state.activeThreadId;
+      return state.copyWith(
+        sessions: changed.threads,
+        sessionsLoading: changed.loading,
+        activeThreadId: changed.activeThreadId,
+        items: switched ? const <ConversationItem>[] : state.items,
+        folded: switched ? const <int, bool>{} : state.folded,
+      );
+    case 'thread/selected':
+      return state.withThreadSelected(ThreadSnapshot.fromJson(params));
+    case 'turn/started':
+      return _applyTurnStarted(state, params);
+    case 'turn/completed':
+      return _applyTurnCompleted(state, params);
+    case 'item/started':
+    case 'item/updated':
+    case 'item/delta':
+    case 'item/removed':
+    case 'item/moved':
+      return _applyItemNotification(state, notification, params);
+    case 'state/changed':
+      final rawSection = params['section'];
+      if (rawSection is! Map<Object?, Object?>) return state;
+      return applySectionToState(state, StateSection.fromJson(asJsonMap(rawSection)));
+    case 'approval/resolved':
+      return state.withApprovalResolved(ApprovalResolved.fromJson(params));
+    case 'interaction/requested':
+      final rawReq = params['request'];
+      if (rawReq is! Map<Object?, Object?>) return state;
+      final request = InteractionRequest.fromJson(asJsonMap(rawReq));
+      final next = state.pendingInteractions
+          .where((InteractionRequest r) => r.interactionId != request.interactionId)
+          .toList()
+        ..add(request);
+      final nextDismissed = Set<String>.from(state.dismissedInteractionIds)
+        ..remove(request.interactionId);
+      return state.copyWith(
+        pendingInteractions: next,
+        dismissedInteractionIds: nextDismissed,
+      );
+    case 'interaction/resolved':
+      final resolved = InteractionResolved.fromJson(params);
+      final next = state.pendingInteractions
+          .where((InteractionRequest r) => r.interactionId != resolved.interactionId)
+          .toList();
+      final nextDismissed = Set<String>.from(state.dismissedInteractionIds)
+        ..remove(resolved.interactionId);
+      return state.copyWith(
+        pendingInteractions: next,
+        dismissedInteractionIds: nextDismissed,
+      );
+    default:
+      return state;
+  }
+}
+
+/// Prepends an older transcript page in server order, replaying concurrent notifications
+/// including cross-boundary `item/moved` events (exact parity with Kotlin `ServerState.withOlderPage`).
+BothyState applyOlderPageToState(
+  BothyState state,
+  ThreadSnapshot page,
+  List<JsonRpcNotification> missed,
+) {
+  final isCurrent = page.threadId == state.activeThreadId;
+  final current = isCurrent ? state.items : state.followedThreads[page.threadId];
+  if (current == null) return state;
+
+  final pageIds = page.items.map((ConversationItem e) => e.id).toSet();
+  var older = List<ConversationItem>.from(page.items);
+
+  for (final notification in missed) {
+    if (threadIdOfNotification(notification) != page.threadId) continue;
+    final params = asJsonMap(notification.params);
+    final int? id = switch (notification.method) {
+      'item/started' || 'item/updated' => asInt(asJsonMap(params['item'])['id']),
+      'item/delta' || 'item/removed' => asInt(params['itemId']),
+      _ => null,
+    };
+    if (id != null && pageIds.contains(id)) {
+      older = applyItemEvent(older, notification, params);
+    }
+  }
+
+  final liveById = <int, ConversationItem>{
+    for (final item in current) item.id: item,
+  };
+  final merged = <ConversationItem>[
+    for (final item in older) liveById[item.id] ?? item,
+    for (final item in current)
+      if (!pageIds.contains(item.id)) item,
+  ];
+
+  var positioned = merged;
+  for (final notification in missed) {
+    if (notification.method == 'item/moved' &&
+        threadIdOfNotification(notification) == page.threadId) {
+      positioned = applyItemEvent(
+        positioned,
+        notification,
+        asJsonMap(notification.params),
+      );
+    }
+  }
+
+  final nextFollowed =
+      Map<String, List<ConversationItem>>.from(state.followedThreads);
+  if (nextFollowed.containsKey(page.threadId)) {
+    nextFollowed[page.threadId] = positioned;
+  }
+  return state.copyWith(
+    items: isCurrent ? positioned : state.items,
+    followedThreads: nextFollowed,
+    threadHasOlder: <String, bool>{
+      ...state.threadHasOlder,
+      page.threadId: page.hasOlder,
+    },
+  );
+}
+
+/// Extracts `threadId` from item notifications, or null for non-item notifications.
+String? threadIdOfNotification(JsonRpcNotification notification) {
+  return switch (notification.method) {
+    'item/started' ||
+    'item/updated' ||
+    'item/delta' ||
+    'item/removed' ||
+    'item/moved' =>
+      asJsonMap(notification.params)['threadId']?.toString(),
+    _ => null,
+  };
+}
+
+/// Pure item-list reducer preserving opaque server ordering.
+List<ConversationItem> applyItemEvent(
+  List<ConversationItem> rows,
+  JsonRpcNotification notification,
+  Map<String, Object?> params,
+) {
+  switch (notification.method) {
+    case 'item/started':
+    case 'item/updated':
+      final rawItem = params['item'];
+      if (rawItem is! Map<Object?, Object?>) return rows;
+      return _upsertItem(rows, ConversationItem.fromJson(asJsonMap(rawItem)));
+    case 'item/delta':
+      final itemId = asInt(params['itemId']);
+      final delta = params['delta']?.toString() ?? '';
+      if (itemId == null || delta.isEmpty) return rows;
+      return _applyDelta(rows, itemId, delta);
+    case 'item/removed':
+      final itemId = asInt(params['itemId']);
+      if (itemId == null) return rows;
+      return rows.where((ConversationItem e) => e.id != itemId).toList();
+    case 'item/moved':
+      final itemId = asInt(params['itemId']);
+      final beforeItemId = asInt(params['beforeItemId']);
+      if (itemId == null) return rows;
+      return _moveItem(rows, itemId, beforeItemId);
+    default:
+      return rows;
+  }
+}
+
+BothyState _applyTurnStarted(BothyState state, Map<String, Object?> params) {
+  final threadId = params['threadId']?.toString() ?? '';
+  final requestId = params['requestId']?.toString() ?? '';
+  final startedAt = asInt(params['startedAtEpochMillis']);
+  final nextRunning = <String, String>{...state.runningThreads};
+  if (threadId.isNotEmpty) nextRunning[threadId] = requestId;
+  final isActive = threadId == state.activeThreadId;
+  return state.copyWith(
+    runningThreads: nextRunning,
+    isRunning: isActive ? true : state.isRunning,
+    runStartedAtEpochMillis: isActive ? startedAt : state.runStartedAtEpochMillis,
+  );
+}
+
+BothyState _applyTurnCompleted(BothyState state, Map<String, Object?> params) {
+  final threadId = params['threadId']?.toString() ?? '';
+  final nextRunning = <String, String>{...state.runningThreads}..remove(threadId);
+  final rawResult = params['result'];
+  final result = rawResult is Map<Object?, Object?>
+      ? RunResult.fromJson(asJsonMap(rawResult))
+      : null;
+  final isActive = threadId == state.activeThreadId;
+  return state.copyWith(
+    runningThreads: nextRunning,
+    isRunning: isActive ? false : state.isRunning,
+    lastRun: isActive && result != null ? result : state.lastRun,
+  );
+}
+
+BothyState _applyItemNotification(
+  BothyState state,
+  JsonRpcNotification notification,
+  Map<String, Object?> params,
+) {
+  final threadId = params['threadId']?.toString();
+  if (threadId == null || threadId.isEmpty) return state;
+  final isCurrent = threadId == state.activeThreadId;
+  final followed = state.followedThreads[threadId];
+  if (!isCurrent && followed == null) return state;
+
+  final nextItems =
+      isCurrent ? applyItemEvent(state.items, notification, params) : state.items;
+  final nextFollowed = followed != null
+      ? <String, List<ConversationItem>>{
+          ...state.followedThreads,
+          threadId: applyItemEvent(followed, notification, params),
+        }
+      : state.followedThreads;
+
+  var nextFolded = state.folded;
+  if (notification.method == 'item/removed') {
+    final removedId = asInt(params['itemId']);
+    if (removedId != null && state.folded.containsKey(removedId)) {
+      nextFolded = Map<int, bool>.from(state.folded)..remove(removedId);
+    }
+  }
+  return state.copyWith(
+    items: nextItems,
+    followedThreads: nextFollowed,
+    folded: nextFolded,
+  );
+}
+
+List<ConversationItem> _upsertItem(
+  List<ConversationItem> rows,
+  ConversationItem item,
+) {
+  final index = rows.indexWhere((ConversationItem e) => e.id == item.id);
+  if (index < 0) return <ConversationItem>[...rows, item];
+  final next = List<ConversationItem>.from(rows);
+  next[index] = item;
+  return next;
+}
+
+List<ConversationItem> _applyDelta(
+  List<ConversationItem> rows,
+  int itemId,
+  String delta,
+) {
+  final index = rows.indexWhere((ConversationItem e) => e.id == itemId);
+  if (index < 0) return rows;
+  final target = rows[index];
+  if (target is! MessageItem) return rows;
+  final next = List<ConversationItem>.from(rows);
+  next[index] = target.appendDelta(delta);
+  return next;
+}
+
+List<ConversationItem> _moveItem(
+  List<ConversationItem> rows,
+  int itemId,
+  int? beforeItemId,
+) {
+  final rowIndex = rows.indexWhere((ConversationItem e) => e.id == itemId);
+  if (rowIndex < 0 || beforeItemId == itemId) return rows;
+  if (beforeItemId != null &&
+      !rows.any((ConversationItem e) => e.id == beforeItemId)) {
+    return rows;
+  }
+  final moving = rows[rowIndex];
+  final remaining = rows.where((ConversationItem e) => e.id != itemId).toList();
+  final insertIndex = beforeItemId == null
+      ? remaining.length
+      : remaining.indexWhere((ConversationItem e) => e.id == beforeItemId);
+  if (insertIndex < 0) return rows;
+  remaining.insert(insertIndex, moving);
+  return remaining;
+}
