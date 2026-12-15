@@ -74,13 +74,17 @@ class _RecoveryFixture {
   late final FixtureTransport transport;
   late final BothyStore store;
 
-  Future<void> connect({bool hasOlder = false, bool withQ = false}) async {
+  Future<void> connect({
+    bool hasOlder = false,
+    bool withQ = false,
+    List<_Json>? items,
+  }) async {
     transport = FixtureTransport(
       onRequest: (method, params) => switch (method) {
         'initialize' => sampleInitializeResult(
           activeThreadId: 't1',
           hasOlder: hasOlder,
-          items: _rows(withQ: withQ),
+          items: items ?? _rows(withQ: withQ),
         ),
         'thread/read' => _reads.removeAt(0).serve(),
         'thread/readOlder' => older.serve(),
@@ -101,7 +105,11 @@ class _RecoveryFixture {
     return gate;
   }
 
-  Future<_ReadGate> startRecovery(String id, {bool reverse = false}) async {
+  Future<_ReadGate> startRecovery(
+    String id, {
+    bool reverse = false,
+    int itemId = 2,
+  }) async {
     Future<_Json>? response;
     if (reverse) {
       response = transport.sendReverseRequest(
@@ -109,7 +117,7 @@ class _RecoveryFixture {
         method: 'approval/request',
         params: reverseApprovalParams(
           pendingId: id,
-          itemId: 2,
+          itemId: itemId,
           toolName: 'write_file',
           argumentsJson: _args,
         ),
@@ -178,7 +186,7 @@ class _RecoveryFixture {
 
 enum _UpdateTiming { beforeRecovery, afterRecovery, none }
 
-/// Registers the R9 and R10 approval recovery regressions.
+/// Registers the R9–R11 approval recovery regressions.
 void registerHardeningStoreR9RecoveryTests() {
   group('R9 — Approval recovery (Store)', () {
     test(
@@ -203,6 +211,20 @@ void registerHardeningStoreR9RecoveryTests() {
     test(
       'resolvedQRecoveryCannotMaskLaterPRecoveryContradiction',
       _checkResolvedQRecovery,
+    );
+  });
+  group('R11 — Approval recovery (Store)', () {
+    test(
+      'laterQRecoveryCannotDiscardEarlierPContradiction',
+      _checkCompetingReads,
+    );
+    test(
+      'historicalHydrationDuringRecoveryCannotMaskTargetContradiction',
+      _checkHistoricalHydration,
+    );
+    test(
+      'supersededRecoveryCannotReleaseReplacementDecisionGuard',
+      _checkReplacementDecision,
     );
   });
 }
@@ -461,4 +483,217 @@ Future<void> _checkConcurrentRecoveries() async {
     await fixture.checkRetry(allowed: false);
     fixture.store.dispose();
   }
+}
+
+enum _Competitor { recovery, failedRecovery, failedRefresh }
+
+Future<void> _checkCompetingReads() async {
+  for (final pStartsFirst in [true, false]) {
+    for (final pFinishesFirst in [true, false]) {
+      for (final competitor in _Competitor.values) {
+        for (final (rows, allowed) in [
+          (_rows(withQ: true, arguments: '{"path":"b"}'), false),
+          (_rows(withQ: true, ambiguous: true), false),
+          (_rows(withQ: true), true),
+        ]) {
+          await _raceCompetingRead(
+            competitor,
+            _page(rows),
+            pStartsFirst: pStartsFirst,
+            pFinishesFirst: pFinishesFirst,
+            allowed: allowed,
+          );
+        }
+      }
+    }
+  }
+
+  // A newer compatible read supersedes the older one even without a revision bump.
+  for (final refresh in [false, true]) {
+    final fixture = _RecoveryFixture();
+    await fixture.connect(withQ: true);
+    final p = await fixture.startRecovery('p');
+    final compatible = _page(_rows(withQ: true));
+    if (refresh) {
+      final gate = fixture.nextRead();
+      final refreshing = fixture.store.refreshActiveThread();
+      await gate.started;
+      gate.reply.complete(compatible);
+      expect(await refreshing, isTrue);
+    } else {
+      final q = await fixture.startRecovery('q');
+      await fixture.finishRecovery(q, 'q', compatible);
+    }
+    await fixture.finishRecovery(p, 'p', _page(_rows(ambiguous: true)));
+    await fixture.checkRetry(allowed: true);
+    fixture.store.dispose();
+  }
+}
+
+Future<void> _raceCompetingRead(
+  _Competitor competitor,
+  _Json snapshot, {
+  required bool pStartsFirst,
+  required bool pFinishesFirst,
+  required bool allowed,
+}) async {
+  final fixture = _RecoveryFixture();
+  await fixture.connect(withQ: true);
+  final store = fixture.store;
+  late final _ReadGate p;
+  if (pStartsFirst) p = await fixture.startRecovery('p');
+  final refresh = competitor == _Competitor.failedRefresh;
+  final other = refresh ? fixture.nextRead() : await fixture.startRecovery('q');
+  final refreshing = refresh ? store.refreshActiveThread() : null;
+  await other.started;
+  if (!pStartsFirst) p = await fixture.startRecovery('p');
+
+  if (pFinishesFirst) {
+    await fixture.finishRecovery(p, 'p', snapshot);
+    expect(store.state.pendingApprovalById('p')!.hasEssentialContext, allowed);
+  }
+  if (competitor == _Competitor.recovery) {
+    await fixture.finishRecovery(other, 'q', snapshot);
+    expect(store.state.pendingApprovalById('p')!.hasEssentialContext, allowed);
+  } else {
+    other.reply.completeError(StateError('competing read failed'));
+    if (refreshing != null) {
+      expect(await refreshing, isFalse);
+    } else {
+      await Future<void>.delayed(Duration.zero);
+      expect(store.state.respondingApprovalIds, isNot(contains('q')));
+    }
+  }
+  if (!pFinishesFirst) await fixture.finishRecovery(p, 'p', snapshot);
+  expect(store.state.pendingApprovalById('q')!.hasEssentialContext, isTrue);
+  await fixture.checkRetry(allowed: allowed);
+  store.dispose();
+}
+
+Future<void> _checkHistoricalHydration() async {
+  for (final reverse in [false, true]) {
+    for (final offWindow in [true, false]) {
+      for (final (rows, allowed) in [
+        (_rows(done: true), false),
+        (_rows(arguments: '{"path":"b"}'), false),
+        (_rows(ambiguous: true), false),
+        (_rows(), true),
+      ]) {
+        await _hydrateDuringRecovery(
+          reverse: reverse,
+          offWindow: offWindow,
+          rows: rows,
+          allowed: allowed,
+        );
+      }
+      // Replacing either live row, even with identical fields, wins over the read.
+      for (final live in _rows()) {
+        await _hydrateDuringRecovery(
+          reverse: reverse,
+          offWindow: offWindow,
+          rows: _rows(done: true),
+          allowed: true,
+          live: live,
+        );
+      }
+    }
+  }
+}
+
+Future<void> _hydrateDuringRecovery({
+  required bool reverse,
+  required bool offWindow,
+  required List<_Json> rows,
+  required bool allowed,
+  _Json? live,
+}) async {
+  final fixture = _RecoveryFixture();
+  await fixture.connect(hasOlder: true);
+  final store = fixture.store;
+  if (offWindow) {
+    final gate = fixture.nextRead();
+    final refreshing = store.refreshActiveThread();
+    await gate.started;
+    gate.reply.complete(
+      _page([
+        {'type': 'message', 'id': 9, 'role': 'ASSISTANT', 'content': 'Recent'},
+      ], hasOlder: true),
+    );
+    expect(await refreshing, isTrue);
+    expect(store.state.retainedPendingApprovals, contains('p'));
+  }
+  final p = await fixture.startRecovery('p', reverse: reverse);
+  final evidence = store.state.approvalEvidence['p'];
+  final loading = store.loadOlder();
+  await fixture.older.started;
+  final history = offWindow
+      ? _rows()
+      : [approvalItemJson(id: -3, pendingId: 'p')];
+  fixture.older.reply.complete(_page(history));
+  expect(await loading, isTrue);
+  expect(store.state.historicalItemIdsForThread('t1'), offWindow ? {1, 2} : {-3});
+  expect(store.state.approvalEvidence['p'], evidence);
+  expect(store.state.hasLivePendingApprovalRow('p'), !offWindow);
+  if (live != null) await fixture.updateItem(live);
+  await fixture.finishRecovery(p, 'p', _page(rows));
+  expect(store.state.approvalEvidence['p']!.toolObservationRevoked, !allowed);
+  await fixture.checkRetry(allowed: allowed);
+  store.dispose();
+}
+
+Future<void> _checkReplacementDecision() async {
+  for (final reverse in [false, true]) {
+    for (final result in ['pending', 'failure', 'terminal']) {
+      final fixture = _RecoveryFixture();
+      final ephemeral = [_tool(), approvalItemJson(id: -3, pendingId: 'p')];
+      await fixture.connect(items: ephemeral);
+      final store = fixture.store;
+      final a = await fixture.startRecovery('p', reverse: reverse, itemId: -3);
+      fixture.transport.emitNotification('item/removed', {
+        'threadId': 't1',
+        'itemId': -3,
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(store.state.isApprovalSuspended('p'), isTrue);
+      expect(store.state.respondingApprovalIds, isEmpty);
+      await fixture.updateItem(approvalItemJson(id: 2, pendingId: 'p'));
+      expect(store.state.pendingApprovalById('p')!.itemId, 2);
+      final b = await fixture.startRecovery('p', reverse: reverse);
+
+      if (result == 'failure') {
+        a.reply.completeError(StateError('superseded read failed'));
+      } else if (result == 'terminal') {
+        a.reply.complete(_page([
+          approvalItemJson(id: -3, pendingId: 'p', status: 'DENIED'),
+        ]));
+      } else {
+        a.reply.complete(_page(ephemeral));
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(store.lastActionError, isNull);
+      if (result == 'terminal') {
+        expect(store.state.isApprovalTerminal('p'), isTrue);
+        expect(store.state.respondingApprovalIds, isEmpty);
+        b.reply.complete(_page(_rows()));
+        await Future<void>.delayed(Duration.zero);
+        expect(store.state.pendingApprovalById('p'), isNull);
+      } else {
+        await _checkGuardWhileOutstanding(fixture, b);
+      }
+      store.dispose();
+    }
+  }
+}
+
+Future<void> _checkGuardWhileOutstanding(_RecoveryFixture fixture, _ReadGate b) async {
+  final store = fixture.store;
+  expect(store.state.respondingApprovalIds, contains('p'));
+  expect(store.state.pendingApprovalById('p')!.hasEssentialContext, isTrue);
+  final before = fixture.transport.sentMessages.length;
+  expect(await store.decideApproval('p', ApprovalDecision.approve), isFalse);
+  expect(await store.decideApproval('p', ApprovalDecision.deny), isFalse);
+  expect(fixture.transport.sentMessages, hasLength(before));
+  await fixture.finishRecovery(b, 'p', _page(_rows()));
+  expect(store.lastActionError, contains('please retry'));
+  await fixture.checkRetry(allowed: true);
 }

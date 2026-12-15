@@ -131,6 +131,8 @@ class BothyStore extends ChangeNotifier {
   int _dataEpoch = 0;
   int _transcriptRevision = 0;
   int _approvalRevision = 0;
+  int _threadReadSeq = 0;
+  int _decisionAttemptSeq = 0;
   int _pagingToken = 0;
   Future<void> _lifecycleQueue = Future<void>.value();
 
@@ -147,7 +149,9 @@ class BothyStore extends ChangeNotifier {
   final Map<String, _PendingReverseApproval> _approvalHandles =
       <String, _PendingReverseApproval>{};
   final Map<String, Timer> _approvalRecoveryTimers = <String, Timer>{};
+  final _activeDecisionAttempt = <String, int>{};
   final _latestApprovalRecovery = <String, _ApprovalRecoveryTarget>{};
+  final _latestAppliedFreshReadSeq = <String, int>{};
   final LinkedHashMap<String, String> _pageCache = LinkedHashMap<String, String>();
   final LinkedHashMap<String, Uint8List> _pictureCache =
       LinkedHashMap<String, Uint8List>();
@@ -481,7 +485,7 @@ class BothyStore extends ChangeNotifier {
   Future<bool> refreshActiveThread() {
     final threadId = _state.activeThreadId;
     if (threadId.isEmpty) return Future<bool>.value(false);
-    _latestApprovalRecovery.remove(threadId);
+    final seq = ++_threadReadSeq;
     final generation = _connectGeneration;
     final epoch = _selectionEpoch;
     final revBefore = _threadTranscriptRevision[threadId] ?? 0;
@@ -492,13 +496,16 @@ class BothyStore extends ChangeNotifier {
       if (_disposed ||
           generation != _connectGeneration ||
           epoch != _selectionEpoch ||
-          _state.activeThreadId != threadId) {
+          _state.activeThreadId != threadId ||
+          snapshot.threadId != threadId) {
         return;
       }
       final transcriptChanged =
           (_threadTranscriptRevision[threadId] ?? 0) != revBefore;
       final approvalChanged = _approvalRevision != approvalRevBefore;
-      if (transcriptChanged || approvalChanged) {
+      if (transcriptChanged ||
+          approvalChanged ||
+          seq < (_latestAppliedFreshReadSeq[threadId] ?? 0)) {
         _state = _state.reconcileSnapshotApprovals(
           snapshot,
           updateTranscript: false,
@@ -517,6 +524,7 @@ class BothyStore extends ChangeNotifier {
         knownPendingIdsAtStart: knownPendingIdsAtStart,
         preserveLoadedOlderPrefix: true,
       );
+      _latestAppliedFreshReadSeq[threadId] = seq;
       _reconcileApprovalHandlesWithState();
       _bumpSnapshotEpoch(snapshot.threadId);
       _bumpTranscriptRevision(snapshot.threadId);

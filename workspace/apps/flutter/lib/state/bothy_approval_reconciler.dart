@@ -763,20 +763,28 @@ BothyState reconcileSnapshotApprovalsForState(
   final cachedRows = thread.threadId == synced.activeThreadId
       ? synced.items
       : synced.followedThreads[thread.threadId];
-  // The targeted check includes terminal tools, even for an off-window
-  // confirmation. Only a globally fresh read may revoke other tools.
+  // A fresh recovery supersedes older reads for this thread. Check explicit
+  // contradictions for every pending approval, but infer absence only for
+  // the requested target. After unrelated changes only that target is safe.
   if ((isFresh || allowTargetContradictions) &&
       targetPendingId != null &&
       targetPendingId.isNotEmpty) {
-    reconcileTargetedRecoverySnapshot(
-      state: synced,
-      snapshot: thread,
-      targetPendingId: targetPendingId,
-      allowMissingToolInference: isFresh,
-      nextEvidence: nextEvidence,
-      nextHistorical: nextHistorical,
-      nextRetained: nextRetained,
-    );
+    final targets = <String>{
+      targetPendingId,
+      if (isFresh) ...?knownPendingIdsAtStart,
+    };
+    for (final id in targets) {
+      if (synced.isApprovalSuspended(id)) continue;
+      reconcileTargetedRecoverySnapshot(
+        state: synced,
+        snapshot: thread,
+        targetPendingId: id,
+        allowMissingToolInference: isFresh && id == targetPendingId,
+        nextEvidence: nextEvidence,
+        nextHistorical: nextHistorical,
+        nextRetained: nextRetained,
+      );
+    }
   }
   if (isFresh) {
     revokeTerminalToolsAndMarkCached(

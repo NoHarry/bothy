@@ -1,10 +1,11 @@
 part of 'bothy_store.dart';
 
-// One per recovery read. Only the latest read for a thread may revoke tool
-// context, and only while the target's own evidence and rows are unchanged.
+// A competing read for another approval only supersedes this one after
+// applying a fresh snapshot that checked the whole thread.
 class _ApprovalRecoveryTarget {
   _ApprovalRecoveryTarget(BothyStore store, this.threadId, this.pendingId)
-      : epochBefore = store._selectionEpoch,
+      : seq = ++store._threadReadSeq,
+        epochBefore = store._selectionEpoch,
         evidence = store._state.approvalEvidence[pendingId],
         reverse = store._state.reverseApprovals[pendingId] {
     rows = _targetRows(store._state);
@@ -12,35 +13,38 @@ class _ApprovalRecoveryTarget {
 
   final String threadId;
   final String pendingId;
+  final int seq;
   final int epochBefore;
   final ApprovalEvidence? evidence;
   final ApprovalRequest? reverse;
-  late final List<(ConversationItem, bool)> rows;
+  late final List<ConversationItem> rows;
 
   bool isCurrent(BothyStore store, ThreadSnapshot snapshot) =>
       epochBefore == store._selectionEpoch &&
       snapshot.threadId == threadId &&
-      identical(store._latestApprovalRecovery[threadId], this) &&
+      identical(store._latestApprovalRecovery[pendingId], this) &&
+      seq > (store._latestAppliedFreshReadSeq[threadId] ?? 0) &&
       store._state.approvalEvidence[pendingId] == evidence &&
       identical(store._state.reverseApprovals[pendingId], reverse) &&
       listEquals(rows, _targetRows(store._state));
 
-  // Paging preserves row identity. A live upsert replaces the row even if
-  // every field is unchanged. Compare relative order and provenance as well.
-  List<(ConversationItem, bool)> _targetRows(BothyState state) {
+  // Paging can add historical copies. Only live row identity and relative
+  // order matter, including a live replacement with identical fields.
+  List<ConversationItem> _targetRows(BothyState state) {
     final items = threadId == state.activeThreadId
         ? state.items
         : state.followedThreads[threadId] ?? const <ConversationItem>[];
     return [
       for (final row in items)
-        if (row is ApprovalItem && row.pendingId == pendingId ||
-            row is ToolCallItem &&
-                evidenceTracksToolItem(
-                  evidence,
-                  toolItemId: row.id,
-                  toolCallId: row.toolCallId,
-                ))
-          (row, state.isHistoricalItem(threadId, row.id)),
+        if (!state.isHistoricalItem(threadId, row.id) &&
+            (row is ApprovalItem && row.pendingId == pendingId ||
+                row is ToolCallItem &&
+                    evidenceTracksToolItem(
+                      evidence,
+                      toolItemId: row.id,
+                      toolCallId: row.toolCallId,
+                    )))
+          row,
     ];
   }
 }
@@ -90,10 +94,26 @@ extension BothyStoreInteractions on BothyStore {
       return false;
     }
 
+    final attemptToken = ++_decisionAttemptSeq;
+    _activeDecisionAttempt[pendingId] = attemptToken;
     _state = _state.copyWith(
       respondingApprovalIds: <String>{..._state.respondingApprovalIds, pendingId},
     );
     _notifyNow();
+
+    void onSendFailed(Object error) {
+      if (_disposed ||
+          generation != _connectGeneration ||
+          _activeDecisionAttempt[pendingId] != attemptToken) {
+        return;
+      }
+      _activeDecisionAttempt.remove(pendingId);
+      final nextResponding = Set<String>.from(_state.respondingApprovalIds)
+        ..remove(pendingId);
+      _recordActionError(_describeError(error), notify: false);
+      _state = _state.copyWith(respondingApprovalIds: nextResponding);
+      _notifyNow();
+    }
 
     final handle = _approvalHandles[pendingId];
     if (handle != null &&
@@ -109,7 +129,9 @@ extension BothyStoreInteractions on BothyStore {
           _approvalHandles.remove(pendingId);
         }
         if (!_disposed && generation == _connectGeneration) {
-          _startApprovalRecoveryTimer(generation, pendingId, approval.threadId);
+          _startApprovalRecoveryTimer(
+            generation, pendingId, approval.threadId, attemptToken,
+          );
           return true;
         }
         return false;
@@ -119,13 +141,7 @@ extension BothyStoreInteractions on BothyStore {
             identical(_approvalHandles[pendingId], handle)) {
           _approvalHandles.remove(pendingId);
         }
-        if (!_disposed && generation == _connectGeneration) {
-          final nextResponding = Set<String>.from(_state.respondingApprovalIds)
-            ..remove(pendingId);
-          _recordActionError(_describeError(error), notify: false);
-          _state = _state.copyWith(respondingApprovalIds: nextResponding);
-          _notifyNow();
-        }
+        onSendFailed(error);
         return false;
       }
     }
@@ -146,18 +162,14 @@ extension BothyStoreInteractions on BothyStore {
         );
       }
       if (!_disposed && generation == _connectGeneration && _state.connected) {
-        _startApprovalRecoveryTimer(generation, pendingId, approval.threadId);
+        _startApprovalRecoveryTimer(
+          generation, pendingId, approval.threadId, attemptToken,
+        );
         return true;
       }
       return false;
     } catch (error) {
-      if (!_disposed && generation == _connectGeneration) {
-        final nextResponding = Set<String>.from(_state.respondingApprovalIds)
-          ..remove(pendingId);
-        _recordActionError(_describeError(error), notify: false);
-        _state = _state.copyWith(respondingApprovalIds: nextResponding);
-        _notifyNow();
-      }
+      onSendFailed(error);
       return false;
     }
   }
@@ -465,8 +477,9 @@ extension BothyStoreInteractions on BothyStore {
         }
       }
     }
-    for (final pendingId in _approvalRecoveryTimers.keys.toList()) {
+    for (final pendingId in _activeDecisionAttempt.keys.toList()) {
       if (!_state.respondingApprovalIds.contains(pendingId)) {
+        _activeDecisionAttempt.remove(pendingId);
         _cancelApprovalRecoveryTimer(pendingId);
       }
     }
@@ -476,11 +489,15 @@ extension BothyStoreInteractions on BothyStore {
     int generation,
     String pendingId,
     String threadId,
+    int attemptToken,
   ) {
+    if (_activeDecisionAttempt[pendingId] != attemptToken) return;
     _cancelApprovalRecoveryTimer(pendingId);
     _approvalRecoveryTimers[pendingId] = Timer(_approvalResponseTimeout, () {
       _approvalRecoveryTimers.remove(pendingId);
-      unawaited(_recoverStuckRespondingApproval(generation, pendingId, threadId));
+      unawaited(_recoverStuckRespondingApproval(
+        generation, pendingId, threadId, attemptToken,
+      ));
     });
   }
 
@@ -493,17 +510,21 @@ extension BothyStoreInteractions on BothyStore {
       timer.cancel();
     }
     _approvalRecoveryTimers.clear();
+    _activeDecisionAttempt.clear();
     _latestApprovalRecovery.clear();
+    _latestAppliedFreshReadSeq.clear();
   }
 
   Future<void> _recoverStuckRespondingApproval(
     int generation,
     String pendingId,
     String threadId,
+    int attemptToken,
   ) async {
     if (_disposed ||
         generation != _connectGeneration ||
         !_state.connected ||
+        _activeDecisionAttempt[pendingId] != attemptToken ||
         !_state.respondingApprovalIds.contains(pendingId)) {
       return;
     }
@@ -513,11 +534,13 @@ extension BothyStoreInteractions on BothyStore {
       final approvalRevBefore = _approvalRevision;
       final knownPendingIdsAtStart = _knownPendingApprovalIdsForThread(threadId);
       final target = _ApprovalRecoveryTarget(this, threadId, pendingId);
-      _latestApprovalRecovery[threadId] = target;
+      _latestApprovalRecovery[pendingId] = target;
       try {
         final snapshot = await client.readThread(threadId);
         if (_disposed || generation != _connectGeneration) return;
-        final targetFresh = target.isCurrent(this, snapshot);
+        // Even a superseded read can carry an explicit terminal confirmation.
+        final targetFresh = _activeDecisionAttempt[pendingId] == attemptToken &&
+            target.isCurrent(this, snapshot);
         final isFresh = targetFresh &&
             (_threadTranscriptRevision[threadId] ?? 0) == transcriptRevBefore &&
             _approvalRevision == approvalRevBefore;
@@ -531,6 +554,7 @@ extension BothyStoreInteractions on BothyStore {
           targetPendingId: pendingId,
           allowTargetContradictions: targetFresh,
         );
+        if (isFresh) _latestAppliedFreshReadSeq[threadId] = target.seq;
         // Reconciliation can copy unchanged evidence while other reads are in flight.
         if (!mapEquals(_state.approvalEvidence, prevEvidence)) {
           _bumpApprovalRevision();
@@ -539,16 +563,17 @@ extension BothyStoreInteractions on BothyStore {
       } catch (_) {
         if (_disposed || generation != _connectGeneration) return;
       } finally {
-        if (identical(_latestApprovalRecovery[threadId], target)) {
-          _latestApprovalRecovery.remove(threadId);
+        if (identical(_latestApprovalRecovery[pendingId], target)) {
+          _latestApprovalRecovery.remove(pendingId);
         }
       }
     }
-    _finishApprovalRecovery(pendingId);
+    _finishApprovalRecovery(pendingId, attemptToken);
   }
 
-  void _finishApprovalRecovery(String pendingId) {
-    if (_state.respondingApprovalIds.contains(pendingId)) {
+  void _finishApprovalRecovery(String pendingId, int attemptToken) {
+    if (_activeDecisionAttempt[pendingId] == attemptToken) {
+      _activeDecisionAttempt.remove(pendingId);
       final nextResponding = Set<String>.from(_state.respondingApprovalIds)
         ..remove(pendingId);
       _lastActionError =
