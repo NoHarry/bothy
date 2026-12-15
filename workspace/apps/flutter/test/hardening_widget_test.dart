@@ -25,6 +25,7 @@ import 'hardening_widget_r3_cases.dart';
 import 'hardening_widget_r4_cases.dart';
 import 'hardening_widget_r5_cases.dart';
 import 'hardening_widget_r6_cases.dart';
+import 'hardening_widget_r7_cases.dart';
 
 Widget _wrapTestApp(Widget home) {
   return MaterialApp(
@@ -874,4 +875,5 @@ void main() {
   registerHardeningWidgetR4Tests();
   registerHardeningWidgetR5Tests();
   registerHardeningWidgetR6Tests();
+  registerHardeningWidgetR7Tests();
 }

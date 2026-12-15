@@ -166,6 +166,7 @@ class BothyState {
       loadingOlderThreads.contains(activeThreadId);
 
   bool get canLoadOlder =>
+      connected &&
       protocolVersion >= 2 &&
       hasOlderForActive &&
       items.isNotEmpty &&
@@ -374,6 +375,15 @@ class BothyState {
           followedThreads.containsKey(retained.threadId);
       if (!visibleThread) continue;
       final ev = approvalEvidence[retained.pendingId];
+      final retainedThreadRows =
+          (retained.threadId.isEmpty || retained.threadId == activeThreadId)
+              ? items
+              : followedThreads[retained.threadId];
+      final contradicted = isObservedToolContradictedInTranscript(
+        threadItems: retainedThreadRows,
+        approvalIndex: -1,
+        evidence: ev,
+      );
       final priorAmbiguous =
           retained.contextAmbiguous || (ev?.ambiguous ?? false);
       var isAmbiguous = priorAmbiguous;
@@ -381,7 +391,7 @@ class BothyState {
       var toolName = retained.toolName;
       var args = retained.argumentsJson;
       var domain = retained.domain;
-      if (ev?.toolObservationRevoked == true) {
+      if (ev?.toolObservationRevoked == true || contradicted) {
         toolCallId = '';
         toolName = '';
         args = null;
@@ -432,6 +442,24 @@ class BothyState {
       if (approval.pendingId == pendingId) return approval;
     }
     return null;
+  }
+
+  /// True only when a displayed transcript [ApprovalItem] row matches the
+  /// effective actionable [PendingApproval] anchor (`effective.itemId == 0`
+  /// or `effective.itemId == row.id`) and is neither terminal nor suspended.
+  bool isApprovalRowActionable(ApprovalItem row) {
+    if (!connected) return false;
+    final evidence = approvalEvidence[row.pendingId];
+    final effectiveStatus = canonicalApprovalStatus(row.status, evidence);
+    if (effectiveStatus != ConfirmationStatus.pending ||
+        evidence?.terminal == true ||
+        isApprovalTerminal(row.pendingId) ||
+        isApprovalSuspended(row.pendingId)) {
+      return false;
+    }
+    final effective = pendingApprovalById(row.pendingId);
+    if (effective == null) return false;
+    return effective.itemId == 0 || effective.itemId == row.id;
   }
 
   PendingApproval? get nextApprovalModal {

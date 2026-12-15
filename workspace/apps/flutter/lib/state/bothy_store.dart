@@ -717,6 +717,7 @@ class BothyStore extends ChangeNotifier {
       // replaces state; suppress live actionability via `!connected`.
       _state = _state.copyWith(
         connectionPhase: ConnectionPhase.disconnected,
+        loadingOlderThreads: const <String>{},
         streamStateUncertain: false,
         clearUncertainStreamTarget: true,
         reverseApprovals: const <String, ApprovalRequest>{},
@@ -725,6 +726,9 @@ class BothyStore extends ChangeNotifier {
         respondingApprovalIds: const <String>{},
         pendingInteractions: const <InteractionRequest>[],
       );
+      _notifyNow();
+    } else if (_state.loadingOlderThreads.isNotEmpty) {
+      _state = _state.copyWith(loadingOlderThreads: const <String>{});
       _notifyNow();
     }
   }
@@ -794,8 +798,39 @@ class BothyStore extends ChangeNotifier {
       case 'item/started':
       case 'item/updated':
         final rawItem = params['item'];
-        return rawItem is Map<Object?, Object?> &&
-            asJsonMap(rawItem)['type']?.toString() == 'approval';
+        if (rawItem is! Map<Object?, Object?>) return false;
+        final itemMap = asJsonMap(rawItem);
+        final itemType = itemMap['type']?.toString();
+        if (itemType == 'approval') return true;
+        if (itemType == 'toolCall') {
+          final parsed = ToolCallItem.fromJson(itemMap);
+          final threadId = params['threadId']?.toString() ?? '';
+          return isToolCallTerminal(parsed) &&
+              _state.approvalEvidence.values.any(
+                (ApprovalEvidence ev) =>
+                    !ev.terminal &&
+                    (ev.threadId.isEmpty || ev.threadId == threadId) &&
+                    evidenceTracksToolItem(
+                      ev,
+                      toolItemId: parsed.id,
+                      toolCallId: parsed.toolCallId,
+                    ),
+              );
+        }
+        return false;
+      case 'item/moved':
+        final movedId = asInt(params['itemId']);
+        final threadId = params['threadId']?.toString() ?? '';
+        if (movedId == null) return false;
+        return _state.approvalEvidence.values.any(
+          (ApprovalEvidence ev) =>
+              !ev.terminal &&
+              (ev.threadId.isEmpty || ev.threadId == threadId) &&
+              (ev.liveAnchorItemId == movedId ||
+                  ev.reverseItemId == movedId ||
+                  ev.anchorItemId == movedId ||
+                  evidenceTracksToolItem(ev, toolItemId: movedId)),
+        );
       case 'item/removed':
         final removedId = asInt(params['itemId']);
         final threadId = params['threadId']?.toString() ?? '';
@@ -815,7 +850,8 @@ class BothyStore extends ChangeNotifier {
                   !ev.terminal &&
                   (ev.liveAnchorItemId == removedId ||
                       ev.reverseItemId == removedId ||
-                      ev.anchorItemId == removedId) &&
+                      ev.anchorItemId == removedId ||
+                      evidenceTracksToolItem(ev, toolItemId: removedId)) &&
                   (ev.threadId.isEmpty || ev.threadId == threadId),
             ) ||
             _state.reverseApprovals.values.any(

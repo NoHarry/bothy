@@ -59,11 +59,8 @@ class TranscriptItemTile extends StatelessWidget {
     final isTerminal = effectiveStatus != ConfirmationStatus.pending ||
         evidence?.terminal == true ||
         state.isApprovalTerminal(approval.pendingId);
-    final isActionable = state.connected &&
-        !isTerminal &&
-        !state.isApprovalSuspended(approval.pendingId) &&
-        (canReviewApproval ??
-            state.pendingApprovalById(approval.pendingId) != null);
+    final isActionable = (canReviewApproval ?? true) &&
+        state.isApprovalRowActionable(approval);
     return _ApprovalRow(
       item: approval,
       effectiveStatus: effectiveStatus,

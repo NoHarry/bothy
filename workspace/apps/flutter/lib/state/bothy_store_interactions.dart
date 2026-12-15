@@ -266,7 +266,9 @@ extension BothyStoreInteractions on BothyStore {
         threadRows,
         approvalIndex: liveAnchorIdx,
       );
-      if (!corr.ambiguous && corr.matched != null) {
+      if (!corr.ambiguous &&
+          corr.matched != null &&
+          !histIds.contains(corr.matched!.id)) {
         arrivalLiveCall = corr.matched;
       }
     }
@@ -315,6 +317,8 @@ extension BothyStoreInteractions on BothyStore {
         anchorItemId: nextAnchorId,
         reverseItemId: nextReverseItemId,
         clearObservedTool: clearHistoricalTool,
+        clearObservedMetadata: replacingDifferentHistoricalAnchor,
+        observedDomain: request.domain,
         toolObservationRevoked: nextRevoked,
         clearReverseBinding: true,
         reverseBoundToolItemId: boundToolItemId,

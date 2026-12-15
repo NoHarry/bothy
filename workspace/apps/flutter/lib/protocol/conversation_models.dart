@@ -243,6 +243,7 @@ final class ToolCallItem extends ConversationItem {
     required this.status,
     required this.startedAt,
     this.toolCallId = '',
+    this.rawStatus = '',
     this.argumentsJson,
     this.resultJson,
     this.finishedAt,
@@ -252,6 +253,7 @@ final class ToolCallItem extends ConversationItem {
 
   final String toolCallId;
   final String toolName;
+  final String rawStatus;
   final String? argumentsJson;
   final String? resultJson;
   final ToolCallStatus status;
@@ -295,18 +297,22 @@ final class ToolCallItem extends ConversationItem {
     return null;
   }
 
-  factory ToolCallItem.fromJson(Map<String, Object?> json) => ToolCallItem(
-        id: asInt(json['id']) ?? 0,
-        toolCallId: json['toolCallId']?.toString() ?? '',
-        toolName: json['toolName']?.toString() ?? '',
-        argumentsJson: json['argumentsJson']?.toString(),
-        resultJson: json['resultJson']?.toString(),
-        status: ToolCallStatus.fromWire(json['status']?.toString()),
-        startedAt: asInt(json['startedAt']) ?? 0,
-        finishedAt: asInt(json['finishedAt']),
-        turnId: json['turnId']?.toString(),
-        at: asInt(json['at']),
-      );
+  factory ToolCallItem.fromJson(Map<String, Object?> json) {
+    final rawStatus = json['status']?.toString() ?? '';
+    return ToolCallItem(
+      id: asInt(json['id']) ?? 0,
+      toolCallId: json['toolCallId']?.toString() ?? '',
+      toolName: json['toolName']?.toString() ?? '',
+      rawStatus: rawStatus,
+      argumentsJson: json['argumentsJson']?.toString(),
+      resultJson: json['resultJson']?.toString(),
+      status: ToolCallStatus.fromWire(rawStatus),
+      startedAt: asInt(json['startedAt']) ?? 0,
+      finishedAt: asInt(json['finishedAt']),
+      turnId: json['turnId']?.toString(),
+      at: asInt(json['at']),
+    );
+  }
 }
 
 final class ApprovalItem extends ConversationItem {

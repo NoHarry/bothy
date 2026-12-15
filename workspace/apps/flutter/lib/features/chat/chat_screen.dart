@@ -561,9 +561,9 @@ class _ChatScreenState extends State<ChatScreen> {
             padding: const EdgeInsets.only(bottom: 12),
             child: Center(
               child: OutlinedButton(
-                onPressed: state.isLoadingOlderForActive
-                    ? null
-                    : _loadOlderPreservingScroll,
+                onPressed: state.canLoadOlder
+                    ? _loadOlderPreservingScroll
+                    : null,
                 child: Text(
                   state.isLoadingOlderForActive
                       ? strings.loadingOlder
@@ -580,17 +580,11 @@ class _ChatScreenState extends State<ChatScreen> {
             folded: state.isFolded(item),
             onToggleFold: () => widget.store.toggleItemFold(item),
             canReviewApproval: item is ApprovalItem
-                ? state.connected &&
-                    !state.isApprovalTerminal(item.pendingId) &&
-                    !state.isApprovalSuspended(item.pendingId) &&
-                    state.approvalEvidence[item.pendingId]?.terminal != true &&
-                    state.pendingApprovalById(item.pendingId) != null
+                ? state.isApprovalRowActionable(item)
                 : null,
             onReviewApproval: (String pendingId) {
-              if (!state.connected ||
-                  state.isApprovalTerminal(pendingId) ||
-                  state.isApprovalSuspended(pendingId) ||
-                  state.approvalEvidence[pendingId]?.terminal == true) {
+              if (item is ApprovalItem &&
+                  !state.isApprovalRowActionable(item)) {
                 return;
               }
               final match = state.pendingApprovalById(pendingId);

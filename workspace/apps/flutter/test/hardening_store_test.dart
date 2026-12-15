@@ -23,6 +23,8 @@ import 'hardening_store_r5_anchors_cases.dart';
 import 'hardening_store_r5_approvals_cases.dart';
 import 'hardening_store_r6_provenance_cases.dart';
 import 'hardening_store_r6_reconciliation_cases.dart';
+import 'hardening_store_r7_identity_cases.dart';
+import 'hardening_store_r7_provenance_cases.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -832,4 +834,6 @@ void main() {
   registerHardeningStoreR5AnchorTests();
   registerHardeningStoreR6ProvenanceTests();
   registerHardeningStoreR6ReconciliationTests();
+  registerHardeningStoreR7IdentityTests();
+  registerHardeningStoreR7ProvenanceTests();
 }

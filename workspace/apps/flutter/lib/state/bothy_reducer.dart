@@ -423,6 +423,17 @@ BothyState applyOlderPageToState(
   }
   for (final notification in missed) {
     if (threadIdOfNotification(notification) != page.threadId) continue;
+    if (notification.method == 'item/removed') {
+      final removedId = asInt(asJsonMap(notification.params)['itemId']);
+      if (removedId != null) {
+        revokeTrackedToolInEvidence(
+          nextEvidence,
+          threadId: page.threadId,
+          toolItemId: removedId,
+        );
+      }
+      continue;
+    }
     if (notification.method != 'item/started' &&
         notification.method != 'item/updated') {
       continue;
@@ -431,7 +442,16 @@ BothyState applyOlderPageToState(
     if (rawItem is Map<Object?, Object?>) {
       final parsed = ConversationItem.fromJson(asJsonMap(rawItem));
       confirmedLiveInMissed.add(parsed.id);
-      if (parsed is ApprovalItem) recordTerminalItem(parsed);
+      if (parsed is ApprovalItem) {
+        recordTerminalItem(parsed);
+      } else if (parsed is ToolCallItem && isToolCallTerminal(parsed)) {
+        revokeTrackedToolInEvidence(
+          nextEvidence,
+          threadId: page.threadId,
+          toolItemId: parsed.id,
+          toolCallId: parsed.toolCallId,
+        );
+      }
     }
   }
   for (final item in page.items) {
@@ -723,6 +743,14 @@ BothyState _applyItemNotification(
       if (synced.folded.containsKey(removedId)) {
         nextFolded = Map<int, bool>.from(synced.folded)..remove(removedId);
       }
+      final updatedEvidence = Map<String, ApprovalEvidence>.from(nextEvidence);
+      if (revokeTrackedToolInEvidence(
+        updatedEvidence,
+        threadId: threadId,
+        toolItemId: removedId,
+      )) {
+        nextEvidence = updatedEvidence;
+      }
     }
     final remainingRows = isCurrent ? nextItems : nextFollowed[threadId]!;
     final histForThread = nextHistorical[threadId] ?? const <int>{};
@@ -809,6 +837,17 @@ BothyState _applyItemNotification(
     if (rawItem is Map<Object?, Object?>) {
       final parsed = ConversationItem.fromJson(asJsonMap(rawItem));
       removeHistoricalId(parsed.id);
+      if (parsed is ToolCallItem && isToolCallTerminal(parsed)) {
+        final updatedEvidence = Map<String, ApprovalEvidence>.from(nextEvidence);
+        if (revokeTrackedToolInEvidence(
+          updatedEvidence,
+          threadId: threadId,
+          toolItemId: parsed.id,
+          toolCallId: parsed.toolCallId,
+        )) {
+          nextEvidence = updatedEvidence;
+        }
+      }
       if (parsed is ApprovalItem && parsed.pendingId.isNotEmpty) {
         if (parsed.status == ConfirmationStatus.pending) {
           if (!synced.isApprovalTerminal(parsed.pendingId)) {
