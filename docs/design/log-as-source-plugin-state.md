@@ -16,13 +16,12 @@ full JSON in host blobs and store only metadata and the payload hash in facts an
 materializes that text outside the reducer. Arbitrary remote task ids stay intact in the body; long idempotency keys
 use a stable digest to fit the SDK's key limit.
 
-The 0.5 delegation file is read once, and every valid row is appended durably with its task key before the file is
-deleted. Retrying an interrupted import does not duplicate rows. Imported tasks have no originating thread and keep
-the previous fallback to the conversation on screen. Invalid source data remains available for repair.
+Legacy 0.5 delegation files (`a2a-delegations.json` and `legacy-0.5/`) are removed by one-time cleanup
+(`clearA2aLegacyFiles`) and are not imported into the log.
 
-The person's memory book remains `files/user-memory/memories.json`. A successful `user_memory` call appends a
-`changed` thread fact containing its operation, memory id and category before returning. Its content already appears
-in the tool arguments. Page edits stay in the personal book.
+The person's memory book remains `files/user-memory/memories.json`. Tool calls and results are already recorded in the
+thread log; `user_memory` does not append extra `memory/*` or `changed` audit facts to `log.db`. Page edits stay in the
+personal book.
 
 The A2A plugin's public data classes add thread/context and delivery identity fields. `A2aDelegationSink.track`
 becomes suspending so the handoff fact is durable before the tool returns; `answered` is also suspending. Plugin

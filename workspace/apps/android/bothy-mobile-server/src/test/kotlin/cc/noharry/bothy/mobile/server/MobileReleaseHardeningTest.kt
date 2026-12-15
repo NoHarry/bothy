@@ -56,15 +56,54 @@ class MobileReleaseHardeningTest {
         assertTrue("Expected at least one Flutter Android Kotlin source file", kotlinFiles.isNotEmpty())
 
         for (file in kotlinFiles) {
-            val text = file.readText()
+            val code = file.readText()
+                .replace(Regex("""/\*[\s\S]*?\*/"""), " ")
+                .replace(Regex("""//.*"""), " ")
             FORBIDDEN_FLUTTER_IMPORTS.forEach { prefix ->
                 assertFalse(
                     "${file.path} must not import or reference $prefix",
-                    text.contains("import $prefix"),
+                    code.contains(prefix),
                 )
             }
         }
     }
+
+    @Test
+    fun flutterAndAndroidBuildsAlignVersionsAndSdk() {
+        val androidRootBuild = File("../build.gradle.kts").readText()
+        val mobileServerBuild = File("build.gradle.kts").readText()
+        val flutterSettings = File("../../flutter/android/settings.gradle.kts").readText()
+        val flutterAppBuild = File("../../flutter/android/app/build.gradle.kts").readText()
+
+        val androidAgp = extractVersion(androidRootBuild, """id\("com\.android\.application"\)\s+version\s+"([^"]+)"""")
+        val flutterAgp = extractVersion(flutterSettings, """id\("com\.android\.application"\)\s+version\s+"([^"]+)"""")
+        val androidKotlin = extractVersion(androidRootBuild, """id\("org\.jetbrains\.kotlin\.jvm"\)\s+version\s+"([^"]+)"""")
+        val flutterKotlin = extractVersion(flutterSettings, """id\("org\.jetbrains\.kotlin\.android"\)\s+version\s+"([^"]+)"""")
+
+        assertEquals("AGP version must match between android and flutter/android", androidAgp, flutterAgp)
+        assertEquals("Kotlin version must match between android and flutter/android", androidKotlin, flutterKotlin)
+        assertEquals(
+            "minSdk must match between bothy-mobile-server and flutter/android/app",
+            extractVersion(mobileServerBuild, """minSdk\s*=\s*(\d+)"""),
+            extractVersion(flutterAppBuild, """minSdk\s*=\s*(\d+)"""),
+        )
+        assertEquals(
+            "compileSdk release must match between bothy-mobile-server and flutter/android/app",
+            extractVersion(mobileServerBuild, """version\s*=\s*release\((\d+)\)"""),
+            extractVersion(flutterAppBuild, """version\s*=\s*release\((\d+)\)"""),
+        )
+        assertEquals(
+            "compileSdk minorApiLevel must match between bothy-mobile-server and flutter/android/app",
+            extractVersion(mobileServerBuild, """minorApiLevel\s*=\s*(\d+)"""),
+            extractVersion(flutterAppBuild, """minorApiLevel\s*=\s*(\d+)"""),
+        )
+        assertFalse(mobileServerBuild.contains("coreLibraryDesugaring"))
+        assertFalse(flutterAppBuild.contains("coreLibraryDesugaring"))
+    }
+
+    private fun extractVersion(text: String, pattern: String): String =
+        Regex(pattern).find(text)?.groupValues?.get(1)
+            ?: error("Could not match /$pattern/ in Gradle build file")
 
     @Test
     fun flutterAndroidManifestEnforcesBackupExclusionsAndPermissionHygiene() {
@@ -122,6 +161,8 @@ class MobileReleaseHardeningTest {
         val FORBIDDEN_FLUTTER_IMPORTS = listOf(
             "cc.noharry.agent.",
             "cc.noharry.bothy.server.",
+            "cc.noharry.bothy.protocol.",
+            "cc.noharry.bothy.app.",
         )
         val FORBIDDEN_DEPS = listOf(
             "bothy-voice",

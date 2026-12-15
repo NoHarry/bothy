@@ -111,10 +111,74 @@ val checkNoConversationFiles by tasks.registering(Exec::class) {
     dependsOn(testConversationFileRules)
     commandLine("python3", rootProject.file("tools/check_conversation_files.py"))
 }
+fun resolvedBoundaryIds(classpath: Configuration): List<String> =
+    classpath.incoming.resolutionResult.allComponents.mapNotNull { component ->
+        when (val id = component.id) {
+            is ProjectComponentIdentifier ->
+                if (id.buildTreePath == id.projectPath) id.projectPath else "cc.noharry:${id.projectName}"
+            is ModuleComponentIdentifier -> "${id.group}:${id.module}"
+            else -> null
+        }
+    }
+
+fun collectBoundaryViolations(): List<String> {
+    val violations = mutableListOf<String>()
+    val standaloneModules = listOf(":bothy-playground", ":bothy-voice", ":bothy-llm")
+    standaloneModules.forEach { path ->
+        val proj = project(path)
+        proj.configurations.filter {
+            it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath"))
+        }.forEach { cfg ->
+            resolvedBoundaryIds(cfg).filter { id ->
+                (id.startsWith(":") && id != path) || id.startsWith("cc.noharry:agent-")
+            }.distinct().forEach { violations += "$path (${cfg.name}) -> $it" }
+        }
+    }
+
+    val mobileForbiddenProjects = setOf(
+        ":bothy-voice", ":bothy-llm", ":bothy-playground", ":bothy-protocol", ":bothy-server",
+        ":agent-app-plans", ":agent-app-images", ":agent-app-a2a",
+    )
+    val mobileForbiddenArtifacts = setOf(
+        "cc.noharry:agent-exec-js", "cc.noharry:agent-a2a",
+        "cc.noharry:agent-app-plans", "cc.noharry:agent-app-images", "cc.noharry:agent-app-a2a",
+    )
+    project(":bothy-mobile-server").configurations.filter {
+        it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath"))
+    }.forEach { cfg ->
+        resolvedBoundaryIds(cfg).filter { it in mobileForbiddenProjects || it in mobileForbiddenArtifacts }
+            .distinct().forEach { violations += ":bothy-mobile-server (${cfg.name}) -> $it" }
+    }
+
+    val appMainCompileForbidden = setOf(
+        "cc.noharry:agent-runtime", "cc.noharry:agent-app-server", "cc.noharry:agent-app-models",
+        "cc.noharry:agent-android-use", "cc.noharry:agent-exec-js", "cc.noharry:agent-a2a",
+    )
+    val pluginPaths = pluginProjects.map { it.path }.toSet()
+    project(":bothy-app").configurations.filter {
+        it.isCanBeResolved && it.name in setOf("debugCompileClasspath", "releaseCompileClasspath")
+    }.forEach { cfg ->
+        resolvedBoundaryIds(cfg).filter { it in appMainCompileForbidden || it in pluginPaths }
+            .distinct().forEach { violations += ":bothy-app (${cfg.name}) -> $it" }
+    }
+    return violations.distinct()
+}
+
+val checkModuleBoundaries = tasks.register("checkModuleBoundaries") {
+    group = "verification"
+    description = "Verify standalone module isolation, bothy-mobile-server exclusions, and bothy-app main compile boundaries."
+    val boundaryViolations = provider { collectBoundaryViolations() }
+    inputs.property("boundaryViolations", boundaryViolations)
+    doLast {
+        val found = boundaryViolations.get()
+        check(found.isEmpty()) { "Module boundary violations detected:\n${found.joinToString("\n")}" }
+    }
+}
+
 val checkPluginsStandAlone by tasks.registering {
     group = "verification"
     description = "The plugins' classpaths reach no Bothy module."
-    dependsOn(checkNoConversationFiles)
+    dependsOn(checkNoConversationFiles, checkModuleBoundaries)
     val allowed = pluginProjects.map { it.path }.toSet()
     val reached = pluginProjects.map { plugin ->
         plugin.provider {

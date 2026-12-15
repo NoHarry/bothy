@@ -76,7 +76,7 @@ entries:
     title: "Unindexed memory becomes context noise"
     type: failure
     scope: template
-    status: active
+    status: promoted_to_rule
     confidence: high
     tags:
       - memory
@@ -85,7 +85,10 @@ entries:
     evidence:
       - memory: harness/memory/README.md
       - script: scripts/lint_memory.py
-    last_validated_at: "2026-05-12"
+    promoted_to:
+      - ".githooks/pre-commit: python scripts/lint_memory.py"
+      - "validation.verify: python scripts/lint_memory.py"
+    last_validated_at: "2026-12-15"
   - id: mem-2026-05-12-006
     file: decisions.md
     title: "Repo memory is the source of truth"
@@ -224,7 +227,7 @@ entries:
     title: "Inline empty YAML values must not become validation commands"
     type: failure
     scope: template
-    status: active
+    status: promoted_to_rule
     confidence: high
     tags:
       - yaml
@@ -235,13 +238,16 @@ entries:
     evidence:
       - script: scripts/harness_runtime.py
       - script: scripts/test_harness_runtime_yaml.py
-    last_validated_at: "2026-06-08"
+    promoted_to:
+      - "validation.verify: python -m unittest discover -s scripts -p 'test_*.py'"
+      - "scripts/test_harness_runtime_yaml.py"
+    last_validated_at: "2026-12-15"
   - id: mem-2026-06-08-002
     file: failure-patterns.md
     title: "Committed harness.yaml must not store developer-local paths"
     type: failure
     scope: template
-    status: active
+    status: promoted_to_rule
     confidence: high
     tags:
       - harness-yaml
@@ -253,7 +259,10 @@ entries:
       - script: scripts/lint_harness_config.py
       - file: .agent-harness/skills/src/project-init/SKILL.md
       - file: .agent-harness/skills/src/harness-creator/SKILL.md
-    last_validated_at: "2026-06-08"
+    promoted_to:
+      - ".githooks/pre-commit: python scripts/lint_harness_config.py"
+      - "validation.verify: python scripts/lint_harness_config.py"
+    last_validated_at: "2026-12-15"
   - id: mem-2026-06-08-003
     file: failure-patterns.md
     title: "PRD review sign-off must not be split across files"

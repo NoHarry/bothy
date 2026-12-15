@@ -27,6 +27,7 @@ TRIGGER_PREFIXES = {
     "src/",
     "test/",
     "tests/",
+    "workspace/",
     "WORKFLOW.md",
 }
 
@@ -71,6 +72,8 @@ SYNC_FILES = {
     "harness/VERSION",
     "harness.example.yaml",
     "harness.yaml",
+    "workspace/apps/android/AGENTS.md",
+    "workspace/apps/flutter/AGENTS.md",
     "WORKFLOW.md",
 }
 
@@ -165,7 +168,7 @@ def main():
     for path in triggers:
         print(f"  - {path}")
     print("Update at least one applicable harness artifact before commit:")
-    print("  - AGENTS.md / CONSTRAINTS.md / README.md")
+    print("  - AGENTS.md / CONSTRAINTS.md / README.md / workspace/apps/*/AGENTS.md")
     print("  - WORKFLOW.md")
     print("  - harness.yaml or harness.example.yaml")
     print("  - .review/rules/")

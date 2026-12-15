@@ -67,6 +67,12 @@ tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
     inputs.file(file("../../flutter/android/build.gradle.kts"))
         .withPropertyName("flutterAndroidBuildGradle")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../flutter/android/app/build.gradle.kts"))
+        .withPropertyName("flutterAndroidAppBuildGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../build.gradle.kts"))
+        .withPropertyName("androidRootBuildGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 dependencies {

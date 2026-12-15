@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
 """Bothy's conversation state must live in the SDK log; configuration, credentials, and reviewed caches are ClassName.funcName-scoped."""
+import os
 from pathlib import Path
 import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SCAN_DIRS = ("plugins", "bothy-server", "bothy-app", "bothy-voice", "bothy-llm", "bothy-playground")
+SCAN_DIRS = (
+    "plugins",
+    "bothy-server",
+    "bothy-mobile-server",
+    "bothy-app",
+    "bothy-voice",
+    "bothy-llm",
+    "bothy-playground",
+    "../flutter/android/app/src/main/kotlin",
+)
 
 OLD_NAMES = (
     "turns.jsonl", '"meta.json"', ".history.json", ".thread.json", "loop-history.json",
@@ -495,10 +505,19 @@ def _check_line(
     return errors
 
 
+def _relative_key(path: Path) -> str:
+    resolved_root = ROOT.resolve()
+    resolved_path = path.resolve()
+    try:
+        return resolved_path.relative_to(resolved_root).as_posix()
+    except ValueError:
+        return Path(os.path.relpath(resolved_path, resolved_root)).as_posix()
+
+
 def problems(path: Path, text: str) -> list[str]:
     if not is_production(path):
         return []
-    relative = path.relative_to(ROOT).as_posix()
+    relative = _relative_key(path)
     key = relative.removeprefix("plugins/")
     file_rules = FUNCTION_EXCEPTIONS.get(key, {})
     has_prefs_context = bool(PREFS_CONTEXT_RE.search(text))
@@ -531,7 +550,9 @@ def main() -> int:
     sources = sorted(
         path
         for directory in SCAN_DIRS
-        for path in (ROOT / directory).rglob("*")
+        for base in ((ROOT / directory),)
+        if base.exists()
+        for path in base.rglob("*")
         if path.suffix in {".kt", ".java"} and is_production(path)
     )
     errors = [error for path in sources for error in problems(path, path.read_text())]

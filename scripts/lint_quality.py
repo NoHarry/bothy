@@ -26,6 +26,8 @@ LANGUAGE_BY_SUFFIX = {
     ".kt": "kotlin",
     ".kts": "kotlin",
     ".rs": "rust",
+    ".dart": "dart",
+    ".swift": "swift",
 }
 ALLOWED_BASELINE_MODES = {"off", "strict", "baseline", "drift_gate"}
 DEFAULT_EXCLUDE_GLOBS = [
@@ -477,6 +479,13 @@ def in_baseline(baseline_data, file_rel, line, rule):
     return False
 
 
+def rule_excludes_path(rule, rel_str):
+    excludes = rule.get("exclude_paths")
+    if not isinstance(excludes, list):
+        return False
+    return any(fnmatch.fnmatch(rel_str, str(pattern)) for pattern in excludes)
+
+
 def collect_violations(config, quality):
     """Scan all files and collect violations as a list of dicts."""
     violations = []
@@ -521,6 +530,7 @@ def collect_violations(config, quality):
                     not isinstance(rule, dict)
                     or "pattern" not in rule
                     or not pattern_applies(rule, language)
+                    or rule_excludes_path(rule, rel_str)
                 ):
                     continue
                 pattern = str(rule.get("pattern"))
@@ -541,6 +551,7 @@ def collect_violations(config, quality):
                     not isinstance(rule, dict)
                     or "pattern" not in rule
                     or not pattern_applies(rule, language)
+                    or rule_excludes_path(rule, rel_str)
                 ):
                     continue
                 pattern = str(rule.get("pattern"))

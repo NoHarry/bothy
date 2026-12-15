@@ -52,8 +52,8 @@ Mandarin Chinese, and the demos below were recorded in Chinese; what is said to 
 translation.
 
 1. **Install**: download the latest `bothy-*.apk` (Bothy) and `bothy-playground-*.apk` (the virtual head unit,
-   optional) from [Releases](https://github.com/NoHarry/bothy/releases) onto an Android tablet or phone (Android 7.0 or
-   later, arm64).
+   optional) from [Releases](https://github.com/NoHarry/bothy/releases) onto an Android tablet or phone (Android 8.0 /
+   API 26 or later, arm64).
 2. **Add a DeepSeek key**: open Bothy; its first screen walks you through setup. Create an API key on the
    [DeepSeek platform](https://platform.deepseek.com/api_keys), paste it and tap **Save and check**.
 3. **(Recommended) Add a Doubao speech key**: in the [Volcano Engine Doubao speech
@@ -100,6 +100,7 @@ A build of your own can also carry the key as `AMAP_ANDROID_KEY` in `local.prope
 | `bothy-app` | The demo app's screens (tablet first): debug console, phone screens, settings, floating assistant card |
 | `bothy-server` | Bothy's server under those screens: the runtime's app server with Bothy's voice, on-device model, checks and Playground |
 | `bothy-protocol` | What the screens and the server say to each other: the app server's protocol plus Bothy's own methods and sections |
+| `bothy-mobile-server` & `workspace/apps/flutter/` | Standalone **Bothy Mobile** (Flutter Phone Edition, `cc.noharry.bothy.mobile`) over the same app server with models, Android Use, device tools, cards, pages, and memory — zero car/voice/local-LLM deps |
 | `bothy-playground` | A second demo app: a fictional car cabin and home behind a local MCP server, for Bothy to drive ([below](#bothy-playground)) |
 
 The server depends on the runtime's artifacts (`cc.noharry:agent-*`), its app server among them: the generic server
@@ -273,10 +274,9 @@ works only when both apps are signed with the same key (see [Running the demo](#
 
 To send tasks to Bothy's local A2A server (`http://127.0.0.1:8766/a2a`), open **Settings → Connections → A2A** in the console, or **Settings → Connectors and A2A → A2A** on the phone. Show and copy the incoming access token, then send it as the `Authorization: Bearer <token>` request header. Requests without the token return 401.
 
-The cross-provider model picker needs an Android Agent Runtime checkout with `ProviderProfileOption.models` and
-`ready`. Pass `-PagentRuntimeDir=<sdk-checkout>` to Gradle until the version pinned in `gradle.properties` includes them.
+Bothy resolves `cc.noharry:agent-*` at `agentRuntimeVersion` in `workspace/apps/android/gradle.properties` (`1.0.0-SNAPSHOT` via `mavenLocal()`). Pass `-PagentRuntimeDir=<sdk-checkout>` (or `-PagentRuntimeRepo=<dir>`) to test against a local Android Agent Runtime checkout.
 
-Bothy stores conversations in `no_backup/app-server/log.db`. Upgrading from a version before 0.6 clears old conversations,
+Bothy stores conversations in the Format 4 CAS session log (`no_backup/app-server/log.db` + `blobs/`). Upgrading from a version before 0.6 clears old conversations,
 plans, A2A delegations, usage and diagnostic files and preserves settings and `files/user-memory/`. Doubao-only small talk
 stays out of `log.db` unless `ask_xiaobo` runs. The small-talk companion is removed. See the
 [migration guide](docs/design/log-as-source-migration.md).
@@ -316,7 +316,7 @@ The on-device voice models are committed (with the sherpa-onnx native libraries 
 voice works out of the box on arm64 devices; `tools/voice/fetch_voice_assets.py` re-downloads and verifies them.
 The on-device chat model's llama.cpp libraries are committed in `bothy-llm`; the model itself is downloaded on request.
 
-The trajectory uses the runtime's canonical v3 session log. To check the public log API on a connected device, run
+The trajectory uses the runtime's Format 4 CAS session log (`log.db` + `blobs/`, `user_version = 2`). To check the public log API on a connected device, run
 `./gradlew :bothy-app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=cc.noharry.bothy.app.trajectory.TrajectoryColdReadDeviceTest`
 from `workspace/apps/android`. This test covers public cold-read restoration. The SDK's storage and app-server
 device suites are separate; their results must name the suite and device actually used.
@@ -325,9 +325,8 @@ it does not run connected-device tests.
 
 ## Requirements
 
-- Demo app: `minSdk 24`, `compileSdk 37` (core library desugaring with `desugar_jdk_libs_nio`, since the runtime uses
-  `java.nio.file`)
-- JDK 17, Gradle 9.6, Android Gradle Plugin 9.4, Kotlin 2.4
+- Demo app & Bothy Mobile: `minSdk 26` (Android 8.0+, native `java.nio.file` and `java.time`, no core library desugaring), `compileSdk 37.1`
+- JDK 17, Gradle 9.6.1, Android Gradle Plugin 9.4.1, Kotlin 2.4.21 (plus Flutter SDK for `workspace/apps/flutter/`)
 - Tablets first; phones work too, the way they are held. Upright (smallest width under 600 dp), Bothy shows one page at
   a time: the conversation under a bar with the session and the model, a one-line composer whose mic is held to talk (in
   end-to-end mode it is still tapped on and off), and a side drawer for chats, plans, A2A, the head unit and settings; a

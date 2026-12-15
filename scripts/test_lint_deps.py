@@ -1,9 +1,12 @@
 # pyright: reportUnknownMemberType=false
 """Regression checks for architecture dependency linting."""
 
+import io
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase, main
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -58,6 +61,274 @@ class IsolationLintTests(TestCase):
 
         self.assertEqual(len(violations), 1)
         self.assertEqual(violations[0]["path"], "workspace/apps/android/src/Feature.kt")
+
+    def test_matches_layer_path_normalizes_trailing_glob_stars(self):
+        self.assertTrue(
+            lint_deps.matches_layer_path(
+                "workspace/apps/android/bothy-app/src/main/java/App.kt",
+                "workspace/apps/android/bothy-app/src/main/**",
+            )
+        )
+        self.assertTrue(
+            lint_deps.matches_layer_path(
+                "workspace/apps/android/bothy-server/src/main/kotlin/Server.kt",
+                "workspace/apps/android/bothy-server/src/main/*",
+            )
+        )
+        self.assertFalse(
+            lint_deps.matches_layer_path(
+                "workspace/apps/android/bothy-app/src/test/java/AppTest.kt",
+                "workspace/apps/android/bothy-app/src/main/**",
+            )
+        )
+        layers = lint_deps.get_layers(
+            {
+                "architecture": {
+                    "layers": [
+                        {
+                            "name": "bothy_app",
+                            "path": "workspace/apps/android/bothy-app/src/main/**",
+                            "level": 0,
+                            "import_prefix": "cc.noharry.bothy.app",
+                        }
+                    ]
+                }
+            }
+        )
+        self.assertEqual(layers[0]["path"], "workspace/apps/android/bothy-app/src/main")
+
+    def test_same_layer_no_warn_and_external_prefix_allowlist(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            old_root = lint_deps.ROOT
+            old_argv = sys.argv
+            lint_deps.ROOT = root
+            try:
+                write(
+                    root / "harness.yaml",
+                    """
+platforms:
+  android:
+    path: "workspace/apps/android"
+architecture:
+  layers:
+    - name: "bothy_app"
+      path: "workspace/apps/android/bothy-app/src/main/**"
+      level: 0
+      import_prefix: "cc.noharry.bothy.app"
+    - name: "bothy_server"
+      path: "workspace/apps/android/bothy-server/src/main/**"
+      level: 1
+      import_prefix: "cc.noharry.bothy.server"
+  external_import_prefixes:
+    - "android."
+    - "kotlinx."
+""".lstrip(),
+                )
+                write(
+                    root / "workspace/apps/android/bothy-app/src/main/App.kt",
+                    "\n".join(
+                        [
+                            "import cc.noharry.bothy.app.Helper",
+                            "import cc.noharry.bothy.server.BothyServer",
+                            "import android.os.Bundle",
+                            "import kotlinx.coroutines.launch",
+                            "import cc.noharry.unmapped.Mystery",
+                        ]
+                    )
+                    + "\n",
+                )
+                sys.argv = ["lint_deps.py", "--warn-on-unresolved"]
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = lint_deps.main()
+                output = buf.getvalue()
+            finally:
+                lint_deps.ROOT = old_root
+                sys.argv = old_argv
+
+        self.assertEqual(code, 0)
+        self.assertNotIn("cc.noharry.bothy.app.Helper", output)
+        self.assertNotIn("android.os.Bundle", output)
+        self.assertNotIn("kotlinx.coroutines.launch", output)
+        self.assertIn("[WARN]", output)
+        self.assertIn("cc.noharry.unmapped.Mystery", output)
+
+    def test_cross_layer_upward_import_fails_even_with_glob_layer_path(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            old_root = lint_deps.ROOT
+            old_argv = sys.argv
+            lint_deps.ROOT = root
+            try:
+                write(
+                    root / "harness.yaml",
+                    """
+platforms:
+  android:
+    path: "workspace/apps/android"
+architecture:
+  layers:
+    - name: "bothy_app"
+      path: "workspace/apps/android/bothy-app/src/main/**"
+      level: 0
+      import_prefix: "cc.noharry.bothy.app"
+    - name: "bothy_server"
+      path: "workspace/apps/android/bothy-server/src/main/**"
+      level: 1
+      import_prefix: "cc.noharry.bothy.server"
+""".lstrip(),
+                )
+                write(
+                    root / "workspace/apps/android/bothy-server/src/main/BadServer.kt",
+                    "import cc.noharry.bothy.app.MainActivity\n",
+                )
+                sys.argv = ["lint_deps.py", "--warn-on-unresolved"]
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = lint_deps.main()
+                output = buf.getvalue()
+            finally:
+                lint_deps.ROOT = old_root
+                sys.argv = old_argv
+
+        self.assertEqual(code, 1)
+        self.assertIn("[VIOLATION]", output)
+        self.assertIn('Layer "bothy_server"', output)
+
+    def test_isolation_blocks_bothy_app_runtime_and_mobile_server_car_plugins(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            old_root = lint_deps.ROOT
+            lint_deps.ROOT = root
+            try:
+                write(
+                    root / "workspace/apps/android/bothy-app/src/main/Leak.kt",
+                    "\n".join(
+                        [
+                            "import cc.noharry.agent.runtime.AgentRuntimeImpl",
+                            "import cc.noharry.agent.appserver.server.AppServer",
+                            "import cc.noharry.agent.androiduse.AndroidUsePlugin",
+                            "import cc.noharry.agent.device.DeviceToolsPlugin",
+                        ]
+                    )
+                    + "\n",
+                )
+                write(
+                    root / "workspace/apps/android/bothy-mobile-server/src/main/BadMobile.kt",
+                    "\n".join(
+                        [
+                            "import cc.noharry.agent.appserver.plans.PlansPlugin",
+                            "import cc.noharry.agent.appserver.image.ImagesPlugin",
+                            "import cc.noharry.agent.appserver.a2a.A2aPlugin",
+                        ]
+                    )
+                    + "\n",
+                )
+                write(
+                    root / "workspace/apps/android/bothy-server/src/main/OkServer.kt",
+                    "import cc.noharry.agent.appserver.plans.PlansPlugin\n",
+                )
+                config = {
+                    "platforms": {"android": {"path": "workspace/apps/android"}},
+                    "architecture": {
+                        "layers": [],
+                        "isolation": [
+                            {
+                                "import_prefix": "cc.noharry.agent.runtime",
+                                "allowed_paths": [
+                                    "workspace/apps/android/bothy-server/**",
+                                    "workspace/apps/android/bothy-mobile-server/**",
+                                    "workspace/apps/android/plugins/**",
+                                ],
+                            },
+                            {
+                                "import_prefix": "cc.noharry.agent.appserver.server",
+                                "allowed_paths": [
+                                    "workspace/apps/android/bothy-server/**",
+                                    "workspace/apps/android/bothy-mobile-server/**",
+                                    "workspace/apps/android/plugins/**",
+                                ],
+                            },
+                            {
+                                "import_prefix": "cc.noharry.agent.androiduse",
+                                "allowed_paths": [
+                                    "workspace/apps/android/bothy-server/**",
+                                    "workspace/apps/android/bothy-mobile-server/**",
+                                ],
+                            },
+                            {
+                                "import_prefix": "cc.noharry.agent.device",
+                                "allowed_paths": [
+                                    "workspace/apps/android/plugins/agent-device-capabilities/**",
+                                    "workspace/apps/android/bothy-server/**",
+                                    "workspace/apps/android/bothy-mobile-server/**",
+                                ],
+                            },
+                            {
+                                "import_prefix": "cc.noharry.agent.appserver.plans",
+                                "allowed_paths": [
+                                    "workspace/apps/android/plugins/agent-app-plans/**",
+                                    "workspace/apps/android/bothy-server/**",
+                                ],
+                            },
+                            {
+                                "import_prefix": "cc.noharry.agent.appserver.image",
+                                "allowed_paths": [
+                                    "workspace/apps/android/plugins/agent-app-images/**",
+                                    "workspace/apps/android/bothy-server/**",
+                                ],
+                            },
+                            {
+                                "import_prefix": "cc.noharry.agent.appserver.a2a",
+                                "allowed_paths": [
+                                    "workspace/apps/android/plugins/agent-app-a2a/**",
+                                    "workspace/apps/android/bothy-server/**",
+                                ],
+                            },
+                        ],
+                    },
+                }
+                rules = lint_deps.get_isolation_rules(config)
+                violations = lint_deps.check_isolation_violations(rules, [], config)
+            finally:
+                lint_deps.ROOT = old_root
+
+        self.assertEqual(len(violations), 7)
+        violating_paths = {v["path"] for v in violations}
+        self.assertNotIn("workspace/apps/android/bothy-server/src/main/OkServer.kt", violating_paths)
+
+    def test_nested_gradle_cycle_detection_under_platform_path(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            old_root = lint_deps.ROOT
+            lint_deps.ROOT = root
+            try:
+                android_dir = root / "workspace/apps/android"
+                write(
+                    android_dir / "settings.gradle.kts",
+                    'include(":mod-a")\ninclude(":mod-b")\n',
+                )
+                write(
+                    android_dir / "mod-a/build.gradle.kts",
+                    'dependencies { implementation(project(":mod-b")) }\n',
+                )
+                write(
+                    android_dir / "mod-b/build.gradle.kts",
+                    'dependencies { implementation(project(":mod-a")) }\n',
+                )
+                config = {
+                    "platforms": {"android": {"path": "workspace/apps/android"}},
+                    "architecture": {"generated_code_paths": []},
+                }
+                args = SimpleNamespace(no_gradle=False)
+                violations, exempted = lint_deps.check_circular_gradle_deps(config, args)
+            finally:
+                lint_deps.ROOT = old_root
+
+        self.assertEqual(exempted, 0)
+        self.assertEqual(len(violations), 1)
+        self.assertEqual(set(violations[0]), {"mod-a", "mod-b"})
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ Bothy（苏格兰山间小屋）向所有路人开放，小博就住在里面。
 
 不用装开发环境，只要一个模型 key。两个 App 的界面跟随系统语言显示中文或英文，也可以在 Bothy 的「设置 → 通用 → 语言」和 Playground 的设置里选定。
 
-1. **下载安装**：到 [Releases](https://github.com/NoHarry/bothy/releases) 下载最新的 `bothy-*.apk`（小博）和 `bothy-playground-*.apk`（虚拟车机，可选），装到 Android 平板或手机上（Android 7.0 以上，arm64）。
+1. **下载安装**：到 [Releases](https://github.com/NoHarry/bothy/releases) 下载最新的 `bothy-*.apk`（小博）和 `bothy-playground-*.apk`（虚拟车机，可选），装到 Android 平板或手机上（Android 8.0 / API 26 以上，arm64）。
 2. **填 DeepSeek key**：打开 Bothy，第一屏就是上手向导。到 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建一个 API key，粘贴进去点「保存并检查」。
 3. **（推荐）填豆包语音 key**：在[火山引擎豆包语音控制台](https://console.volcengine.com/speech/new/setting/activate?projectName=default)的「开通管理」里开通「语音合成2.0」和「端到端实时语音」，再到左侧「API Key」创建一个 key 粘贴进去。小博的声音更自然，还能用「端到端」连续对话。不填也行：小博用系统自带的语音说话。
 4. **开权限**：向导里逐项点「去开启」。麦克风、悬浮窗必需；通知使用权（控制音乐）、无障碍（让小博操作别的 App）可选。
@@ -74,6 +74,7 @@ Playground 的地图和导航用高德 SDK，要用你自己申请的免费 key�
 | `bothy-app` | 演示 App 的界面（平板优先）：调试控制台、手机界面、设置、悬浮助手卡片 |
 | `bothy-server` | 界面下面 Bothy 的服务端：运行时的通用服务端，加上 Bothy 的语音、本机模型、检查和 Playground |
 | `bothy-protocol` | 界面和服务端之间说的话：通用服务端的协议，加上 Bothy 自己的方法和分区 |
+| `bothy-mobile-server` & `workspace/apps/flutter/` | 独立手机版 **Bothy Mobile**（Flutter，`cc.noharry.bothy.mobile`），复用同一通用服务端与模型/Android Use/设备工具/卡片/页面/记忆插件，零车机/语音/本地大模型依赖 |
 | `bothy-playground` | 第二个演示 App：用本机 MCP 服务提供一辆虚构的车和一个虚构的家，给 Bothy 操作（见[下文](#bothy-playground)） |
 
 服务端依赖运行时的构件（`cc.noharry:agent-*`），其中有它的通用服务端：通用的服务端（`agent-app-server`：会话、模型、MCP 和插件内核，任何 agent App 都可以拿来做底座）和它的协议（`agent-app-protocol`，仿 Codex 的 app-server：会话、轮次、条目），连同不带 Bothy 的示例 App 都在运行时仓（实验性）。模型服务（含 DeepSeek）和操作屏幕由运行时发布的 `agent-app-models` 和 `agent-android-use` 提供。设备工具（`agent-device-capabilities`）、卡片、画页面、记忆、生图、计划和 A2A 是本仓 `workspace/apps/android/plugins/` 下的源码模块，别的 App 可以直接使用。服务端从 manifest 加载模型服务、操作屏幕和设备工具插件。playground 不依赖任何模块，Bothy 像连其他 MCP 服务一样连它。
@@ -178,9 +179,9 @@ Bothy 本身的界面是一个类似 Codex 的开发者控制台。对话区列�
 
 向 Bothy 的本地 A2A 服务（`http://127.0.0.1:8766/a2a`）发送任务时，在控制台打开**设置 → 连接 → A2A**，手机上打开**设置 → 连接器与 A2A → A2A**，显示并复制接收请求的访问令牌，通过 `Authorization: Bearer <token>` 请求头发送。不带令牌的请求会返回 401。
 
-跨服务模型选择需要支持 `ProviderProfileOption.models` 和 `ready` 的 Android Agent Runtime。在 `gradle.properties` 指定的版本支持这两个字段前，给 Gradle 传入 `-PagentRuntimeDir=<SDK目录>` 使用 SDK 源码构建。
+Bothy 按 `workspace/apps/android/gradle.properties` 的 `agentRuntimeVersion` 解析 `cc.noharry:agent-*`（当前 `1.0.0-SNAPSHOT` 默认走 `mavenLocal()`）；本地联调 SDK 时可传 `-PagentRuntimeDir=<SDK目录>` 或 `-PagentRuntimeRepo=<仓库目录>`。
 
-对话统一存到 `no_backup/app-server/log.db`。从 0.5 及更早版本升级会一次性清理旧对话、旧计划、旧 A2A 委托、旧用量与旧诊断目录，并保留设置与个人记忆 `files/user-memory/`。豆包纯闲聊仅在触发 `ask_xiaobo` 时携带近几轮上下文一并记录，语音事实也不再写入 `log.db`。陪聊功能已移除。见[迁移指南](docs/design/log-as-source-migration.md)。
+对话统一存到 Format 4 CAS 会话日志（`no_backup/app-server/log.db` + `blobs/`）。从 0.5 及更早版本升级会一次性清理旧对话、旧计划、旧 A2A 委托、旧用量与旧诊断目录，并保留设置与个人记忆 `files/user-memory/`。豆包纯闲聊仅在触发 `ask_xiaobo` 时携带近几轮上下文一并记录，语音事实也不再写入 `log.db`。陪聊功能已移除。见[迁移指南](docs/design/log-as-source-migration.md)。
 
 ```bash
 git clone https://github.com/NoHarry/bothy.git
@@ -218,8 +219,8 @@ BOTHY_SIGNING_KEY_PASSWORD=…
 
 ## 环境要求
 
-- 演示 App：`minSdk 24`、`compileSdk 37`（运行时用到 `java.nio.file`，所以用 `desugar_jdk_libs_nio` 做 core library desugaring）
-- JDK 17、Gradle 9.6、Android Gradle Plugin 9.4、Kotlin 2.4
+- 演示 App 与独立手机版：`minSdk 26`（Android 8.0+，原生支持 `java.nio.file` 与 `java.time`，无需 core library desugaring）、`compileSdk 37.1`
+- JDK 17、Gradle 9.6.1、Android Gradle Plugin 9.4.1、Kotlin 2.4.21（构建独立手机版 `workspace/apps/flutter/` 另需 Flutter SDK）
 - 平板优先，手机也能用，怎么拿就怎么显示。竖着拿时（最短边小于 600 dp），Bothy 一次显示一页：顶栏是会话和模型，下面是一行输入条，麦克风按住说话（端到端模式下仍是点一下开、再点一下关）；侧边抽屉里有会话、计划、A2A、车机和设置，一轮运行的步骤可以点进轨迹。车机竖屏是整屏地图，底部面板切换「路线」「座舱」「空调」，小家和设置在左上角的菜单里。横着拿时，Bothy 控制台用紧凑布局，页面切换放在右侧竖栏；车机界面整体缩到四分之三。小博的悬浮卡片能放进竖屏的其他 App 之上。手机模拟器（Apple 芯片上用 arm64 镜像）可以跑这两个 App；高德地图在模拟器上要用软件渲染（启动时加 `-gpu swiftshader_indirect`），否则会在打开地图时崩溃。
 
 ## 友情链接

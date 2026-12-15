@@ -44,6 +44,8 @@ FORBIDDEN_PATH_PATTERNS = [
     (re.compile(r"(^|/)local\.properties$"), "local.properties carries machine-local keys"),
     (re.compile(r"\.(jks|keystore|p12|pfx)$"), "keystore/certificate bundle with private material"),
     (re.compile(r"(^|/)harness/\.local(/|$)"), "harness/.local is machine-local runtime state"),
+    (re.compile(r"(^|/)commit_log\.(csv|xlsx)$"), "commit_log spreadsheets are local artifacts and must not be committed"),
+    (re.compile(r"^(src|tests|app|lib)/"), "business code belongs under workspace/, never top-level src/, tests/, app/, or lib/"),
 ]
 
 

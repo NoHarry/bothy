@@ -76,7 +76,7 @@ validation:
   test:
     enabled: true
   verify:
-    command: "python scripts/lint_public_hygiene.py && python scripts/validate_workflow.py && python scripts/validate_harness_sync.py && python scripts/lint_harness_config.py && python scripts/lint_goal_contract.py && python scripts/lint_prd_review_signoff.py && python scripts/lint_memory.py && python scripts/lint_quality.py"
+    command: "python scripts/lint_public_hygiene.py && python scripts/validate_workflow.py && python scripts/validate_harness_sync.py && python scripts/lint_harness_config.py && python scripts/lint_goal_contract.py && python scripts/lint_prd_review_signoff.py && python scripts/lint_memory.py && python scripts/lint_quality.py && python -m unittest discover -s scripts -p 'test_*.py' && node --test workspace/apps/android/tools/agent-relay/relay.test.cjs && node --test workspace/apps/android/tools/bothy-protocol/bothy.test.mjs"
     enabled: true
 
 git_hooks:
@@ -106,7 +106,7 @@ architecture:
   layers:
     # The front ends (console, phone, overlay, settings): clients of the server through the protocol.
     - name: "bothy_app"
-      path: "workspace/apps/android/bothy-app/src/main/**"
+      path: "workspace/apps/android/bothy-app/src/main"
       level: 0
       import_prefix: "cc.noharry.bothy.app"
     # Standalone Flutter Mobile Phone Edition Android host: imports only bothy-mobile-server, never runtime SDK directly.
@@ -114,10 +114,10 @@ architecture:
       path: "workspace/apps/flutter/android/app/src/main"
       level: 0
       import_prefix: "cc.noharry.bothy.mobile"
-    # Bothy's server uses cc.noharry:agent-app-server and agent-app-protocol 0.6.1 from Maven Central by default.
+    # Bothy's server uses cc.noharry:agent-app-server and agent-app-protocol at agentRuntimeVersion (1.0.0-SNAPSHOT via mavenLocal()).
     # It adds voice, the on-device model, checks, Playground and settings, and imports nothing from the front ends.
     - name: "bothy_server"
-      path: "workspace/apps/android/bothy-server/src/main/**"
+      path: "workspace/apps/android/bothy-server/src/main"
       level: 1
       import_prefix: "cc.noharry.bothy.server"
     # Standalone server for Bothy Mobile (Flutter Phone Edition): wraps agent-app-server, models, android-use,
@@ -129,9 +129,33 @@ architecture:
     # Bothy's part of the protocol (voice, checks, on-device model, connectors), on the app server's protocol:
     # imports neither side.
     - name: "bothy_protocol"
-      path: "workspace/apps/android/bothy-protocol/src/main/**"
+      path: "workspace/apps/android/bothy-protocol/src/main"
       level: 3
       import_prefix: "cc.noharry.bothy.protocol"
+  # External libraries, platform SDKs, and non-layered runtime/helper prefixes allowed during layer resolution.
+  # Specific runtime/plugin/helper boundaries are enforced strictly by architecture.isolation below.
+  external_import_prefixes:
+    - "android."
+    - "androidx."
+    - "java."
+    - "javax."
+    - "kotlin."
+    - "kotlinx."
+    - "io.flutter."
+    - "org.junit."
+    - "org.robolectric."
+    - "org.json."
+    - "org.hamcrest."
+    - "com.google."
+    - "com.bumptech."
+    - "com.squareup."
+    - "app.cash."
+    - "okhttp3."
+    - "okio."
+    - "dalvik."
+    - "cc.noharry.agent."
+    - "cc.noharry.bothy.voice."
+    - "cc.noharry.bothy.llm."
   # The app server and its protocol are the runtime's (its repository checks their layering). The first-party plugins
   # are source modules here (workspace/apps/android/plugins/), which name nothing of Bothy and depend on no Bothy module
   # (checkPluginsStandAlone), so the directory can be a repository of its own. bothy-voice, bothy-llm and
@@ -142,58 +166,100 @@ architecture:
         - "workspace/apps/android/bothy-*/**"
         - "workspace/apps/flutter/android/**"
       note: "Only Bothy's own modules name Bothy's packages; the plugins in plugins/ never do."
-    # A plugin is known only to itself and to the hosts that list it (Bothy's server and screens): no plugin names
-    # another's package. The model services (DeepSeek's extras among them) are the runtime's agent-app-models, which
-    # Bothy's server depends on; its requests are the app server's own protocol (services/*).
+    - import_prefix: "cc.noharry.bothy.server"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-app/**"
+      note: "Only bothy-server and bothy-app (via BothyServer facade) may import cc.noharry.bothy.server; mobile modules never do."
+    - import_prefix: "cc.noharry.bothy.mobile.server"
+      allowed_paths:
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/flutter/android/**"
+      note: "Only bothy-mobile-server and the Flutter Android host may import cc.noharry.bothy.mobile.server."
+    - import_prefix: "cc.noharry.bothy.voice"
+      allowed_paths:
+        - "workspace/apps/android/bothy-voice/**"
+        - "workspace/apps/android/bothy-server/**"
+      note: "Voice module is used only by bothy-server, never by UI or mobile modules."
+    - import_prefix: "cc.noharry.bothy.llm"
+      allowed_paths:
+        - "workspace/apps/android/bothy-llm/**"
+        - "workspace/apps/android/bothy-server/**"
+      note: "On-device LLM module is used only by bothy-server, never by UI or mobile modules."
+    - import_prefix: "cc.noharry.bothy.playground"
+      allowed_paths:
+        - "workspace/apps/android/bothy-playground/**"
+      note: "bothy-playground is standalone and never imported by other modules."
+    - import_prefix: "cc.noharry.agent.runtime"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/android/plugins/**"
+        - "workspace/apps/android/bothy-app/src/androidTest/**"
+      note: "bothy-app/src/main and Flutter host never import agent runtime internals directly."
+    - import_prefix: "cc.noharry.agent.appserver.server"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/android/plugins/**"
+      note: "UI hosts talk to app servers through the protocol only, never importing appserver.server."
+    # A plugin is known only to itself and to the exact server hosts that list it: no plugin names another's package,
+    # bothy-app never imports plugin packages, and bothy-mobile-server excludes plans, images, and A2A.
     - import_prefix: "cc.noharry.agent.appserver.models"
       allowed_paths:
-        - "workspace/apps/android/bothy-*/**"
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
       note: "The model services come with the runtime's agent-app-models (ModelsPlugin, loaded from its manifest)."
     - import_prefix: "cc.noharry.agent.appserver.a2ui"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-cards/**"
-        - "workspace/apps/android/bothy-*/**"
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
       note: "Cards and offers come with CardsPlugin."
     # The server discovers both AndroidUsePlugin and DeviceToolsPlugin through their manifests.
     - import_prefix: "cc.noharry.agent.androiduse"
       allowed_paths:
-        - "workspace/apps/android/bothy-*/**"
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
       note: "Operating the screen comes with the runtime's agent-android-use (AndroidUsePlugin, loaded from its manifest)."
     - import_prefix: "cc.noharry.agent.device"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-device-capabilities/**"
-        - "workspace/apps/android/bothy-*/**"
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
       note: "DeviceToolsPlugin and its providers live in plugins/agent-device-capabilities."
     - import_prefix: "cc.noharry.agent.appserver.pages"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-pages/**"
-        - "workspace/apps/android/bothy-*/**"
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
       note: "Drawn pages come with PagesPlugin."
     - import_prefix: "cc.noharry.agent.appserver.memory"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-memory/**"
-        - "workspace/apps/android/bothy-*/**"
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
       note: "What is remembered about the person comes with MemoryPlugin."
     - import_prefix: "cc.noharry.agent.appserver.image"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-images/**"
-        - "workspace/apps/android/bothy-*/**"
-      note: "The image model and its tool come with ImagesPlugin."
+        - "workspace/apps/android/bothy-server/**"
+      note: "The image model and its tool come with ImagesPlugin (car/tablet server only)."
     - import_prefix: "cc.noharry.agent.appserver.plans"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-plans/**"
-        - "workspace/apps/android/bothy-*/**"
-      note: "Plans come with PlansPlugin; plans and A2A know nothing of each other."
+        - "workspace/apps/android/bothy-server/**"
+      note: "Plans come with PlansPlugin (car/tablet server only); plans and A2A know nothing of each other."
     - import_prefix: "cc.noharry.agent.appserver.a2a"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-a2a/**"
-        - "workspace/apps/android/bothy-*/**"
-      note: "A2A comes with A2aPlugin."
+        - "workspace/apps/android/bothy-server/**"
+      note: "A2A comes with A2aPlugin (car/tablet server only)."
     - import_prefix: "cc.noharry.agent.a2a"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-a2a/**"
-        - "workspace/apps/android/bothy-*/**"
-      note: "Only the A2A plugin (and Bothy) use the runtime's agent-a2a (its direct and official clients)."
+        - "workspace/apps/android/bothy-server/**"
+      note: "Only the A2A plugin and car/tablet server use the runtime's agent-a2a."
   exclude_paths:
     - ".agent-harness/**"
     - ".agents/**"
@@ -245,4 +311,23 @@ quality:
   forbidden_patterns:
     - pattern: "System\\.out\\.println"
       message: "Use a structured logger or trace event instead of stdout."
-      languages: ["kotlin", "java"]
+      languages:
+        - "kotlin"
+        - "java"
+    - pattern: "(?<![.\\w])println\\s*\\("
+      message: "Use a structured logger or trace event instead of println() in production code."
+      languages:
+        - "kotlin"
+      exclude_paths:
+        - "**/src/schema/**"
+        - "**/src/test/**"
+        - "**/src/androidTest/**"
+    - pattern: "^\\s*\\}?\\s*catch\\s*\\([^)]*\\)\\s*\\{\\s*\\}"
+      message: "Empty catch blocks hide failures; handle, log, or comment why the exception is ignored."
+      languages:
+        - "kotlin"
+        - "java"
+        - "dart"
+      exclude_paths:
+        - "**/src/test/**"
+        - "**/src/androidTest/**"

@@ -55,6 +55,32 @@ class ConversationFileBoundaryTest(unittest.TestCase):
     def test_wildcard_nio_import_does_not_hide_the_writer(self):
         self.assertTrue(checker.problems(self.source(), 'import java.nio.file.*\nFiles.write(target, bytes)'))
 
+    def test_cli_includes_bothy_mobile_server_and_flutter_android_host(self):
+        nested_android_root = Path(self.tmp.name) / 'apps' / 'android'
+        nested_android_root.mkdir(parents=True)
+        checker.ROOT = nested_android_root
+        mobile_server = nested_android_root / 'bothy-mobile-server/src/main/kotlin/ReturnedStore.kt'
+        mobile_server.parent.mkdir(parents=True)
+        mobile_server.write_text('target.writeText(json)')
+        flutter_host = (
+            Path(self.tmp.name)
+            / 'apps'
+            / 'flutter'
+            / 'android'
+            / 'app'
+            / 'src'
+            / 'main'
+            / 'kotlin'
+            / 'ReturnedStore.kt'
+        )
+        flutter_host.parent.mkdir(parents=True)
+        flutter_host.write_text('context.openFileOutput("transcript", 0)')
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result = checker.main()
+        self.assertNotEqual(0, result)
+        self.assertIn('bothy-mobile-server/', output.getvalue())
+        self.assertIn('../flutter/android/app/src/main/kotlin/', output.getvalue())
+
     def test_an_unscoped_cache_helper_cannot_restore_a_conversation_writer_in_another_file(self):
         self.assertTrue(checker.problems(self.source(), 'cacheDrawnPage(File(root, "new-conversation-state.json"), json)'))
 
