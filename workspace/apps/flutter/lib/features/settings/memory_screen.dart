@@ -233,19 +233,23 @@ class _MemoryEditorDialogState extends State<_MemoryEditorDialog> {
       _errorMessage = null;
     });
     try {
-      final res = await widget.store.writeMemory(
-        category: _category,
-        content: content,
-        id: widget.existing?.id,
+      final scoped = await widget.store.runScopedAction<MemoryWriteResult>(
+        () => widget.store.writeMemory(
+          category: _category,
+          content: content,
+          id: widget.existing?.id,
+        ),
       );
       if (!mounted) return;
+      final res = scoped.value;
       if (res.saved) {
         Navigator.of(context).pop(true);
       } else {
-        widget.store.consumeLastActionError();
         setState(
           () => _errorMessage =
-              res.refusal?.describe() ?? strings.connectionFailed,
+              res.refusal?.describe() ??
+              scoped.error ??
+              strings.connectionFailed,
         );
       }
     } finally {

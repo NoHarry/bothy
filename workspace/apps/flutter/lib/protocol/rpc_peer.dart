@@ -16,28 +16,51 @@ typedef TrackedReverseRpcHandler = Future<Object?> Function(
 /// Callback invoked synchronously when a server notification arrives.
 typedef NotificationCallback = void Function(JsonRpcNotification notification);
 
+class _ReverseSendResult {
+  const _ReverseSendResult.sent()
+      : error = null,
+        timedOut = false;
+
+  const _ReverseSendResult.rejected(this.error) : timedOut = false;
+
+  const _ReverseSendResult.timedOut(this.error) : timedOut = true;
+
+  final JsonRpcException? error;
+  final bool timedOut;
+}
+
 /// Explicit settlement handle for a server-initiated reverse JSON-RPC request.
 ///
-/// Unlike a one-shot [Completer], a failed transport send leaves [isSettled]
-/// `false` (unless the peer closed), allowing the caller to retry or explicitly
-/// settle the reverse waiter with an error so no waiter is ever orphaned.
+/// Unlike a one-shot [Completer], a definitive non-timeout transport send rejection
+/// leaves [isSettled] `false` (unless the peer closed), allowing bounded retry or
+/// explicit fallback settlement. A send `TimeoutException` leaves delivery uncertain
+/// because Dart's `Future.timeout` does not cancel `_transport.send`, so the
+/// responder permanently marks itself [isCompromised] and closes the peer to prevent
+/// ever emitting two conflicting wire responses for the same reverse RPC ID.
 class ReverseRpcResponder {
   ReverseRpcResponder._({
     required this.requestId,
     required this._sendResponse,
     required this._isPeerClosed,
+    required this._closePeer,
   });
 
   final JsonRpcId requestId;
-  final Future<Object?> Function(JsonRpcResponse response) _sendResponse;
+  final Future<_ReverseSendResult> Function(JsonRpcResponse response)
+      _sendResponse;
   final bool Function() _isPeerClosed;
+  final Future<void> Function() _closePeer;
 
   bool _settled = false;
   bool _settledByError = false;
+  bool _compromised = false;
   Completer<void>? _inFlight;
 
-  /// True once a result or error response has been delivered or the peer closed.
-  bool get isSettled => _settled || _isPeerClosed();
+  /// True once a response was delivered, send timed out (compromised), or the peer closed.
+  bool get isSettled => _settled || _compromised || _isPeerClosed();
+
+  /// True after a reverse send timed out with an in-flight frame that may still complete.
+  bool get isCompromised => _compromised;
 
   /// True while a wire response delivery is currently in flight.
   bool get isSending => _inFlight != null;
@@ -60,6 +83,14 @@ class ReverseRpcResponder {
     while (_inFlight != null) {
       await _inFlight!.future;
     }
+    if (_compromised) {
+      if (response.isError) return;
+      throw const JsonRpcException(
+        JsonRpcErrorCodes.connectionClosed,
+        'Reverse RPC send timed out; connection closed to prevent duplicate responses.',
+        origin: JsonRpcErrorOrigin.timeout,
+      );
+    }
     if (_settled) {
       if (_settledByError && !response.isError) {
         throw const JsonRpcException(
@@ -76,27 +107,29 @@ class ReverseRpcResponder {
       throw const JsonRpcException(
         JsonRpcErrorCodes.connectionClosed,
         'RPC connection closed before reverse response could be sent.',
+        origin: JsonRpcErrorOrigin.transport,
       );
     }
     final gate = Completer<void>();
     _inFlight = gate;
     try {
-      final sendError = await _sendResponse(response);
-      if (sendError == null) {
+      final outcome = await _sendResponse(response);
+      if (outcome.error == null) {
         _settled = true;
         _settledByError = response.isError;
         return;
+      }
+      if (outcome.timedOut) {
+        _compromised = true;
+        await _closePeer();
+        throw outcome.error!;
       }
       if (_isPeerClosed()) {
         _settled = true;
         _settledByError = true;
         if (response.isError) return;
       }
-      if (sendError is JsonRpcException) throw sendError;
-      throw JsonRpcException(
-        JsonRpcErrorCodes.internalError,
-        sendError.toString(),
-      );
+      throw outcome.error!;
     } finally {
       if (identical(_inFlight, gate)) {
         _inFlight = null;
@@ -187,6 +220,7 @@ class RpcPeer {
       throw const JsonRpcException(
         JsonRpcErrorCodes.connectionClosed,
         'RPC connection is closed.',
+        origin: JsonRpcErrorOrigin.transport,
       );
     }
     final id = JsonRpcId.integer(_nextId++);
@@ -205,6 +239,7 @@ class RpcPeer {
       throw JsonRpcException(
         JsonRpcErrorCodes.invalidParams,
         'Failed to encode $method params: $error',
+        origin: JsonRpcErrorOrigin.localValidation,
       );
     }
 
@@ -220,19 +255,23 @@ class RpcPeer {
           JsonRpcException(
             JsonRpcErrorCodes.internalError,
             'RPC request timed out: $method',
+            origin: JsonRpcErrorOrigin.timeout,
           ),
         );
       }
     });
 
     try {
-      await _transport.send(frame).timeout(effectiveTimeout);
+      final sendFuture = _transport.send(frame);
+      unawaited(sendFuture.then<void>((_) {}, onError: (Object _) {}));
+      await sendFuture.timeout(effectiveTimeout);
       return await completer.future;
     } on TimeoutException {
       final removed = _pending.remove(id.key);
       final error = JsonRpcException(
         JsonRpcErrorCodes.internalError,
         'RPC request timed out while sending: $method',
+        origin: JsonRpcErrorOrigin.timeout,
       );
       if (removed != null && !removed.isCompleted) {
         removed.completeError(error);
@@ -246,6 +285,7 @@ class RpcPeer {
       final wrapped = JsonRpcException(
         JsonRpcErrorCodes.connectionClosed,
         'Failed to send $method: $error',
+        origin: JsonRpcErrorOrigin.transport,
       );
       if (removed != null && !removed.isCompleted) {
         removed.completeError(wrapped);
@@ -263,6 +303,7 @@ class RpcPeer {
       throw const JsonRpcException(
         JsonRpcErrorCodes.connectionClosed,
         'RPC connection is closed.',
+        origin: JsonRpcErrorOrigin.transport,
       );
     }
     final String frame;
@@ -277,14 +318,24 @@ class RpcPeer {
       throw JsonRpcException(
         JsonRpcErrorCodes.invalidParams,
         'Failed to encode $method notification: $error',
+        origin: JsonRpcErrorOrigin.localValidation,
       );
     }
     try {
-      await _transport.send(frame).timeout(defaultTimeout);
+      final sendFuture = _transport.send(frame);
+      unawaited(sendFuture.then<void>((_) {}, onError: (Object _) {}));
+      await sendFuture.timeout(defaultTimeout);
+    } on TimeoutException {
+      throw JsonRpcException(
+        JsonRpcErrorCodes.internalError,
+        'Timed out notifying $method.',
+        origin: JsonRpcErrorOrigin.timeout,
+      );
     } catch (error) {
       throw JsonRpcException(
         JsonRpcErrorCodes.connectionClosed,
         'Failed to notify $method: $error',
+        origin: JsonRpcErrorOrigin.transport,
       );
     }
   }
@@ -339,6 +390,7 @@ class RpcPeer {
         requestId: request.id,
         sendResponse: _sendResponse,
         isPeerClosed: () => _closed,
+        closePeer: close,
       );
       try {
         managed(request, responder);
@@ -363,7 +415,7 @@ class RpcPeer {
     }
     final handler = _handlers[request.method];
     if (handler == null) {
-      await _sendResponse(
+      final outcome = await _sendResponse(
         JsonRpcResponse.error(
           id: request.id,
           error: JsonRpcError(
@@ -372,6 +424,7 @@ class RpcPeer {
           ),
         ),
       );
+      if (outcome.timedOut) await close();
       return;
     }
     final delivery = Completer<void>();
@@ -385,28 +438,31 @@ class RpcPeer {
           const JsonRpcException(
             JsonRpcErrorCodes.connectionClosed,
             'RPC connection closed before response could be sent.',
+            origin: JsonRpcErrorOrigin.transport,
           ),
         );
         return;
       }
-      final sendError = await _sendResponse(
+      final outcome = await _sendResponse(
         JsonRpcResponse.result(id: request.id, result: result),
       );
-      if (sendError == null) {
+      if (outcome.error == null) {
         if (!delivery.isCompleted) delivery.complete();
       } else {
-        _completeDeliveryError(delivery, sendError);
+        if (outcome.timedOut) await close();
+        _completeDeliveryError(delivery, outcome.error!);
       }
     } on JsonRpcException catch (error) {
       if (!_closed) {
-        await _sendResponse(
+        final outcome = await _sendResponse(
           JsonRpcResponse.error(id: request.id, error: error.toError()),
         );
+        if (outcome.timedOut) await close();
       }
       _completeDeliveryError(delivery, error);
     } catch (error) {
       if (!_closed) {
-        await _sendResponse(
+        final outcome = await _sendResponse(
           JsonRpcResponse.error(
             id: request.id,
             error: JsonRpcError(
@@ -415,6 +471,7 @@ class RpcPeer {
             ),
           ),
         );
+        if (outcome.timedOut) await close();
       }
       _completeDeliveryError(delivery, error);
     }
@@ -426,11 +483,14 @@ class RpcPeer {
     }
   }
 
-  Future<Object?> _sendResponse(JsonRpcResponse response) async {
+  Future<_ReverseSendResult> _sendResponse(JsonRpcResponse response) async {
     if (_closed) {
-      return const JsonRpcException(
-        JsonRpcErrorCodes.connectionClosed,
-        'RPC connection is closed.',
+      return const _ReverseSendResult.rejected(
+        JsonRpcException(
+          JsonRpcErrorCodes.connectionClosed,
+          'RPC connection is closed.',
+          origin: JsonRpcErrorOrigin.transport,
+        ),
       );
     }
     final String frame;
@@ -438,26 +498,35 @@ class RpcPeer {
       frame = JsonRpcCodec.encode(response);
     } catch (error, stackTrace) {
       onError?.call(error, stackTrace);
-      return JsonRpcException(
-        JsonRpcErrorCodes.invalidParams,
-        'Failed to encode reverse RPC response: $error',
+      return _ReverseSendResult.rejected(
+        JsonRpcException(
+          JsonRpcErrorCodes.invalidParams,
+          'Failed to encode reverse RPC response: $error',
+          origin: JsonRpcErrorOrigin.localValidation,
+        ),
       );
     }
     try {
-      await _transport.send(frame).timeout(defaultTimeout);
-      return null;
+      final sendFuture = _transport.send(frame);
+      unawaited(sendFuture.then<void>((_) {}, onError: (Object _) {}));
+      await sendFuture.timeout(defaultTimeout);
+      return const _ReverseSendResult.sent();
     } on TimeoutException catch (error, stackTrace) {
       const wrapped = JsonRpcException(
         JsonRpcErrorCodes.internalError,
         'Timed out sending reverse RPC response.',
+        origin: JsonRpcErrorOrigin.timeout,
       );
       onError?.call(error, stackTrace);
-      return wrapped;
+      return const _ReverseSendResult.timedOut(wrapped);
     } catch (error, stackTrace) {
       onError?.call(error, stackTrace);
-      return JsonRpcException(
-        JsonRpcErrorCodes.connectionClosed,
-        'Failed to send reverse RPC response: $error',
+      return _ReverseSendResult.rejected(
+        JsonRpcException(
+          JsonRpcErrorCodes.connectionClosed,
+          'Failed to send reverse RPC response: $error',
+          origin: JsonRpcErrorOrigin.transport,
+        ),
       );
     }
   }
@@ -468,6 +537,7 @@ class RpcPeer {
     final error = JsonRpcException(
       JsonRpcErrorCodes.connectionClosed,
       cause == null ? 'Connection closed.' : 'Connection closed: $cause',
+      origin: JsonRpcErrorOrigin.transport,
     );
     final pending = _pending.values.toList();
     _pending.clear();

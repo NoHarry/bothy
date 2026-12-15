@@ -61,6 +61,8 @@ class BothyState {
     this.reverseApprovals = const <String, ApprovalRequest>{},
     this.terminalApprovalIds = const <String>{},
     this.suspendedApprovalIds = const <String>{},
+    this.ambiguousApprovalIds = const <String>{},
+    this.retainedPendingApprovals = const <String, PendingApproval>{},
     this.dismissedApprovalIds = const <String>{},
     this.respondingApprovalIds = const <String>{},
     this.pendingInteractions = const <InteractionRequest>[],
@@ -119,6 +121,8 @@ class BothyState {
   final Map<String, ApprovalRequest> reverseApprovals;
   final Set<String> terminalApprovalIds;
   final Set<String> suspendedApprovalIds;
+  final Set<String> ambiguousApprovalIds;
+  final Map<String, PendingApproval> retainedPendingApprovals;
   final Set<String> dismissedApprovalIds;
   final Set<String> respondingApprovalIds;
   final List<InteractionRequest> pendingInteractions;
@@ -214,6 +218,23 @@ class BothyState {
     return trajectory.questionCards(activeRunId);
   }
 
+  /// True when [pendingId] currently has a live pending `ApprovalItem` row in
+  /// the transcript of [threadId] (or [activeThreadId] when omitted/empty).
+  bool hasLivePendingApprovalRow(String pendingId, {String? threadId}) {
+    final rows = (threadId == null ||
+            threadId.isEmpty ||
+            threadId == activeThreadId)
+        ? items
+        : followedThreads[threadId];
+    if (rows == null) return false;
+    return rows.any(
+      (ConversationItem item) =>
+          item is ApprovalItem &&
+          item.pendingId == pendingId &&
+          item.status == ConfirmationStatus.pending,
+    );
+  }
+
   /// True when [pendingId] has already reached a terminal state in this connection generation.
   bool isApprovalTerminal(String pendingId) {
     if (terminalApprovalIds.contains(pendingId)) return true;
@@ -239,7 +260,7 @@ class BothyState {
   List<PendingApproval> get pendingApprovals {
     final byId = <String, PendingApproval>{};
     for (final req in reverseApprovals.values) {
-      if (terminalApprovalIds.contains(req.pendingId) ||
+      if (isApprovalTerminal(req.pendingId) ||
           suspendedApprovalIds.contains(req.pendingId)) {
         continue;
       }
@@ -247,6 +268,8 @@ class BothyState {
           (req.threadId.isEmpty || req.threadId == activeThreadId)
               ? items
               : followedThreads[req.threadId];
+      final effectiveThreadId =
+          req.threadId.isEmpty ? activeThreadId : req.threadId;
       byId[req.pendingId] = resolveApprovalContext(
         pendingId: req.pendingId,
         threadId: req.threadId,
@@ -258,13 +281,15 @@ class BothyState {
         reverseToolName: req.toolName,
         reverseArgumentsJson: req.argumentsJson,
         threadItems: threadItems,
+        priorContextAmbiguous: ambiguousApprovalIds.contains(req.pendingId),
+        hasOlder: threadHasOlder[effectiveThreadId] == true,
       );
     }
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
       if (item is ApprovalItem &&
           item.status == ConfirmationStatus.pending &&
-          !terminalApprovalIds.contains(item.pendingId) &&
+          !isApprovalTerminal(item.pendingId) &&
           !suspendedApprovalIds.contains(item.pendingId) &&
           !byId.containsKey(item.pendingId)) {
         byId[item.pendingId] = resolveApprovalContext(
@@ -277,10 +302,76 @@ class BothyState {
           fromReverseRpc: false,
           threadItems: items,
           explicitApprovalIndex: i,
+          priorContextAmbiguous: ambiguousApprovalIds.contains(item.pendingId),
+          hasOlder: threadHasOlder[activeThreadId] == true,
         );
       }
     }
+    for (final retained in retainedPendingApprovals.values) {
+      if (isApprovalTerminal(retained.pendingId) ||
+          suspendedApprovalIds.contains(retained.pendingId) ||
+          byId.containsKey(retained.pendingId)) {
+        continue;
+      }
+      final visibleThread = retained.threadId.isEmpty ||
+          retained.threadId == activeThreadId ||
+          followedThreads.containsKey(retained.threadId);
+      if (!visibleThread) continue;
+      final isAmbiguous = retained.contextAmbiguous ||
+          ambiguousApprovalIds.contains(retained.pendingId);
+      byId[retained.pendingId] = isAmbiguous && !retained.contextAmbiguous
+          ? PendingApproval(
+              pendingId: retained.pendingId,
+              threadId: retained.threadId,
+              itemId: retained.itemId,
+              domain: retained.domain,
+              mode: retained.mode,
+              toolName: '',
+              argumentsJson: null,
+              alwaysAsk: retained.alwaysAsk,
+              fromReverseRpc: retained.fromReverseRpc,
+              contextAmbiguous: true,
+            )
+          : retained;
+    }
     return byId.values.toList();
+  }
+
+  /// Returns a state whose [ambiguousApprovalIds] latches every currently
+  /// ambiguous pending approval while pruning terminal/untracked IDs and
+  /// clearing an entry only when its live anchor resolves unambiguously.
+  BothyState withLatchedAmbiguity() {
+    final currentPending = pendingApprovals;
+    final livePendingRowIds = <String>{
+      for (final item in items)
+        if (item is ApprovalItem && item.status == ConfirmationStatus.pending)
+          item.pendingId,
+      for (final rows in followedThreads.values)
+        for (final item in rows)
+          if (item is ApprovalItem && item.status == ConfirmationStatus.pending)
+            item.pendingId,
+    };
+    final nextAmbiguous = Set<String>.from(ambiguousApprovalIds)
+      ..removeWhere(
+        (String id) =>
+            isApprovalTerminal(id) ||
+            (!reverseApprovals.containsKey(id) &&
+                !suspendedApprovalIds.contains(id) &&
+                !retainedPendingApprovals.containsKey(id) &&
+                !livePendingRowIds.contains(id)),
+      );
+    for (final approval in currentPending) {
+      if (approval.contextAmbiguous) {
+        nextAmbiguous.add(approval.pendingId);
+      } else {
+        nextAmbiguous.remove(approval.pendingId);
+      }
+    }
+    if (nextAmbiguous.length == ambiguousApprovalIds.length &&
+        nextAmbiguous.containsAll(ambiguousApprovalIds)) {
+      return this;
+    }
+    return copyWith(ambiguousApprovalIds: nextAmbiguous);
   }
 
   PendingApproval? pendingApprovalById(String pendingId) {
@@ -364,7 +455,7 @@ class BothyState {
     for (final section in snapshot.sections) {
       state = state.withSection(section);
     }
-    return state;
+    return state.withLatchedAmbiguity();
   }
 
   BothyState withSection(StateSection section) =>
@@ -382,9 +473,18 @@ class BothyState {
   BothyState withThreadSelected(
     ThreadSnapshot thread, {
     bool allowAbsenceInference = true,
+    bool isFresh = true,
     Set<String>? knownPendingIdsAtStart,
     bool preserveLoadedOlderPrefix = false,
   }) {
+    final priorPending = pendingApprovals;
+    final nextAmbiguous = Set<String>.from(ambiguousApprovalIds);
+    for (final approval in priorPending) {
+      if (approval.contextAmbiguous) {
+        nextAmbiguous.add(approval.pendingId);
+      }
+    }
+
     var nextItems = thread.items;
     var nextHasOlder = thread.hasOlder;
     if (preserveLoadedOlderPrefix &&
@@ -429,8 +529,10 @@ class BothyState {
         (knownPendingIdsAtStart == null || knownPendingIdsAtStart.contains(id));
 
     final nextReverse = <String, ApprovalRequest>{};
-    final nextSuspended = Set<String>.from(suspendedApprovalIds)
-      ..removeAll(pendingInSnapshot);
+    final nextSuspended = Set<String>.from(suspendedApprovalIds);
+    if (isFresh) {
+      nextSuspended.removeAll(pendingInSnapshot);
+    }
     final droppedIds = <String>{};
     for (final entry in reverseApprovals.entries) {
       final id = entry.key;
@@ -455,9 +557,63 @@ class BothyState {
         droppedIds.add(id);
       }
     }
+
+    final nextRetained = <String, PendingApproval>{};
+    for (final entry in retainedPendingApprovals.entries) {
+      final id = entry.key;
+      final retained = entry.value;
+      if (nextTerminal.contains(id) ||
+          pendingInSnapshot.contains(id) ||
+          nextReverse.containsKey(id)) {
+        continue;
+      }
+      final belongsToSelected = retained.threadId == thread.threadId ||
+          (retained.threadId.isEmpty && thread.threadId == activeThreadId);
+      if (belongsToSelected) {
+        if (canInferAbsenceFor(id)) {
+          nextTerminal.add(id);
+          droppedIds.add(id);
+        } else {
+          nextRetained[id] = retained;
+        }
+      } else if (nextFollowed.containsKey(retained.threadId)) {
+        nextRetained[id] = retained;
+      } else {
+        droppedIds.add(id);
+      }
+    }
+    final refreshingVisibleThread = thread.threadId == activeThreadId ||
+        followedThreads.containsKey(thread.threadId);
+    if (refreshingVisibleThread) {
+      for (final approval in priorPending) {
+        final belongsToSelected = approval.threadId == thread.threadId ||
+            (approval.threadId.isEmpty && thread.threadId == activeThreadId);
+        if (!belongsToSelected ||
+            approval.fromReverseRpc ||
+            nextReverse.containsKey(approval.pendingId) ||
+            nextTerminal.contains(approval.pendingId) ||
+            nextSuspended.contains(approval.pendingId) ||
+            pendingInSnapshot.contains(approval.pendingId)) {
+          continue;
+        }
+        if (thread.hasOlder || !canInferAbsenceFor(approval.pendingId)) {
+          nextRetained[approval.pendingId] = approval;
+        } else {
+          nextTerminal.add(approval.pendingId);
+          droppedIds.add(approval.pendingId);
+        }
+      }
+    }
+
     nextSuspended
       ..removeAll(droppedIds)
       ..removeAll(nextTerminal);
+    nextAmbiguous
+      ..removeAll(droppedIds)
+      ..removeAll(nextTerminal);
+    nextRetained.removeWhere(
+      (String id, _) => droppedIds.contains(id) || nextTerminal.contains(id),
+    );
     final nextDismissed = Set<String>.from(dismissedApprovalIds)
       ..removeAll(droppedIds)
       ..removeAll(nextTerminal);
@@ -476,9 +632,11 @@ class BothyState {
       reverseApprovals: nextReverse,
       terminalApprovalIds: nextTerminal,
       suspendedApprovalIds: nextSuspended,
+      ambiguousApprovalIds: nextAmbiguous,
+      retainedPendingApprovals: nextRetained,
       dismissedApprovalIds: nextDismissed,
       respondingApprovalIds: nextResponding,
-    );
+    ).withLatchedAmbiguity();
   }
 
   /// Reconciles approvals against a [ThreadSnapshot] strictly by freshness.
@@ -489,10 +647,15 @@ class BothyState {
   /// - `thread.hasOlder` is false (complete non-paged snapshot),
   /// - `pendingId` existed in [knownPendingIdsAtStart] (did not arrive mid-read), and
   /// - [targetPendingId] is either null or matches `pendingId` (targeted recovery).
+  ///
+  /// Unsuspension NEVER happens on stale snapshots (`!isFresh`), targeted
+  /// recovery reads (`targetPendingId != null`), or snapshots that do not
+  /// actually replace/incorporate the pending row into the thread transcript.
   BothyState reconcileSnapshotApprovals(
     ThreadSnapshot thread, {
     bool updateTranscript = false,
     bool allowAbsenceInference = true,
+    bool isFresh = true,
     Set<String>? knownPendingIdsAtStart,
     String? targetPendingId,
   }) {
@@ -500,6 +663,7 @@ class BothyState {
       return withThreadSelected(
         thread,
         allowAbsenceInference: allowAbsenceInference,
+        isFresh: isFresh,
         knownPendingIdsAtStart: knownPendingIdsAtStart,
         preserveLoadedOlderPrefix: true,
       );
@@ -522,8 +686,9 @@ class BothyState {
 
     final nextTerminal = <String>{...terminalApprovalIds, ...terminalStatuses.keys};
     final nextReverse = Map<String, ApprovalRequest>.from(reverseApprovals);
-    final nextSuspended = Set<String>.from(suspendedApprovalIds)
-      ..removeAll(pendingInSnapshot);
+    final nextSuspended = Set<String>.from(suspendedApprovalIds);
+    final nextRetained =
+        Map<String, PendingApproval>.from(retainedPendingApprovals);
     final droppedIds = <String>{};
     for (final entry in reverseApprovals.entries) {
       final id = entry.key;
@@ -535,6 +700,22 @@ class BothyState {
           canInferAbsenceFor(id)) {
         nextTerminal.add(id);
         nextReverse.remove(id);
+        droppedIds.add(id);
+      }
+    }
+    for (final entry in retainedPendingApprovals.entries) {
+      final id = entry.key;
+      final retained = entry.value;
+      final belongsToTarget = retained.threadId == thread.threadId ||
+          (retained.threadId.isEmpty && thread.threadId == activeThreadId);
+      if (nextTerminal.contains(id)) {
+        nextRetained.remove(id);
+        droppedIds.add(id);
+      } else if (belongsToTarget &&
+          !pendingInSnapshot.contains(id) &&
+          canInferAbsenceFor(id)) {
+        nextTerminal.add(id);
+        nextRetained.remove(id);
         droppedIds.add(id);
       }
     }
@@ -570,14 +751,26 @@ class BothyState {
       if (changed) nextItems = updated;
     }
     final nextFollowed = Map<String, List<ConversationItem>>.from(followedThreads);
-    if (nextFollowed.containsKey(thread.threadId) &&
+    final replacedFollowedTranscript = thread.threadId != activeThreadId &&
+        nextFollowed.containsKey(thread.threadId) &&
+        isFresh &&
         allowAbsenceInference &&
-        !thread.hasOlder) {
+        !thread.hasOlder &&
+        targetPendingId == null;
+    if (replacedFollowedTranscript) {
       nextFollowed[thread.threadId] = thread.items;
+      nextSuspended.removeAll(pendingInSnapshot);
+      nextRetained.removeWhere((String id, _) => pendingInSnapshot.contains(id));
     }
     nextSuspended
       ..removeAll(droppedIds)
       ..removeAll(nextTerminal);
+    final nextAmbiguous = Set<String>.from(ambiguousApprovalIds)
+      ..removeAll(droppedIds)
+      ..removeAll(nextTerminal);
+    nextRetained.removeWhere(
+      (String id, _) => droppedIds.contains(id) || nextTerminal.contains(id),
+    );
     final nextDismissed = Set<String>.from(dismissedApprovalIds)
       ..removeAll(droppedIds)
       ..removeAll(nextTerminal);
@@ -590,9 +783,11 @@ class BothyState {
       reverseApprovals: nextReverse,
       terminalApprovalIds: nextTerminal,
       suspendedApprovalIds: nextSuspended,
+      ambiguousApprovalIds: nextAmbiguous,
+      retainedPendingApprovals: nextRetained,
       dismissedApprovalIds: nextDismissed,
       respondingApprovalIds: nextResponding,
-    );
+    ).withLatchedAmbiguity();
   }
 
   BothyState withApprovalResolved(ApprovalResolved resolved) {
@@ -601,6 +796,11 @@ class BothyState {
       ..remove(resolved.pendingId);
     final nextSuspended = Set<String>.from(suspendedApprovalIds)
       ..remove(resolved.pendingId);
+    final nextAmbiguous = Set<String>.from(ambiguousApprovalIds)
+      ..remove(resolved.pendingId);
+    final nextRetained =
+        Map<String, PendingApproval>.from(retainedPendingApprovals)
+          ..remove(resolved.pendingId);
     final nextDismissed = Set<String>.from(dismissedApprovalIds)
       ..remove(resolved.pendingId);
     final nextResponding = Set<String>.from(respondingApprovalIds)
@@ -632,6 +832,8 @@ class BothyState {
       reverseApprovals: nextReverse,
       terminalApprovalIds: nextTerminal,
       suspendedApprovalIds: nextSuspended,
+      ambiguousApprovalIds: nextAmbiguous,
+      retainedPendingApprovals: nextRetained,
       dismissedApprovalIds: nextDismissed,
       respondingApprovalIds: nextResponding,
       items: updatedItems,
@@ -691,6 +893,8 @@ class BothyState {
     Map<String, ApprovalRequest>? reverseApprovals,
     Set<String>? terminalApprovalIds,
     Set<String>? suspendedApprovalIds,
+    Set<String>? ambiguousApprovalIds,
+    Map<String, PendingApproval>? retainedPendingApprovals,
     Set<String>? dismissedApprovalIds,
     Set<String>? respondingApprovalIds,
     List<InteractionRequest>? pendingInteractions,
@@ -752,6 +956,10 @@ class BothyState {
         terminalApprovalIds: terminalApprovalIds ?? this.terminalApprovalIds,
         suspendedApprovalIds:
             suspendedApprovalIds ?? this.suspendedApprovalIds,
+        ambiguousApprovalIds:
+            ambiguousApprovalIds ?? this.ambiguousApprovalIds,
+        retainedPendingApprovals:
+            retainedPendingApprovals ?? this.retainedPendingApprovals,
         dismissedApprovalIds: dismissedApprovalIds ?? this.dismissedApprovalIds,
         respondingApprovalIds:
             respondingApprovalIds ?? this.respondingApprovalIds,

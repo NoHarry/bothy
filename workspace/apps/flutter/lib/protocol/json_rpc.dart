@@ -77,13 +77,42 @@ class JsonRpcError {
       };
 }
 
+/// Distinguishes explicit remote JSON-RPC rejections from local client/transport failures.
+enum JsonRpcErrorOrigin {
+  /// Explicit JSON-RPC error response received from the remote peer.
+  remote,
+
+  /// Local encoding or parameter validation error before any frame was transmitted.
+  localValidation,
+
+  /// Local timeout while sending or awaiting the remote peer's response (outcome uncertain).
+  timeout,
+
+  /// Local transport or connection failure (outcome uncertain if the request may have been sent).
+  transport,
+}
+
 /// Exception thrown on JSON-RPC protocol errors or returned by reverse-RPC handlers.
 class JsonRpcException implements Exception {
-  const JsonRpcException(this.code, this.message, {this.data});
+  const JsonRpcException(
+    this.code,
+    this.message, {
+    this.data,
+    this.origin = JsonRpcErrorOrigin.remote,
+  });
 
   final int code;
   final String message;
   final Object? data;
+  final JsonRpcErrorOrigin origin;
+
+  /// True when the server explicitly returned a JSON-RPC error response.
+  bool get isRemoteRejection => origin == JsonRpcErrorOrigin.remote;
+
+  /// True when delivery or application status is unknown (timeout or transport error).
+  bool get isUncertainDelivery =>
+      origin == JsonRpcErrorOrigin.timeout ||
+      origin == JsonRpcErrorOrigin.transport;
 
   JsonRpcError toError() => JsonRpcError(code: code, message: message, data: data);
 

@@ -51,17 +51,17 @@ extension BothyStoreSettings on BothyStore {
         expectedProfileId.isNotEmpty &&
         editor.profileId.isNotEmpty &&
         editor.profileId != expectedProfileId) {
-      _lastActionError =
-          'Active profile changed while editing ($expectedProfileId != ${editor.profileId}).';
-      _notifyNow();
+      _recordActionError(
+        'Active profile changed while editing ($expectedProfileId != ${editor.profileId}).',
+      );
       return false;
     }
     final keyChangedBoundary = editor.provider != provider ||
         !UrlOrigin.sameOrigin(editor.baseUrl, baseUrl);
     if (editor.hasApiKey && apiKey.trim().isEmpty && keyChangedBoundary) {
-      _lastActionError =
-          'Cannot retain saved API key across base URL origin or provider change.';
-      _notifyNow();
+      _recordActionError(
+        'Cannot retain saved API key across base URL origin or provider change.',
+      );
       return false;
     }
     return _guardAction(
@@ -146,14 +146,15 @@ extension BothyStoreSettings on BothyStore {
   /// Drives streaming state toward [desired], serializing in-flight toggles,
   /// awaiting authoritative `ModelSection` confirmation before releasing busy state,
   /// coalescing repeated/opposite requests against the pending target, marking
-  /// [BothyState.streamStateUncertain] on confirmation timeout after an accepted
-  /// toggle RPC, and refusing further raw toggles until authoritative state arrives.
+  /// [BothyState.streamStateUncertain] whenever a transmitted toggle hits either a
+  /// confirmation timeout OR an uncertain RPC timeout/transport error (while keeping
+  /// explicit remote JSON-RPC rejections recoverable), and refusing further raw
+  /// toggles until authoritative state arrives.
   Future<bool> setStreamEnabled(bool desired) async {
     if (_disposed || !_state.connected) return false;
     if (_state.streamStateUncertain) {
       _uncertainDesiredStreamTarget = desired;
-      _lastActionError = BothyStore.streamConfirmTimeoutError;
-      _notifyNow();
+      _recordActionError(BothyStore.streamConfirmTimeoutError);
       return false;
     }
     _desiredStreamTarget = desired;
@@ -178,10 +179,31 @@ extension BothyStoreSettings on BothyStore {
         final targetForStep = _desiredStreamTarget!;
         _pendingStreamTarget = targetForStep;
         _notifyNow();
-        final sent = await _guardAction(
-          () => _requireClient().setRunSettings(toggleStream: true),
-        );
-        if (!sent || _disposed || generation != _connectGeneration) {
+        try {
+          await _requireClient().setRunSettings(toggleStream: true);
+        } catch (error) {
+          ok = false;
+          if (!_disposed && generation == _connectGeneration) {
+            final knownNotApplied = error is JsonRpcException &&
+                (error.isRemoteRejection ||
+                    error.origin == JsonRpcErrorOrigin.localValidation);
+            if (!knownNotApplied &&
+                _state.connected &&
+                _state.stream != targetForStep) {
+              _uncertainDesiredStreamTarget =
+                  _desiredStreamTarget ?? targetForStep;
+              _state = _state.copyWith(streamStateUncertain: true);
+              _recordActionError(
+                BothyStore.streamConfirmTimeoutError,
+                notify: false,
+              );
+            } else {
+              _recordActionError(_describeError(error), notify: false);
+            }
+          }
+          break;
+        }
+        if (_disposed || generation != _connectGeneration) {
           ok = false;
           break;
         }
@@ -198,7 +220,10 @@ extension BothyStoreSettings on BothyStore {
               _uncertainDesiredStreamTarget =
                   _desiredStreamTarget ?? targetForStep;
               _state = _state.copyWith(streamStateUncertain: true);
-              _lastActionError = BothyStore.streamConfirmTimeoutError;
+              _recordActionError(
+                BothyStore.streamConfirmTimeoutError,
+                notify: false,
+              );
             }
             ok = false;
             break;
@@ -289,27 +314,69 @@ extension BothyStoreSettings on BothyStore {
   }
 
   Future<bool> openAccessibilitySettings() async {
-    final opened = await _deviceBridge.openAccessibilitySettings();
-    unawaited(refreshDeviceStatus());
-    return opened;
+    try {
+      final opened = await _deviceBridge.openAccessibilitySettings();
+      unawaited(refreshDeviceStatus());
+      if (!opened && !_disposed) {
+        _recordActionError(BothyStore.openAccessibilitySettingsFailedError);
+      }
+      return opened;
+    } catch (_) {
+      unawaited(refreshDeviceStatus());
+      if (!_disposed) {
+        _recordActionError(BothyStore.openAccessibilitySettingsFailedError);
+      }
+      return false;
+    }
   }
 
   Future<bool> openNotificationListenerSettings() async {
-    final opened = await _deviceBridge.openNotificationListenerSettings();
-    unawaited(refreshDeviceStatus());
-    return opened;
+    try {
+      final opened = await _deviceBridge.openNotificationListenerSettings();
+      unawaited(refreshDeviceStatus());
+      if (!opened && !_disposed) {
+        _recordActionError(
+          BothyStore.openNotificationListenerSettingsFailedError,
+        );
+      }
+      return opened;
+    } catch (_) {
+      unawaited(refreshDeviceStatus());
+      if (!_disposed) {
+        _recordActionError(
+          BothyStore.openNotificationListenerSettingsFailedError,
+        );
+      }
+      return false;
+    }
   }
 
   Future<bool> requestCalendarPermissions() async {
-    final granted = await _deviceBridge.requestCalendarPermissions();
-    await refreshDeviceStatus();
-    return granted;
+    try {
+      final granted = await _deviceBridge.requestCalendarPermissions();
+      await refreshDeviceStatus();
+      return granted;
+    } catch (_) {
+      await refreshDeviceStatus();
+      if (!_disposed) {
+        _recordActionError(BothyStore.requestPermissionFailedError);
+      }
+      return false;
+    }
   }
 
   Future<bool> requestNotificationPermission() async {
-    final granted = await _deviceBridge.requestNotificationPermission();
-    await refreshDeviceStatus();
-    return granted;
+    try {
+      final granted = await _deviceBridge.requestNotificationPermission();
+      await refreshDeviceStatus();
+      return granted;
+    } catch (_) {
+      await refreshDeviceStatus();
+      if (!_disposed) {
+        _recordActionError(BothyStore.requestPermissionFailedError);
+      }
+      return false;
+    }
   }
 
   Future<void> refreshMcpStatus() async {
@@ -367,8 +434,7 @@ extension BothyStoreSettings on BothyStore {
     } catch (error) {
       final message = _describeError(error);
       if (!_disposed) {
-        _lastActionError = message;
-        _notifyNow();
+        _recordActionError(message);
       }
       return SaveResult(
         error: Finding(code: 'TEXT', args: <String>[message]),
@@ -410,8 +476,7 @@ extension BothyStoreSettings on BothyStore {
     } catch (error) {
       final message = _describeError(error);
       if (!_disposed) {
-        _lastActionError = message;
-        _notifyNow();
+        _recordActionError(message);
       }
       return MemoryWriteResult(
         saved: false,
@@ -429,8 +494,7 @@ extension BothyStoreSettings on BothyStore {
       done = await _requireClient().clearMemory();
     });
     if (ok && !done && !_disposed) {
-      _lastActionError = BothyStore.clearMemoryFailedError;
-      _notifyNow();
+      _recordActionError(BothyStore.clearMemoryFailedError);
     }
     return ok && done;
   }
@@ -468,8 +532,7 @@ extension BothyStoreSettings on BothyStore {
       }
     });
     if (ok && !cleared && !_disposed && generation == _connectGeneration) {
-      _lastActionError = BothyStore.clearDataFailedError;
-      _notifyNow();
+      _recordActionError(BothyStore.clearDataFailedError);
     }
     return ok && cleared;
   }

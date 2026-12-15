@@ -170,9 +170,25 @@ class FakeDeviceBridge implements DeviceBridge {
       notificationPermissionGranted: true,
       androidApiLevel: 35,
     ),
+    this.openAccessibilityResult = true,
+    this.openNotificationListenerResult = true,
+    this.requestCalendarResult = true,
+    this.requestNotificationResult = true,
+    this.openAccessibilityError,
+    this.openNotificationListenerError,
+    this.requestCalendarError,
+    this.requestNotificationError,
   });
 
   DeviceStatus status;
+  bool openAccessibilityResult;
+  bool openNotificationListenerResult;
+  bool requestCalendarResult;
+  bool requestNotificationResult;
+  Object? openAccessibilityError;
+  Object? openNotificationListenerError;
+  Object? requestCalendarError;
+  Object? requestNotificationError;
   int statusCalls = 0;
   final List<String> actions = <String>[];
 
@@ -185,36 +201,44 @@ class FakeDeviceBridge implements DeviceBridge {
   @override
   Future<bool> openAccessibilitySettings() async {
     actions.add('openAccessibilitySettings');
-    return true;
+    if (openAccessibilityError != null) throw openAccessibilityError!;
+    return openAccessibilityResult;
   }
 
   @override
   Future<bool> openNotificationListenerSettings() async {
     actions.add('openNotificationListenerSettings');
-    return true;
+    if (openNotificationListenerError != null) {
+      throw openNotificationListenerError!;
+    }
+    return openNotificationListenerResult;
   }
 
   @override
   Future<bool> requestCalendarPermissions() async {
     actions.add('requestCalendarPermissions');
-    status = DeviceStatus(
-      platform: status.platform,
-      androidUseSupported: status.androidUseSupported,
-      deviceToolsSupported: status.deviceToolsSupported,
-      accessibilityEnabled: status.accessibilityEnabled,
-      accessibilityConnected: status.accessibilityConnected,
-      notificationListenerEnabled: status.notificationListenerEnabled,
-      calendarPermissionGranted: true,
-      notificationPermissionGranted: status.notificationPermissionGranted,
-      androidApiLevel: status.androidApiLevel,
-    );
-    return true;
+    if (requestCalendarError != null) throw requestCalendarError!;
+    if (requestCalendarResult) {
+      status = DeviceStatus(
+        platform: status.platform,
+        androidUseSupported: status.androidUseSupported,
+        deviceToolsSupported: status.deviceToolsSupported,
+        accessibilityEnabled: status.accessibilityEnabled,
+        accessibilityConnected: status.accessibilityConnected,
+        notificationListenerEnabled: status.notificationListenerEnabled,
+        calendarPermissionGranted: true,
+        notificationPermissionGranted: status.notificationPermissionGranted,
+        androidApiLevel: status.androidApiLevel,
+      );
+    }
+    return requestCalendarResult;
   }
 
   @override
   Future<bool> requestNotificationPermission() async {
     actions.add('requestNotificationPermission');
-    return true;
+    if (requestNotificationError != null) throw requestNotificationError!;
+    return requestNotificationResult;
   }
 }
 

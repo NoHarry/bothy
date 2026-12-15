@@ -150,34 +150,52 @@ BothyState applyNotificationToState(
       final switched = changed.activeThreadId != state.activeThreadId;
       var nextReverse = state.reverseApprovals;
       var nextSuspended = state.suspendedApprovalIds;
+      var nextAmbiguous = state.ambiguousApprovalIds;
+      var nextRetained = state.retainedPendingApprovals;
       var nextDismissed = state.dismissedApprovalIds;
       var nextResponding = state.respondingApprovalIds;
-      if (switched && nextReverse.isNotEmpty) {
+      if (switched) {
         final dropped = <String>{};
-        nextReverse = Map<String, ApprovalRequest>.from(nextReverse)
-          ..removeWhere((String id, ApprovalRequest req) {
-            final keep = req.threadId == changed.activeThreadId ||
-                state.followedThreads.containsKey(req.threadId);
-            if (!keep) dropped.add(id);
-            return !keep;
-          });
+        if (nextReverse.isNotEmpty) {
+          nextReverse = Map<String, ApprovalRequest>.from(nextReverse)
+            ..removeWhere((String id, ApprovalRequest req) {
+              final keep = req.threadId == changed.activeThreadId ||
+                  state.followedThreads.containsKey(req.threadId);
+              if (!keep) dropped.add(id);
+              return !keep;
+            });
+        }
+        if (nextRetained.isNotEmpty) {
+          nextRetained = Map<String, PendingApproval>.from(nextRetained)
+            ..removeWhere((String id, PendingApproval pending) {
+              final keep = pending.threadId == changed.activeThreadId ||
+                  state.followedThreads.containsKey(pending.threadId);
+              if (!keep) dropped.add(id);
+              return !keep;
+            });
+        }
         if (dropped.isNotEmpty) {
           nextSuspended = Set<String>.from(nextSuspended)..removeAll(dropped);
+          nextAmbiguous = Set<String>.from(nextAmbiguous)..removeAll(dropped);
           nextDismissed = Set<String>.from(nextDismissed)..removeAll(dropped);
           nextResponding = Set<String>.from(nextResponding)..removeAll(dropped);
         }
       }
-      return state.copyWith(
-        sessions: changed.threads,
-        sessionsLoading: changed.loading,
-        activeThreadId: changed.activeThreadId,
-        items: switched ? const <ConversationItem>[] : state.items,
-        folded: switched ? const <int, bool>{} : state.folded,
-        reverseApprovals: nextReverse,
-        suspendedApprovalIds: nextSuspended,
-        dismissedApprovalIds: nextDismissed,
-        respondingApprovalIds: nextResponding,
-      );
+      return state
+          .copyWith(
+            sessions: changed.threads,
+            sessionsLoading: changed.loading,
+            activeThreadId: changed.activeThreadId,
+            items: switched ? const <ConversationItem>[] : state.items,
+            folded: switched ? const <int, bool>{} : state.folded,
+            reverseApprovals: nextReverse,
+            suspendedApprovalIds: nextSuspended,
+            ambiguousApprovalIds: nextAmbiguous,
+            retainedPendingApprovals: nextRetained,
+            dismissedApprovalIds: nextDismissed,
+            respondingApprovalIds: nextResponding,
+          )
+          .withLatchedAmbiguity();
     case 'thread/selected':
       return state.withThreadSelected(ThreadSnapshot.fromJson(params));
     case 'turn/started':
@@ -279,14 +297,59 @@ BothyState applyOlderPageToState(
   if (nextFollowed.containsKey(page.threadId)) {
     nextFollowed[page.threadId] = positioned;
   }
-  return state.copyWith(
-    items: isCurrent ? positioned : state.items,
-    followedThreads: nextFollowed,
-    threadHasOlder: <String, bool>{
-      ...state.threadHasOlder,
-      page.threadId: page.hasOlder,
-    },
-  );
+
+  // Reconcile explicit terminal ApprovalItems revealed by the older page
+  // (never infer terminalization from absence in an older page, and never
+  // unsuspend approvals from historical older rows).
+  final revealedTerminalIds = <String>{};
+  final presentPendingIds = <String>{};
+  for (final item in positioned) {
+    if (item is ApprovalItem && item.pendingId.isNotEmpty) {
+      if (item.status != ConfirmationStatus.pending) {
+        revealedTerminalIds.add(item.pendingId);
+      } else {
+        presentPendingIds.add(item.pendingId);
+      }
+    }
+  }
+  final nextTerminal = <String>{
+    ...state.terminalApprovalIds,
+    ...revealedTerminalIds,
+  };
+  final nextReverse = Map<String, ApprovalRequest>.from(state.reverseApprovals)
+    ..removeWhere((String id, _) => nextTerminal.contains(id));
+  final nextSuspended = Set<String>.from(state.suspendedApprovalIds)
+    ..removeAll(nextTerminal);
+  final nextAmbiguous = Set<String>.from(state.ambiguousApprovalIds)
+    ..removeAll(nextTerminal);
+  final nextRetained =
+      Map<String, PendingApproval>.from(state.retainedPendingApprovals)
+        ..removeWhere(
+          (String id, _) =>
+              nextTerminal.contains(id) || presentPendingIds.contains(id),
+        );
+  final nextDismissed = Set<String>.from(state.dismissedApprovalIds)
+    ..removeAll(nextTerminal);
+  final nextResponding = Set<String>.from(state.respondingApprovalIds)
+    ..removeAll(nextTerminal);
+
+  return state
+      .copyWith(
+        items: isCurrent ? positioned : state.items,
+        followedThreads: nextFollowed,
+        threadHasOlder: <String, bool>{
+          ...state.threadHasOlder,
+          page.threadId: page.hasOlder,
+        },
+        reverseApprovals: nextReverse,
+        terminalApprovalIds: nextTerminal,
+        suspendedApprovalIds: nextSuspended,
+        ambiguousApprovalIds: nextAmbiguous,
+        retainedPendingApprovals: nextRetained,
+        dismissedApprovalIds: nextDismissed,
+        respondingApprovalIds: nextResponding,
+      )
+      .withLatchedAmbiguity();
 }
 
 /// Extracts `threadId` from item notifications, or null for non-item notifications.
@@ -418,6 +481,8 @@ BothyState _applyItemNotification(
   var nextReverse = state.reverseApprovals;
   var nextTerminal = state.terminalApprovalIds;
   var nextSuspended = state.suspendedApprovalIds;
+  var nextAmbiguous = state.ambiguousApprovalIds;
+  var nextRetained = state.retainedPendingApprovals;
   var nextDismissed = state.dismissedApprovalIds;
   var nextResponding = state.respondingApprovalIds;
   if (notification.method == 'item/removed') {
@@ -440,6 +505,10 @@ BothyState _applyItemNotification(
           if (!nextSuspended.contains(removed.pendingId)) {
             nextSuspended = <String>{...nextSuspended, removed.pendingId};
           }
+          if (nextRetained.containsKey(removed.pendingId)) {
+            nextRetained = Map<String, PendingApproval>.from(nextRetained)
+              ..remove(removed.pendingId);
+          }
           if (nextDismissed.contains(removed.pendingId)) {
             nextDismissed = Set<String>.from(nextDismissed)
               ..remove(removed.pendingId);
@@ -448,6 +517,28 @@ BothyState _applyItemNotification(
             nextResponding = Set<String>.from(nextResponding)
               ..remove(removed.pendingId);
           }
+        }
+      }
+    }
+    if (removedId != null && nextRetained.isNotEmpty) {
+      final matchingRetainedIds = <String>[
+        for (final entry in nextRetained.entries)
+          if (entry.value.itemId == removedId &&
+              (entry.value.threadId.isEmpty || entry.value.threadId == threadId))
+            entry.key,
+      ];
+      if (matchingRetainedIds.isNotEmpty) {
+        nextRetained = Map<String, PendingApproval>.from(nextRetained);
+        nextSuspended = Set<String>.from(nextSuspended);
+        nextDismissed = Set<String>.from(nextDismissed);
+        nextResponding = Set<String>.from(nextResponding);
+        for (final pendingId in matchingRetainedIds) {
+          nextRetained.remove(pendingId);
+          if (!nextTerminal.contains(pendingId)) {
+            nextSuspended.add(pendingId);
+          }
+          nextDismissed.remove(pendingId);
+          nextResponding.remove(pendingId);
         }
       }
     }
@@ -462,6 +553,10 @@ BothyState _applyItemNotification(
             nextSuspended = Set<String>.from(nextSuspended)
               ..remove(parsed.pendingId);
           }
+          if (nextRetained.containsKey(parsed.pendingId)) {
+            nextRetained = Map<String, PendingApproval>.from(nextRetained)
+              ..remove(parsed.pendingId);
+          }
         } else {
           if (!nextTerminal.contains(parsed.pendingId)) {
             nextTerminal = <String>{...nextTerminal, parsed.pendingId};
@@ -472,6 +567,14 @@ BothyState _applyItemNotification(
           }
           if (nextSuspended.contains(parsed.pendingId)) {
             nextSuspended = Set<String>.from(nextSuspended)
+              ..remove(parsed.pendingId);
+          }
+          if (nextAmbiguous.contains(parsed.pendingId)) {
+            nextAmbiguous = Set<String>.from(nextAmbiguous)
+              ..remove(parsed.pendingId);
+          }
+          if (nextRetained.containsKey(parsed.pendingId)) {
+            nextRetained = Map<String, PendingApproval>.from(nextRetained)
               ..remove(parsed.pendingId);
           }
           if (nextDismissed.contains(parsed.pendingId)) {
@@ -486,16 +589,20 @@ BothyState _applyItemNotification(
       }
     }
   }
-  return state.copyWith(
-    items: nextItems,
-    followedThreads: nextFollowed,
-    folded: nextFolded,
-    reverseApprovals: nextReverse,
-    terminalApprovalIds: nextTerminal,
-    suspendedApprovalIds: nextSuspended,
-    dismissedApprovalIds: nextDismissed,
-    respondingApprovalIds: nextResponding,
-  );
+  return state
+      .copyWith(
+        items: nextItems,
+        followedThreads: nextFollowed,
+        folded: nextFolded,
+        reverseApprovals: nextReverse,
+        terminalApprovalIds: nextTerminal,
+        suspendedApprovalIds: nextSuspended,
+        ambiguousApprovalIds: nextAmbiguous,
+        retainedPendingApprovals: nextRetained,
+        dismissedApprovalIds: nextDismissed,
+        respondingApprovalIds: nextResponding,
+      )
+      .withLatchedAmbiguity();
 }
 
 List<ConversationItem> _upsertItem(

@@ -83,15 +83,19 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
       return;
     }
     setState(() => _inlineError = null);
-    final ok = await widget.store.decideApproval(
-      widget.pendingId,
-      decision,
-      expectedGeneration: widget.connectionGeneration,
+    final result = await widget.store.runScopedAction<bool>(
+      () => widget.store.decideApproval(
+        widget.pendingId,
+        decision,
+        expectedGeneration: widget.connectionGeneration,
+      ),
     );
     if (!mounted) return;
-    if (!ok) {
-      final err = widget.store.consumeLastActionError();
-      setState(() => _inlineError = err ?? 'Failed to send approval decision.');
+    if (!result.value) {
+      setState(
+        () => _inlineError =
+            result.error ?? 'Failed to send approval decision.',
+      );
     }
   }
 
@@ -102,7 +106,12 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
       _inlineError = null;
     });
     try {
-      await widget.store.refreshActiveThread();
+      final result = await widget.store.runScopedAction<bool>(
+        widget.store.refreshActiveThread,
+      );
+      if (mounted && !result.value && result.error != null) {
+        setState(() => _inlineError = result.error);
+      }
     } finally {
       if (mounted) setState(() => _refreshing = false);
     }

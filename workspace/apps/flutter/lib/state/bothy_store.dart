@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../protocol/bothy_client.dart';
 import '../protocol/interaction_models.dart';
@@ -32,6 +33,19 @@ typedef BothyClientFactory = BothyClient Function({
   required void Function() onClosed,
   required PeerErrorCallback onError,
 });
+
+/// Outcome of an action executed with action-scoped error ownership via
+/// [BothyStore.runScopedAction].
+class ScopedActionResult<T> {
+  const ScopedActionResult({required this.value, this.error});
+
+  final T value;
+  final String? error;
+}
+
+class _ScopedActionErrorSink {
+  String? lastError;
+}
 
 class _PendingReverseApproval {
   _PendingReverseApproval({
@@ -82,6 +96,14 @@ class BothyStore extends ChangeNotifier {
   static const String clearMemoryFailedError = 'Failed to clear memories.';
   static const String streamConfirmTimeoutError =
       'Streaming state update was not confirmed by server; refresh or reconnect before retrying.';
+  static const String openAccessibilitySettingsFailedError =
+      'Unable to open Accessibility settings.';
+  static const String openNotificationListenerSettingsFailedError =
+      'Unable to open Notification Access settings.';
+  static const String requestPermissionFailedError =
+      'Unable to request system permission.';
+
+  static final Object _scopedErrorSinkKey = Object();
 
   final BothyTransportFactory? _transportFactory;
   final DeviceBridge _deviceBridge;
@@ -162,6 +184,21 @@ class BothyStore extends ChangeNotifier {
     _lastActionError = null;
     if (notify) _notifyNow();
     return error;
+  }
+
+  /// Executes [action] with action-scoped error ownership so any failure
+  /// produced by [action] (even after async awaits and route pops) is captured
+  /// in [ScopedActionResult.error] and never written to the global
+  /// [lastActionError] slot observed by `ChatScreen`.
+  Future<ScopedActionResult<T>> runScopedAction<T>(
+    Future<T> Function() action,
+  ) async {
+    final sink = _ScopedActionErrorSink();
+    final value = await runZoned<Future<T>>(
+      action,
+      zoneValues: <Object?, Object?>{_scopedErrorSinkKey: sink},
+    );
+    return ScopedActionResult<T>(value: value, error: sink.lastError);
   }
 
   /// Connects (or reconnects) to the Bothy app server using a serialized operation
@@ -419,11 +456,12 @@ class BothyStore extends ChangeNotifier {
       final currentTargetRev = _threadTranscriptRevision[snapshot.threadId] ?? 0;
       if (currentTargetRev != targetRevBefore) return;
       final previousThreadId = _state.activeThreadId;
-      final allowAbsence =
-          _approvalRevision == approvalRevBefore && !snapshot.hasOlder;
+      final isFresh = _approvalRevision == approvalRevBefore;
+      final allowAbsence = isFresh && !snapshot.hasOlder;
       _state = _state.withThreadSelected(
         snapshot,
         allowAbsenceInference: allowAbsence,
+        isFresh: isFresh,
         knownPendingIdsAtStart: knownPendingIdsAtStart,
       );
       _reconcileApprovalHandlesWithState();
@@ -463,6 +501,7 @@ class BothyStore extends ChangeNotifier {
           snapshot,
           updateTranscript: false,
           allowAbsenceInference: false,
+          isFresh: false,
           knownPendingIdsAtStart: knownPendingIdsAtStart,
         );
         _reconcileApprovalHandlesWithState();
@@ -472,6 +511,7 @@ class BothyStore extends ChangeNotifier {
       _state = _state.withThreadSelected(
         snapshot,
         allowAbsenceInference: !snapshot.hasOlder,
+        isFresh: true,
         knownPendingIdsAtStart: knownPendingIdsAtStart,
         preserveLoadedOlderPrefix: true,
       );
@@ -568,7 +608,15 @@ class BothyStore extends ChangeNotifier {
           );
       if (!boundaryIntact) return false;
       final missed = List<JsonRpcNotification>.from(entry.missed);
+      final prevTerminalCount = _state.terminalApprovalIds.length;
+      final prevReverseCount = _state.reverseApprovals.length;
       _state = _state.withOlderPage(page, missed);
+      if (_state.terminalApprovalIds.length != prevTerminalCount ||
+          _state.reverseApprovals.length != prevReverseCount ||
+          page.items.any((ConversationItem item) => item is ApprovalItem)) {
+        _bumpApprovalRevision();
+      }
+      _reconcileApprovalHandlesWithState();
       _threadSnapshotEpoch[threadId] = (_threadSnapshotEpoch[threadId] ?? 0) + 1;
       _bumpTranscriptRevision(threadId);
       return page.items.isNotEmpty;
@@ -670,6 +718,8 @@ class BothyStore extends ChangeNotifier {
         streamStateUncertain: false,
         reverseApprovals: const <String, ApprovalRequest>{},
         suspendedApprovalIds: const <String>{},
+        ambiguousApprovalIds: const <String>{},
+        retainedPendingApprovals: const <String, PendingApproval>{},
         respondingApprovalIds: const <String>{},
         pendingInteractions: const <InteractionRequest>[],
       );
@@ -780,9 +830,20 @@ class BothyStore extends ChangeNotifier {
       throw const JsonRpcException(
         JsonRpcErrorCodes.connectionClosed,
         'Not connected to Bothy server.',
+        origin: JsonRpcErrorOrigin.transport,
       );
     }
     return client;
+  }
+
+  void _recordActionError(String message, {bool notify = true}) {
+    final sink = Zone.current[_scopedErrorSinkKey];
+    if (sink is _ScopedActionErrorSink) {
+      sink.lastError = message;
+      return;
+    }
+    _lastActionError = message;
+    if (notify) _notifyNow();
   }
 
   Future<bool> _guardAction(Future<void> Function() action) async {
@@ -791,8 +852,7 @@ class BothyStore extends ChangeNotifier {
       return true;
     } catch (error) {
       if (_disposed) return false;
-      _lastActionError = _describeError(error);
-      _notifyNow();
+      _recordActionError(_describeError(error));
       return false;
     }
   }
@@ -811,6 +871,17 @@ class BothyStore extends ChangeNotifier {
         }
       }
       return error.message;
+    }
+    if (error is DeviceBridgeException) {
+      return error.message.trim().isNotEmpty ? error.message : error.toString();
+    }
+    if (error is PlatformException) {
+      final msg = error.message?.trim() ?? '';
+      return msg.isNotEmpty ? msg : error.code;
+    }
+    if (error is MissingPluginException) {
+      final msg = error.message?.trim() ?? '';
+      return msg.isNotEmpty ? msg : error.toString();
     }
     return error.toString();
   }

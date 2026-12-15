@@ -34,13 +34,14 @@ extension BothyStoreInteractions on BothyStore {
     if (expectedGeneration != null && expectedGeneration != generation) {
       return false;
     }
+    if (_state.isApprovalTerminal(pendingId)) return false;
     if (_state.respondingApprovalIds.contains(pendingId)) return false;
     final approval = _state.pendingApprovalById(pendingId);
     if (approval == null) return false;
     if (decision == ApprovalDecision.approve && !approval.hasEssentialContext) {
-      _lastActionError =
-          'Approval context is incomplete or ambiguous; cannot approve.';
-      _notifyNow();
+      _recordActionError(
+        'Approval context is incomplete or ambiguous; cannot approve.',
+      );
       return false;
     }
 
@@ -76,7 +77,7 @@ extension BothyStoreInteractions on BothyStore {
         if (!_disposed && generation == _connectGeneration) {
           final nextResponding = Set<String>.from(_state.respondingApprovalIds)
             ..remove(pendingId);
-          _lastActionError = _describeError(error);
+          _recordActionError(_describeError(error), notify: false);
           _state = _state.copyWith(respondingApprovalIds: nextResponding);
           _notifyNow();
         }
@@ -108,7 +109,7 @@ extension BothyStoreInteractions on BothyStore {
       if (!_disposed && generation == _connectGeneration) {
         final nextResponding = Set<String>.from(_state.respondingApprovalIds)
           ..remove(pendingId);
-        _lastActionError = _describeError(error);
+        _recordActionError(_describeError(error), notify: false);
         _state = _state.copyWith(respondingApprovalIds: nextResponding);
         _notifyNow();
       }
@@ -226,15 +227,27 @@ extension BothyStoreInteractions on BothyStore {
 
     final nextReverse = Map<String, ApprovalRequest>.from(_state.reverseApprovals)
       ..[request.pendingId] = request;
-    final nextSuspended = Set<String>.from(_state.suspendedApprovalIds)
-      ..remove(request.pendingId);
+    final nextSuspended = Set<String>.from(_state.suspendedApprovalIds);
+    if (nextSuspended.contains(request.pendingId) &&
+        _state.hasLivePendingApprovalRow(
+          request.pendingId,
+          threadId: request.threadId,
+        )) {
+      nextSuspended.remove(request.pendingId);
+    }
+    final nextRetained =
+        Map<String, PendingApproval>.from(_state.retainedPendingApprovals)
+          ..remove(request.pendingId);
     final nextDismissed = Set<String>.from(_state.dismissedApprovalIds)
       ..remove(request.pendingId);
-    _state = _state.copyWith(
-      reverseApprovals: nextReverse,
-      suspendedApprovalIds: nextSuspended,
-      dismissedApprovalIds: nextDismissed,
-    );
+    _state = _state
+        .copyWith(
+          reverseApprovals: nextReverse,
+          suspendedApprovalIds: nextSuspended,
+          retainedPendingApprovals: nextRetained,
+          dismissedApprovalIds: nextDismissed,
+        )
+        .withLatchedAmbiguity();
     _bumpApprovalRevision();
     _notifyNow();
   }
@@ -242,9 +255,11 @@ extension BothyStoreInteractions on BothyStore {
   /// Attempts bounded delivery of a terminal reverse-RPC error response.
   ///
   /// Retains any tracked handle in `_approvalHandles` until `isSettled == true`
-  /// or the connection closes. If delivery fails unrecoverably while the peer
-  /// remains open, triggers a controlled transport close so no waiter can ever
-  /// be orphaned on a live connection.
+  /// or the connection closes. Bounded retry applies ONLY to definitive
+  /// non-timeout send rejections; a send timeout permanently compromises the
+  /// responder and closes the peer immediately so no duplicate wire response can
+  /// ever be emitted. If definitive delivery still fails while the peer remains
+  /// open, triggers a controlled transport close so no waiter can be orphaned.
   Future<void> _settleOrRecoverReverseResponder({
     required int generation,
     required ReverseRpcResponder responder,
@@ -256,18 +271,19 @@ extension BothyStoreInteractions on BothyStore {
     const maxAttempts = 2;
     try {
       for (var attempt = 0; attempt < maxAttempts; attempt++) {
-        if (responder.isSettled) return;
+        if (responder.isSettled || responder.isCompromised) return;
         try {
           await responder.respondError(code, message);
           return;
         } catch (_) {
-          if (responder.isSettled) return;
+          if (responder.isSettled || responder.isCompromised) return;
           if (attempt + 1 < maxAttempts) {
             await Future<void>.delayed(const Duration(milliseconds: 20));
           }
         }
       }
       if (!responder.isSettled &&
+          !responder.isCompromised &&
           !_disposed &&
           generation == _connectGeneration) {
         final client = _client;
@@ -362,14 +378,15 @@ extension BothyStoreInteractions on BothyStore {
       try {
         final snapshot = await client.readThread(threadId);
         if (_disposed || generation != _connectGeneration) return;
-        final allowAbsence = epochBefore == _selectionEpoch &&
+        final isFresh = epochBefore == _selectionEpoch &&
             (_threadTranscriptRevision[threadId] ?? 0) == transcriptRevBefore &&
-            _approvalRevision == approvalRevBefore &&
-            !snapshot.hasOlder;
+            _approvalRevision == approvalRevBefore;
+        final allowAbsence = isFresh && !snapshot.hasOlder;
         _state = _state.reconcileSnapshotApprovals(
           snapshot,
           updateTranscript: false,
           allowAbsenceInference: allowAbsence,
+          isFresh: isFresh,
           knownPendingIdsAtStart: knownPendingIdsAtStart,
           targetPendingId: pendingId,
         );

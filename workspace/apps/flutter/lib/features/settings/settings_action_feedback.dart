@@ -25,9 +25,10 @@ class SettingsRouteScope extends StatelessWidget {
   }
 }
 
-/// Runs a settings mutation on [store] and, on failure, atomically consumes
-/// [BothyStore.lastActionError] and shows a [SnackBar] on the current settings
-/// route so failures are never invisible or leaked onto `ChatScreen`.
+/// Runs a settings mutation on [store] with action-scoped error ownership and,
+/// on failure while still mounted, shows a [SnackBar] on the initiating settings
+/// route. Late failures after the route has popped never write to or leak onto
+/// `ChatScreen`'s global [BothyStore.lastActionError] slot.
 Future<bool> runSettingsAction(
   BuildContext context,
   BothyStore store,
@@ -35,10 +36,14 @@ Future<bool> runSettingsAction(
   String? fallbackMessage,
   String? sentinelError,
   String? localizedSentinelMessage,
+  bool showFallbackWhenNoError = true,
 }) async {
-  final ok = await action();
-  if (!ok && context.mounted) {
-    final raw = store.consumeLastActionError();
+  final result = await store.runScopedAction<bool>(action);
+  if (!result.value && context.mounted) {
+    final raw = result.error;
+    if ((raw == null || raw.trim().isEmpty) && !showFallbackWhenNoError) {
+      return result.value;
+    }
     final strings = AppStrings.of(context);
     final defaultMsg = fallbackMessage ?? strings.settingsActionFailed;
     final message = (raw == null || raw.trim().isEmpty)
@@ -50,5 +55,5 @@ Future<bool> runSettingsAction(
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
   }
-  return ok;
+  return result.value;
 }

@@ -418,25 +418,29 @@ class _McpServerEditorDialogState extends State<_McpServerEditorDialog> {
       _errorMessage = null;
     });
     try {
-      final result = await widget.store.saveMcpServer(
-        McpServerDraft(
-          id: widget.existing?.id,
-          label: label,
-          url: url,
-          token: token,
-          headers: headers,
-          clearSecrets: _clearSecrets,
+      final scoped = await widget.store.runScopedAction<SaveResult>(
+        () => widget.store.saveMcpServer(
+          McpServerDraft(
+            id: widget.existing?.id,
+            label: label,
+            url: url,
+            token: token,
+            headers: headers,
+            clearSecrets: _clearSecrets,
+          ),
+          previousUrl: widget.existing?.url,
         ),
-        previousUrl: widget.existing?.url,
       );
       if (!mounted) return;
+      final result = scoped.value;
       if (result.ok) {
         Navigator.of(context).pop(true);
       } else {
-        widget.store.consumeLastActionError();
         setState(
           () => _errorMessage =
-              result.error?.describe() ?? strings.connectionFailed,
+              result.error?.describe() ??
+              scoped.error ??
+              strings.connectionFailed,
         );
       }
     } finally {

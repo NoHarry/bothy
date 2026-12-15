@@ -51,6 +51,22 @@ class DeviceStatus {
   }
 }
 
+/// Exception thrown when a native device settings intent or permission request
+/// fails at the platform channel layer (distinct from ordinary user denial).
+class DeviceBridgeException implements Exception {
+  const DeviceBridgeException({
+    required this.code,
+    required this.message,
+  });
+
+  final String code;
+  final String message;
+
+  @override
+  String toString() =>
+      message.trim().isNotEmpty ? message : 'Device action failed ($code).';
+}
+
 /// Abstract wrapper for the `cc.noharry.bothy.mobile/device` native helper channel.
 abstract class DeviceBridge {
   Future<DeviceStatus> getDeviceStatus();
@@ -84,28 +100,51 @@ class MethodChannelDeviceBridge implements DeviceBridge {
 
   @override
   Future<bool> openAccessibilitySettings() =>
-      _invokeBool('openAccessibilitySettings');
+      _invokeSettingsIntent('openAccessibilitySettings');
 
   @override
   Future<bool> openNotificationListenerSettings() =>
-      _invokeBool('openNotificationListenerSettings');
+      _invokeSettingsIntent('openNotificationListenerSettings');
 
   @override
   Future<bool> requestCalendarPermissions() =>
-      _invokeBool('requestCalendarPermissions');
+      _invokePermissionRequest('requestCalendarPermissions');
 
   @override
   Future<bool> requestNotificationPermission() =>
-      _invokeBool('requestNotificationPermission');
+      _invokePermissionRequest('requestNotificationPermission');
 
-  Future<bool> _invokeBool(String method) async {
+  Future<bool> _invokeSettingsIntent(String method) async {
     try {
       final result = await _channel.invokeMethod<Object?>(method);
       return result == true;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
-      return false;
+    } on PlatformException catch (error) {
+      throw DeviceBridgeException(
+        code: error.code,
+        message: error.message ?? 'Unable to open system settings.',
+      );
+    } on MissingPluginException catch (error) {
+      throw DeviceBridgeException(
+        code: 'UNSUPPORTED',
+        message: error.message ?? 'Device settings action is unavailable.',
+      );
+    }
+  }
+
+  Future<bool> _invokePermissionRequest(String method) async {
+    try {
+      final result = await _channel.invokeMethod<Object?>(method);
+      return result == true;
+    } on PlatformException catch (error) {
+      throw DeviceBridgeException(
+        code: error.code,
+        message: error.message ?? 'Unable to request system permission.',
+      );
+    } on MissingPluginException catch (error) {
+      throw DeviceBridgeException(
+        code: 'UNSUPPORTED',
+        message: error.message ?? 'Permission request is unavailable.',
+      );
     }
   }
 }

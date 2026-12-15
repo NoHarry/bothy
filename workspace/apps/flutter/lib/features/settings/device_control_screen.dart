@@ -123,7 +123,19 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
                       ),
                       const SizedBox(height: 12),
                       FilledButton.tonalIcon(
-                        onPressed: widget.store.openAccessibilitySettings,
+                        onPressed: () => unawaited(
+                          runSettingsAction(
+                            context,
+                            widget.store,
+                            widget.store.openAccessibilitySettings,
+                            fallbackMessage:
+                                strings.openAccessibilitySettingsFailed,
+                            sentinelError:
+                                BothyStore.openAccessibilitySettingsFailedError,
+                            localizedSentinelMessage:
+                                strings.openAccessibilitySettingsFailed,
+                          ),
+                        ),
                         icon: const Icon(Icons.accessibility_new_rounded, size: 18),
                         label: Text(strings.openAccessibilitySettings),
                       ),
@@ -163,7 +175,20 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
                                 ),
                               )
                           : null,
-                      onAction: widget.store.requestCalendarPermissions,
+                      onAction: () => unawaited(
+                        runSettingsAction(
+                          context,
+                          widget.store,
+                          widget.store.requestCalendarPermissions,
+                          fallbackMessage:
+                              strings.devicePermissionRequestFailed,
+                          sentinelError:
+                              BothyStore.requestPermissionFailedError,
+                          localizedSentinelMessage:
+                              strings.devicePermissionRequestFailed,
+                          showFallbackWhenNoError: false,
+                        ),
+                      ),
                     ),
                     Divider(color: colors.borderSubtle),
                     _DeviceCapabilityTile(
@@ -186,7 +211,20 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
                                 ),
                               )
                           : null,
-                      onAction: widget.store.requestNotificationPermission,
+                      onAction: () => unawaited(
+                        runSettingsAction(
+                          context,
+                          widget.store,
+                          widget.store.requestNotificationPermission,
+                          fallbackMessage:
+                              strings.devicePermissionRequestFailed,
+                          sentinelError:
+                              BothyStore.requestPermissionFailedError,
+                          localizedSentinelMessage:
+                              strings.devicePermissionRequestFailed,
+                          showFallbackWhenNoError: false,
+                        ),
+                      ),
                     ),
                     Divider(color: colors.borderSubtle),
                     _DeviceCapabilityTile(
@@ -209,7 +247,18 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
                                 ),
                               )
                           : null,
-                      onAction: widget.store.openNotificationListenerSettings,
+                      onAction: () => unawaited(
+                        runSettingsAction(
+                          context,
+                          widget.store,
+                          widget.store.openNotificationListenerSettings,
+                          fallbackMessage: strings.openNotificationAccessFailed,
+                          sentinelError: BothyStore
+                              .openNotificationListenerSettingsFailedError,
+                          localizedSentinelMessage:
+                              strings.openNotificationAccessFailed,
+                        ),
+                      ),
                     ),
                   ],
                 ),

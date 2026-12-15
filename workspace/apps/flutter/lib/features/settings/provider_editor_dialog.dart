@@ -177,25 +177,21 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
       _errorMessage = null;
     });
     try {
-      bool ok;
-      if (widget.isCreate) {
-        final created = await widget.store.createProvider(
-          label: label.isEmpty ? _provider.label : label,
-          provider: _provider,
-          endpoint: _endpoint,
-          apiKey: apiKey,
-          model: model,
-          baseUrl: baseUrl,
-        );
-        ok = created != null && created.isNotEmpty;
-        if (ok) {
-          final selected = await widget.store.selectModel(profileId: created);
-          if (!selected) {
-            widget.store.consumeLastActionError();
-          }
+      final result = await widget.store.runScopedAction<bool>(() async {
+        if (widget.isCreate) {
+          final created = await widget.store.createProvider(
+            label: label.isEmpty ? _provider.label : label,
+            provider: _provider,
+            endpoint: _endpoint,
+            apiKey: apiKey,
+            model: model,
+            baseUrl: baseUrl,
+          );
+          if (created == null || created.isEmpty) return false;
+          await widget.store.selectModel(profileId: created);
+          return true;
         }
-      } else {
-        ok = await widget.store.saveProvider(
+        return widget.store.saveProvider(
           provider: _provider,
           endpoint: _endpoint,
           model: model,
@@ -203,13 +199,14 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
           apiKey: apiKey,
           expectedProfileId: _openedProfileId,
         );
-      }
+      });
       if (!mounted) return;
-      if (ok) {
+      if (result.value) {
         Navigator.of(context).pop(true);
       } else {
-        final err = widget.store.consumeLastActionError();
-        setState(() => _errorMessage = err ?? strings.connectionFailed);
+        setState(
+          () => _errorMessage = result.error ?? strings.connectionFailed,
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -481,16 +478,17 @@ class _ModelParametersSheetState extends State<ModelParametersSheet> {
       _saveError = null;
     });
     try {
-      final ok = await widget.store.saveModelSettings(
-        updated,
-        profile: _openedProfile,
+      final result = await widget.store.runScopedAction<bool>(
+        () => widget.store.saveModelSettings(
+          updated,
+          profile: _openedProfile,
+        ),
       );
       if (!mounted) return;
-      if (ok) {
+      if (result.value) {
         Navigator.of(context).pop();
       } else {
-        final err = widget.store.consumeLastActionError();
-        setState(() => _saveError = err ?? strings.connectionFailed);
+        setState(() => _saveError = result.error ?? strings.connectionFailed);
       }
     } finally {
       if (mounted) setState(() => _saving = false);

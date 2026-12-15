@@ -29,9 +29,11 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
   }
 
   Future<void> _initialRefresh() async {
-    final ok = await widget.store.refreshUsage();
-    if (!ok && mounted) {
-      final err = widget.store.consumeLastActionError();
+    final result = await widget.store.runScopedAction<bool>(
+      widget.store.refreshUsage,
+    );
+    if (!result.value && mounted) {
+      final err = result.error;
       if (err != null && err.trim().isNotEmpty) {
         _messengerKey.currentState
           ?..hideCurrentSnackBar()

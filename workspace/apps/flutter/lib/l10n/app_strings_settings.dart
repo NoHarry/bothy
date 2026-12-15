@@ -85,6 +85,10 @@ extension AppStringsSettings on AppStrings {
       );
   String get accessibilityService => _t('无障碍服务', 'Accessibility Service');
   String get openAccessibilitySettings => _t('打开无障碍设置', 'Open Accessibility Settings');
+  String get openAccessibilitySettingsFailed => _t(
+        '无法打开系统无障碍设置，请前往系统设置手动开启。',
+        'Unable to open Accessibility settings. Please open system settings manually.',
+      );
   String get deviceToolsSection => _t('本机设备工具', 'Device Tools');
   String get calendarTool => _t('日历', 'Calendar');
   String get notificationTool => _t('通知', 'Notifications');
@@ -93,6 +97,14 @@ extension AppStringsSettings on AppStrings {
   String get permissionNeeded => _t('需要权限', 'Permission needed');
   String get grantPermission => _t('申请权限', 'Grant Permission');
   String get openNotificationAccess => _t('打开通知使用权', 'Open Notification Access');
+  String get openNotificationAccessFailed => _t(
+        '无法打开通知使用权设置，请前往系统设置手动开启。',
+        'Unable to open Notification Access settings. Please open system settings manually.',
+      );
+  String get devicePermissionRequestFailed => _t(
+        '无法发起系统权限申请，请稍后重试。',
+        'Unable to request system permission. Please try again.',
+      );
   String get accessibilityConnectedLabel => _t('已连接', 'Connected');
   String get accessibilityWaitingLabel => _t('等待系统绑定', 'Waiting for service');
 

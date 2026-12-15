@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fixture_transport.dart';
 import 'hardening_store_r2_approvals_cases.dart';
 import 'hardening_store_r2_state_cases.dart';
+import 'hardening_store_r3_cases.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -816,4 +817,5 @@ void main() {
 
   registerHardeningStoreR2ApprovalTests();
   registerHardeningStoreR2StateTests();
+  registerHardeningStoreR3Tests();
 }

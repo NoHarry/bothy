@@ -43,10 +43,12 @@ class ToolCallCorrelation {
   const ToolCallCorrelation({
     this.matched,
     this.ambiguous = false,
+    this.turnBoundaryReached = false,
   });
 
   final ToolCallItem? matched;
   final bool ambiguous;
+  final bool turnBoundaryReached;
 }
 
 /// Returns true only when [argumentsJson] contains non-blank, non-null argument content.
@@ -98,6 +100,12 @@ bool _jsonDeepEquals(Object? a, Object? b) {
 /// ALWAYS evaluates preceding transcript ambiguity and rejects conflicting
 /// tool names or conflicting non-empty arguments — even when the reverse RPC
 /// payload itself is complete.
+///
+/// When [priorContextAmbiguous] is true (latched earlier while the anchor was
+/// present), ambiguity stays sticky whenever the anchor leaves the current
+/// window or [hasOlder] hides earlier items in the same turn; it clears ONLY
+/// when the anchor is present, its preceding turn prefix is complete, and a
+/// single unambiguous matching preceding tool call resolves cleanly.
 PendingApproval resolveApprovalContext({
   required String pendingId,
   required String threadId,
@@ -110,6 +118,8 @@ PendingApproval resolveApprovalContext({
   String? reverseArgumentsJson,
   List<ConversationItem>? threadItems,
   int? explicitApprovalIndex,
+  bool priorContextAmbiguous = false,
+  bool hasOlder = false,
 }) {
   final approvalIndex = explicitApprovalIndex ??
       _findApprovalAnchorIndex(threadItems, pendingId);
@@ -122,35 +132,42 @@ PendingApproval resolveApprovalContext({
     final correlation = (threadItems != null && approvalIndex >= 0)
         ? correlatePrecedingToolCall(threadItems, approvalIndex: approvalIndex)
         : const ToolCallCorrelation();
+    final prefixComplete = !hasOlder || correlation.turnBoundaryReached;
+    final canClearPrior = threadItems != null &&
+        approvalIndex >= 0 &&
+        !correlation.ambiguous &&
+        correlation.matched != null &&
+        prefixComplete;
+    final contextAmbiguous =
+        correlation.ambiguous || (priorContextAmbiguous && !canClearPrior);
     return PendingApproval(
       pendingId: pendingId,
       threadId: threadId,
       itemId: effectiveItemId,
       domain: domain,
       mode: mode,
-      toolName: correlation.ambiguous
-          ? ''
-          : (correlation.matched?.toolName ?? ''),
-      argumentsJson: correlation.ambiguous
-          ? null
-          : correlation.matched?.argumentsJson,
+      toolName: contextAmbiguous ? '' : (correlation.matched?.toolName ?? ''),
+      argumentsJson:
+          contextAmbiguous ? null : correlation.matched?.argumentsJson,
       alwaysAsk: alwaysAsk,
       fromReverseRpc: false,
-      contextAmbiguous: correlation.ambiguous,
+      contextAmbiguous: contextAmbiguous,
     );
   }
 
   var toolName = reverseToolName;
   var argumentsJson = reverseArgumentsJson;
-  var contextAmbiguous = false;
+  var computedAmbiguous = false;
+  var canClearPrior = false;
 
   if (threadItems != null && approvalIndex >= 0) {
     final correlation = correlatePrecedingToolCall(
       threadItems,
       approvalIndex: approvalIndex,
     );
+    final prefixComplete = !hasOlder || correlation.turnBoundaryReached;
     if (correlation.ambiguous) {
-      contextAmbiguous = true;
+      computedAmbiguous = true;
     } else if (correlation.matched != null) {
       final matched = correlation.matched!;
       final revTool = toolName.trim();
@@ -164,20 +181,26 @@ PendingApproval resolveApprovalContext({
           argumentsJson = matched.argumentsJson;
         } else if (matchedHasArgs &&
             !approvalArgumentsEqual(argumentsJson!, matched.argumentsJson!)) {
-          contextAmbiguous = true;
+          computedAmbiguous = true;
         }
       } else if (matchedTool.isNotEmpty && matchedTool != revTool) {
         // Conflicting toolName between reverse RPC and anchored transcript tool call.
-        contextAmbiguous = true;
+        computedAmbiguous = true;
       } else if (!revHasArgs) {
         argumentsJson = matched.argumentsJson;
       } else if (matchedHasArgs &&
           !approvalArgumentsEqual(argumentsJson!, matched.argumentsJson!)) {
         // Conflicting non-empty arguments between reverse RPC and anchored transcript tool call.
-        contextAmbiguous = true;
+        computedAmbiguous = true;
+      }
+      if (!computedAmbiguous && prefixComplete) {
+        canClearPrior = true;
       }
     }
   }
+
+  final contextAmbiguous =
+      computedAmbiguous || (priorContextAmbiguous && !canClearPrior);
 
   return PendingApproval(
     pendingId: pendingId,
@@ -225,14 +248,19 @@ ToolCallCorrelation correlatePrecedingToolCall(
   final anchor = threadItems[approvalIndex];
   final approvalTurnId = anchor.turnId;
   final preceding = <ToolCallItem>[];
+  var turnBoundaryReached = false;
 
   for (var i = approvalIndex - 1; i >= 0; i--) {
     final item = threadItems[i];
-    if (item is UserMessageItem && item.isTurnStart) break;
+    if (item is UserMessageItem && item.isTurnStart) {
+      turnBoundaryReached = true;
+      break;
+    }
     if (approvalTurnId != null && approvalTurnId.isNotEmpty) {
       if (item.turnId != null &&
           item.turnId!.isNotEmpty &&
           item.turnId != approvalTurnId) {
+        turnBoundaryReached = true;
         break;
       }
       if (item is ToolCallItem && item.turnId == approvalTurnId) {
@@ -243,7 +271,7 @@ ToolCallCorrelation correlatePrecedingToolCall(
     }
   }
   if (preceding.isEmpty) {
-    return const ToolCallCorrelation();
+    return ToolCallCorrelation(turnBoundaryReached: turnBoundaryReached);
   }
 
   bool isActiveCall(ToolCallItem t) =>
@@ -253,10 +281,19 @@ ToolCallCorrelation correlatePrecedingToolCall(
   final latest = preceding.first;
   final activeCalls = preceding.where(isActiveCall).toList();
   if (activeCalls.length > 1) {
-    return const ToolCallCorrelation(ambiguous: true);
+    return ToolCallCorrelation(
+      ambiguous: true,
+      turnBoundaryReached: turnBoundaryReached,
+    );
   }
   if (!isActiveCall(latest)) {
-    return ToolCallCorrelation(ambiguous: activeCalls.isNotEmpty);
+    return ToolCallCorrelation(
+      ambiguous: activeCalls.isNotEmpty,
+      turnBoundaryReached: turnBoundaryReached,
+    );
   }
-  return ToolCallCorrelation(matched: latest);
+  return ToolCallCorrelation(
+    matched: latest,
+    turnBoundaryReached: turnBoundaryReached,
+  );
 }
