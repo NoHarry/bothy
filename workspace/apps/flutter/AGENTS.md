@@ -20,10 +20,20 @@ Standalone Mobile Phone Edition of Bothy (`cc.noharry.bothy.mobile`), built with
 
 ## Verify
 
+Run the portable verification script (resolves `flutter` from `PATH`; pass `--skip-apk` for fast test-only checks):
+
+```bash
+cd workspace/apps/flutter
+./scripts/verify.sh
+```
+
+Or run individual steps:
+
 ```bash
 cd workspace/apps/flutter
 flutter analyze
 flutter test
+(cd android && ./gradlew :app:testDebugUnitTest)
 flutter build apk --debug
 flutter build apk --release
 ```

@@ -54,6 +54,9 @@ sealed class OfferControl {
 
   final String label;
 
+  /// Stable type discriminator used alongside label when reconciling control updates.
+  String get controlKind;
+
   static OfferControl? tryFromJson(Map<String, Object?> json) {
     final type = json['type']?.toString();
     return switch (type) {
@@ -83,11 +86,31 @@ final class SliderControl extends OfferControl {
   final String unit;
   final bool integer;
 
-  String formatValue(double number) {
-    if (integer || (number - number.roundToDouble()).abs() < 1e-9) {
-      return number.round().toString();
+  @override
+  String get controlKind => 'slider';
+
+  /// Snaps [raw] onto the protocol `min + k * step` grid clamped to `[min, max]`.
+  double snapValue(double raw) {
+    if (!raw.isFinite) return min;
+    final clamped = raw.clamp(min, max).toDouble();
+    if (step <= 0 || !step.isFinite) {
+      return integer ? clamped.roundToDouble().clamp(min, max).toDouble() : clamped;
     }
-    return ((number * 10).round() / 10).toString();
+    final steps = ((clamped - min) / step).round();
+    final snapped = (min + steps * step).clamp(min, max).toDouble();
+    if (integer) return snapped.roundToDouble().clamp(min, max).toDouble();
+    return double.parse(snapped.toStringAsFixed(6));
+  }
+
+  String formatValue(double number) {
+    final snapped = snapValue(number);
+    if (integer || (snapped - snapped.roundToDouble()).abs() < 1e-6) {
+      return snapped.round().toString();
+    }
+    return snapped
+        .toStringAsFixed(4)
+        .replaceFirst(RegExp(r'0+$'), '')
+        .replaceFirst(RegExp(r'\.$'), '');
   }
 
   factory SliderControl.fromJson(Map<String, Object?> json) {
@@ -114,6 +137,9 @@ final class SwitchControl extends OfferControl {
   });
 
   final bool value;
+
+  @override
+  String get controlKind => 'switch';
 
   factory SwitchControl.fromJson(Map<String, Object?> json) {
     return SwitchControl(
@@ -144,6 +170,9 @@ final class ChoiceControl extends OfferControl {
   final List<ChoiceOption> options;
   final List<int> value;
   final bool multiple;
+
+  @override
+  String get controlKind => 'choice';
 
   factory ChoiceControl.fromJson(Map<String, Object?> json) {
     return ChoiceControl(
@@ -406,8 +435,9 @@ abstract final class OfferReplyFormatter {
 
   static bool _sameValue(OfferControl control, Object value) {
     return switch (control) {
-      SliderControl() =>
-        value is double && (value - control.value).abs() < 1e-6,
+      SliderControl() => value is double &&
+          (control.snapValue(value) - control.snapValue(control.value)).abs() <
+              1e-6,
       SwitchControl() => value == control.value,
       ChoiceControl() => value is List<int> && _sameIntSet(value, control.value),
     };
@@ -430,7 +460,7 @@ abstract final class OfferReplyFormatter {
   }) {
     switch (control) {
       case SliderControl():
-        final numVal = value is double ? value : control.value;
+        final numVal = control.snapValue(value is double ? value : control.value);
         final formatted = '${control.formatValue(numVal)}${control.unit}';
         return chinese ? '${control.label}设为$formatted' : '${control.label} to $formatted';
       case SwitchControl():

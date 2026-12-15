@@ -25,7 +25,7 @@ class MobileChannelBridgeTest {
         assertEquals("error:not_connected", harness.sendFromDart("""{"id":1,"method":"ping"}"""))
         assertEquals("error:empty_frame", harness.sendFromDart("   "))
 
-        assertEquals(true, harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue)
+        assertEquals(1L, harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue)
         val server = harness.connections.single()
         assertEquals("ok", harness.sendFromDart("""{"id":1,"method":"initialize"}"""))
         runCurrent()
@@ -53,9 +53,9 @@ class MobileChannelBridgeTest {
     }
 
     @Test
-    fun nullAckClosesConnectionAndReleasesPermits() = runTest {
+    fun nullAckClosesConnectionNotifiesDartAndSettlesAllTokens() = runTest {
         val harness = BridgeHarness(this, ackTimeoutMs = 5_000L)
-        harness.invokeControl(MobileChannelBridge.METHOD_CONNECT)
+        val gen = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
         val server = harness.connections.single()
 
         server.emitToFlutter("""{"event":"a"}""")
@@ -68,14 +68,24 @@ class MobileChannelBridgeTest {
         assertFalse(harness.bridge.hasActiveConnectionForTest())
         assertTrue(server.closed.get())
         assertEquals(0, harness.bridge.inFlightCountForTest())
+        assertEquals(2, harness.bridge.lastClosedSettledCountForTest())
+        assertEquals(0, harness.bridge.lastClosedUnsettledCountForTest())
+        assertEquals(64, harness.bridge.lastClosedAvailablePermitsForTest())
         assertNotNull("Handlers stay attached until full detach", harness.framePort.handler)
+
+        val disconnectCall = harness.controlPort.invokedMethods.single()
+        assertEquals(MobileChannelBridge.METHOD_ON_DISCONNECTED, disconnectCall.first)
+        @Suppress("UNCHECKED_CAST")
+        val args = disconnectCall.second as Map<String, Any?>
+        assertEquals(gen, args["generation"])
+        assertEquals("invalid flutter ack", args["reason"])
         harness.bridge.detach()
     }
 
     @Test
-    fun nonOkAckClosesConnection() = runTest {
+    fun nonOkAckClosesConnectionAndNotifiesDart() = runTest {
         val harness = BridgeHarness(this, ackTimeoutMs = 5_000L)
-        harness.invokeControl(MobileChannelBridge.METHOD_CONNECT)
+        val gen = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
         val server = harness.connections.single()
 
         server.emitToFlutter("""{"event":"a"}""")
@@ -85,13 +95,40 @@ class MobileChannelBridgeTest {
 
         assertFalse(harness.bridge.hasActiveConnectionForTest())
         assertTrue(server.closed.get())
+        assertEquals(1, harness.bridge.lastClosedSettledCountForTest())
+        assertEquals(0, harness.bridge.lastClosedUnsettledCountForTest())
+        assertEquals(1, harness.controlPort.invokedMethods.size)
+        assertEquals(MobileChannelBridge.METHOD_ON_DISCONNECTED, harness.controlPort.invokedMethods.single().first)
+        @Suppress("UNCHECKED_CAST")
+        assertEquals(gen, (harness.controlPort.invokedMethods.single().second as Map<String, Any?>)["generation"])
         harness.bridge.detach()
     }
 
     @Test
-    fun ackTimeoutClosesConnectionAndIgnoresLateCallbackAfterReconnect() = runTest {
+    fun serverEofNotifiesDartOnDisconnectedWithExactGeneration() = runTest {
+        val harness = BridgeHarness(this, ackTimeoutMs = 5_000L)
+        val gen = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
+        val server = harness.connections.single()
+        runCurrent()
+
+        server.close()
+        runCurrent()
+
+        assertFalse(harness.bridge.hasActiveConnectionForTest())
+        assertEquals(1, harness.controlPort.invokedMethods.size)
+        val call = harness.controlPort.invokedMethods.single()
+        assertEquals(MobileChannelBridge.METHOD_ON_DISCONNECTED, call.first)
+        @Suppress("UNCHECKED_CAST")
+        val args = call.second as Map<String, Any?>
+        assertEquals(gen, args["generation"])
+        assertEquals("server stream closed", args["reason"])
+        harness.bridge.detach()
+    }
+
+    @Test
+    fun ackTimeoutClosesConnectionNotifiesDartAndIgnoresLateCallbackAfterReconnect() = runTest {
         val harness = BridgeHarness(this, ackTimeoutMs = 1_000L)
-        harness.invokeControl(MobileChannelBridge.METHOD_CONNECT)
+        val gen1 = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
         val firstServer = harness.connections[0]
 
         firstServer.emitToFlutter("""{"event":"slow"}""")
@@ -102,11 +139,17 @@ class MobileChannelBridgeTest {
         runCurrent()
         assertFalse(harness.bridge.hasActiveConnectionForTest())
         assertTrue(firstServer.closed.get())
+        assertEquals(1, harness.bridge.lastClosedSettledCountForTest())
+        assertEquals(0, harness.bridge.lastClosedUnsettledCountForTest())
+        assertEquals(64, harness.bridge.lastClosedAvailablePermitsForTest())
+        assertEquals(1, harness.controlPort.invokedMethods.size)
+        @Suppress("UNCHECKED_CAST")
+        assertEquals(gen1, (harness.controlPort.invokedMethods.single().second as Map<String, Any?>)["generation"])
 
         // Reconnect creates generation 2; late null/ok callback from generation 1 must not hurt gen 2.
-        assertEquals(true, harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue)
+        val gen2 = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
+        assertTrue(gen2 > gen1)
         val secondServer = harness.connections[1]
-        val gen2 = harness.bridge.currentGenerationForTest()
 
         harness.framePort.ack(0, null)
         runCurrent()
@@ -123,7 +166,7 @@ class MobileChannelBridgeTest {
     }
 
     @Test
-    fun detachSettlesInFlightFramesAndClearsHandlersOnMainThread() = runTest {
+    fun detachSettlesEveryInFlightTokenAndClearsHandlersOnMainThread() = runTest {
         val harness = BridgeHarness(this, ackTimeoutMs = 5_000L)
         harness.invokeControl(MobileChannelBridge.METHOD_CONNECT)
         val server = harness.connections.single()
@@ -141,6 +184,9 @@ class MobileChannelBridgeTest {
         assertTrue(server.closed.get())
         assertFalse(harness.bridge.hasActiveConnectionForTest())
         assertEquals(0, harness.bridge.inFlightCountForTest())
+        assertEquals("Every in-flight token on retired connection must be settled", 10, harness.bridge.lastClosedSettledCountForTest())
+        assertEquals(0, harness.bridge.lastClosedUnsettledCountForTest())
+        assertEquals(64, harness.bridge.lastClosedAvailablePermitsForTest())
         assertNull(harness.framePort.handler)
         assertNull(harness.controlPort.handler)
         assertTrue(harness.mainThreadDispatches.get() > mainDispatchesBeforeDetach)
@@ -152,28 +198,40 @@ class MobileChannelBridgeTest {
         assertEquals("error:detached", staleReply)
 
         var connectError: String? = null
-        staleControlHandler(MobileChannelBridge.METHOD_CONNECT, {}, { code, _ -> connectError = code }, {})
+        staleControlHandler(MobileChannelBridge.METHOD_CONNECT, null, {}, { code, _ -> connectError = code }, {})
         assertEquals("DETACHED", connectError)
     }
 
     @Test
-    fun reconnectAndDisconnectIsolateGenerationsCleanly() = runTest {
+    fun staleDisconnectGenerationCannotDetachNewestConnection() = runTest {
         val harness = BridgeHarness(this, ackTimeoutMs = 5_000L)
-        assertEquals(true, harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue)
+        val firstGen = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
         val firstServer = harness.connections[0]
-        val firstGen = harness.bridge.currentGenerationForTest()
 
-        assertEquals(true, harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue)
+        val secondGen = harness.invokeControl(MobileChannelBridge.METHOD_CONNECT).successValue as Long
         val secondServer = harness.connections[1]
         assertTrue(firstServer.closed.get())
-        assertTrue(harness.bridge.currentGenerationForTest() > firstGen)
+        assertTrue(secondGen > firstGen)
         assertTrue(harness.bridge.hasActiveConnectionForTest())
 
+        // Stale disconnect carrying generation 1 MUST be ignored and leave generation 2 active!
+        val staleReply = harness.invokeControl(
+            MobileChannelBridge.METHOD_DISCONNECT,
+            mapOf("generation" to firstGen),
+        )
+        assertEquals(false, staleReply.successValue)
+        assertTrue(harness.bridge.hasActiveConnectionForTest())
+        assertFalse(secondServer.closed.get())
         assertEquals("ok", harness.sendFromDart("""{"id":99}"""))
         runCurrent()
         assertEquals(listOf("""{"id":99}"""), secondServer.receivedFromDart)
 
-        assertEquals(true, harness.invokeControl(MobileChannelBridge.METHOD_DISCONNECT).successValue)
+        // Matching generation disconnect closes generation 2 cleanly.
+        val validReply = harness.invokeControl(
+            MobileChannelBridge.METHOD_DISCONNECT,
+            mapOf("generation" to secondGen),
+        )
+        assertEquals(true, validReply.successValue)
         assertTrue(secondServer.closed.get())
         assertFalse(harness.bridge.hasActiveConnectionForTest())
         assertEquals("error:not_connected", harness.sendFromDart("""{"id":100}"""))
@@ -211,11 +269,12 @@ class MobileChannelBridgeTest {
             return reply
         }
 
-        fun invokeControl(method: String): ControlReply {
+        fun invokeControl(method: String, arguments: Any? = null): ControlReply {
             val reply = ControlReply()
             val handler = checkNotNull(controlPort.handler) { "Control handler is detached" }
             handler(
                 method,
+                arguments,
                 { value -> reply.successValue = value },
                 { code, message -> reply.errorCode = code; reply.errorMessage = message },
                 { reply.notImplemented = true },
@@ -270,12 +329,17 @@ class MobileChannelBridgeTest {
     }
 
     private class FakeProtocolControlPort : ProtocolControlPort {
-        var handler: ((String, (Any?) -> Unit, (String, String) -> Unit, () -> Unit) -> Unit)? = null
+        var handler: ((String, Any?, (Any?) -> Unit, (String, String) -> Unit, () -> Unit) -> Unit)? = null
+        val invokedMethods = CopyOnWriteArrayList<Pair<String, Any?>>()
 
         override fun setMethodCallHandler(
-            handler: ((String, (Any?) -> Unit, (String, String) -> Unit, () -> Unit) -> Unit)?,
+            handler: ((String, Any?, (Any?) -> Unit, (String, String) -> Unit, () -> Unit) -> Unit)?,
         ) {
             this.handler = handler
+        }
+
+        override fun invokeMethod(method: String, arguments: Any?) {
+            invokedMethods += method to arguments
         }
     }
 }

@@ -13,7 +13,7 @@ class QuestionCardsWidget extends StatelessWidget {
   });
 
   final List<QuestionCardEntry> entries;
-  final Future<void> Function(UserQuestion question, String answer) onAnswer;
+  final Future<bool> Function(UserQuestion question, String answer) onAnswer;
 
   @override
   Widget build(BuildContext context) {
@@ -24,6 +24,9 @@ class QuestionCardsWidget extends StatelessWidget {
         for (var i = 0; i < entries.length; i++) ...[
           if (i > 0) const SizedBox(height: 10),
           _SingleQuestionCard(
+            key: ValueKey<String>(
+              '${entries[i].question.sessionId}:${entries[i].question.runId}:${entries[i].question.id}',
+            ),
             entry: entries[i],
             onAnswer: onAnswer,
           ),
@@ -35,12 +38,13 @@ class QuestionCardsWidget extends StatelessWidget {
 
 class _SingleQuestionCard extends StatefulWidget {
   const _SingleQuestionCard({
+    super.key,
     required this.entry,
     required this.onAnswer,
   });
 
   final QuestionCardEntry entry;
-  final Future<void> Function(UserQuestion question, String answer) onAnswer;
+  final Future<bool> Function(UserQuestion question, String answer) onAnswer;
 
   @override
   State<_SingleQuestionCard> createState() => _SingleQuestionCardState();
@@ -61,8 +65,11 @@ class _SingleQuestionCardState extends State<_SingleQuestionCard> {
     if (trimmed.isEmpty || _submitting) return;
     setState(() => _submitting = true);
     try {
-      await widget.onAnswer(widget.entry.question, trimmed);
-      _controller.clear();
+      final ok = await widget.onAnswer(widget.entry.question, trimmed);
+      if (!mounted) return;
+      if (ok && _controller.text.trim() == trimmed) {
+        _controller.clear();
+      }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

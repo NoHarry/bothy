@@ -14,15 +14,21 @@ const String kProtocolControlChannelName =
 /// Transport over Flutter's `BasicMessageChannel<String>` (`StringCodec`).
 ///
 /// Immediately acknowledges inbound frames with `'ok'` so the native bridge's
-/// delivery window never stalls waiting for Dart UI or user interaction, and
-/// requires exact `'ok'` acknowledgements on outbound sends.
+/// delivery window never stalls waiting for Dart UI or user interaction, requires
+/// exact `'ok'` acknowledgements on outbound sends, tracks native connection
+/// generations, and closes cleanly on unsolicited `onDisconnected` or terminal ACKs.
 class PlatformChannelTransport implements BothyTransport {
   PlatformChannelTransport._({
     required this._channel,
     required this._controlChannel,
   }) {
+    _activeOwners[_channel.name] = this;
     _channel.setMessageHandler(_handlePlatformMessage);
+    _controlChannel.setMethodCallHandler(_handleControlCall);
   }
+
+  static final Map<String, PlatformChannelTransport> _activeOwners =
+      <String, PlatformChannelTransport>{};
 
   final BasicMessageChannel<String> _channel;
   final MethodChannel _controlChannel;
@@ -30,8 +36,12 @@ class PlatformChannelTransport implements BothyTransport {
       StreamController<String>.broadcast();
   final Completer<void> _doneCompleter = Completer<void>();
   bool _closed = false;
+  int? _generation;
 
-  /// Attaches the inbound handler first and requests a fresh native connection via `protocol_control`.
+  /// Generation assigned by native `protocol_control` `"connect"`, if supported.
+  int? get generation => _generation;
+
+  /// Attaches handlers first and requests a fresh native connection via `protocol_control`.
   static Future<PlatformChannelTransport> open({
     BasicMessageChannel<String>? channel,
     MethodChannel? controlChannel,
@@ -46,11 +56,20 @@ class PlatformChannelTransport implements BothyTransport {
           controlChannel ?? const MethodChannel(kProtocolControlChannelName),
     );
     try {
-      final connected =
-          await transport._controlChannel.invokeMethod<bool>('connect');
-      if (connected == false) {
+      final result = await transport._controlChannel.invokeMethod<Object?>('connect');
+      if (result == false) {
         await transport._closeLocalOnly();
         throw const TransportException('Native bridge refused connect request.');
+      }
+      if (result is num) {
+        final gen = result.toInt();
+        if (gen <= 0) {
+          await transport._closeLocalOnly();
+          throw TransportException(
+            'Native bridge returned invalid connection generation: $gen',
+          );
+        }
+        transport._generation = gen;
       }
       return transport;
     } on PlatformException catch (error) {
@@ -78,6 +97,15 @@ class PlatformChannelTransport implements BothyTransport {
     return 'ok';
   }
 
+  Future<Object?> _handleControlCall(MethodCall call) async {
+    if (call.method != 'onDisconnected') return null;
+    final int? reportedGen = _extractGeneration(call.arguments);
+    if (reportedGen == null || _generation == null || reportedGen == _generation) {
+      unawaited(_closeLocalOnly());
+    }
+    return true;
+  }
+
   @override
   Future<void> send(String frame) async {
     if (_closed) {
@@ -86,13 +114,20 @@ class PlatformChannelTransport implements BothyTransport {
     try {
       final ack = await _channel.send(frame);
       if (ack != 'ok') {
+        if (_isTerminalAck(ack)) {
+          await _closeLocalOnly();
+        }
         throw TransportException(
           'Platform bridge did not acknowledge frame with "ok" (got: $ack).',
         );
       }
     } on PlatformException catch (error) {
+      if (error.code == 'DETACHED' || error.code == 'NOT_CONNECTED') {
+        await _closeLocalOnly();
+      }
       throw TransportException('Platform channel send failed', error);
     } on MissingPluginException catch (error) {
+      await _closeLocalOnly();
       throw TransportException('Protocol bridge plugin unavailable', error);
     }
   }
@@ -100,9 +135,19 @@ class PlatformChannelTransport implements BothyTransport {
   @override
   Future<void> close() async {
     if (_closed) return;
+    final owned = identical(_activeOwners[_channel.name], this);
+    final gen = _generation;
     await _closeLocalOnly();
+    if (gen == null && !owned) return;
     try {
-      await _controlChannel.invokeMethod<bool>('disconnect');
+      if (gen != null) {
+        await _controlChannel.invokeMethod<Object?>(
+          'disconnect',
+          <String, Object?>{'generation': gen},
+        );
+      } else {
+        await _controlChannel.invokeMethod<Object?>('disconnect');
+      }
     } on PlatformException {
       // Best-effort native disconnect during teardown.
     } on MissingPluginException {
@@ -113,10 +158,31 @@ class PlatformChannelTransport implements BothyTransport {
   Future<void> _closeLocalOnly() async {
     if (_closed) return;
     _closed = true;
-    _channel.setMessageHandler(null);
+    if (identical(_activeOwners[_channel.name], this)) {
+      _activeOwners.remove(_channel.name);
+      _channel.setMessageHandler(null);
+      _controlChannel.setMethodCallHandler(null);
+    }
     if (!_doneCompleter.isCompleted) {
       _doneCompleter.complete();
     }
     await _incomingController.close();
+  }
+
+  static bool _isTerminalAck(String? ack) {
+    if (ack == null) return true;
+    if (ack == 'error:outbound_buffer_full' || ack == 'error:empty_frame') {
+      return false;
+    }
+    return true;
+  }
+
+  static int? _extractGeneration(Object? args) {
+    if (args is num) return args.toInt();
+    if (args is Map<Object?, Object?>) {
+      final value = args['generation'];
+      if (value is num) return value.toInt();
+    }
+    return null;
   }
 }

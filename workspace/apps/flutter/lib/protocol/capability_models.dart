@@ -106,6 +106,8 @@ class McpSecretsView {
   final int headers;
   final bool query;
 
+  bool get hasAny => token || headers > 0 || query;
+
   factory McpSecretsView.fromJson(Map<String, Object?> json) => McpSecretsView(
         token: json['token'] == true,
         headers: asInt(json['headers']) ?? 0,

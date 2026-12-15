@@ -219,17 +219,19 @@ void main() {
       );
     });
 
-    test('enforces strict ok ACK, uses protocol_control connect/disconnect, and acks inbound immediately', () async {
+    test('enforces strict ok ACK, generation-scoped protocol_control, terminal ACK closure, and immediate inbound ok ACK', () async {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       const codec = StringCodec();
-      final controlCalls = <String>[];
+      final controlCalls = <(String, Object?)>[];
+      var nextGen = 0;
       String? nextAck = 'ok';
 
       messenger.setMockMethodCallHandler(
         const MethodChannel(kProtocolControlChannelName),
         (MethodCall call) async {
-          controlCalls.add(call.method);
+          controlCalls.add((call.method, call.arguments));
+          if (call.method == 'connect') return ++nextGen;
           return true;
         },
       );
@@ -238,7 +240,8 @@ void main() {
       });
 
       final transport = await PlatformChannelTransport.open();
-      expect(controlCalls, equals(<String>['connect']));
+      expect(transport.generation, 1);
+      expect(controlCalls.map(((String, Object?) c) => c.$1).toList(), equals(<String>['connect']));
 
       final inbound = <String>[];
       final sub = transport.incoming.listen(inbound.add);
@@ -259,23 +262,31 @@ void main() {
       // Outbound exact 'ok' succeeds.
       await transport.send('{"id":1,"method":"thread/list","params":{}}');
 
-      // Outbound null ACK must throw TransportException!
-      nextAck = null;
-      await expectLater(
-        transport.send('{"id":2,"method":"thread/list","params":{}}'),
-        throwsA(isA<TransportException>()),
-      );
-
-      // Outbound error ACK must throw TransportException!
-      nextAck = 'error:closed';
-      await expectLater(
-        transport.send('{"id":3,"method":"thread/list","params":{}}'),
-        throwsA(isA<TransportException>()),
-      );
-
+      // Explicit close sends disconnect carrying generation 1.
       await sub.cancel();
       await transport.close();
-      expect(controlCalls, equals(<String>['connect', 'disconnect']));
+      expect(controlCalls.last.$1, 'disconnect');
+      expect(controlCalls.last.$2, <String, Object?>{'generation': 1});
+
+      // Terminal null ACK throws TransportException and closes transport immediately!
+      final transport2 = await PlatformChannelTransport.open();
+      nextAck = null;
+      await expectLater(
+        transport2.send('{"id":2,"method":"thread/list","params":{}}'),
+        throwsA(isA<TransportException>()),
+      );
+      expect(transport2.isClosed, isTrue);
+      await transport2.done;
+
+      // Terminal error:not_connected ACK throws TransportException and closes transport!
+      final transport3 = await PlatformChannelTransport.open();
+      nextAck = 'error:not_connected';
+      await expectLater(
+        transport3.send('{"id":3,"method":"thread/list","params":{}}'),
+        throwsA(isA<TransportException>()),
+      );
+      expect(transport3.isClosed, isTrue);
+      await transport3.done;
     });
   });
 }

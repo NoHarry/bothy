@@ -196,84 +196,17 @@ class _ToolsMcpSkillsScreenState extends State<ToolsMcpSkillsScreen> {
     BuildContext context, {
     McpServer? existing,
   }) async {
-    final strings = AppStrings.of(context);
-    final labelCtrl = TextEditingController(text: existing?.label ?? '');
-    final urlCtrl = TextEditingController(text: existing?.url ?? '');
-    final tokenCtrl = TextEditingController();
-    final headersCtrl = TextEditingController();
-
-    final saved = await showDialog<bool>(
+    final secrets = existing != null
+        ? (widget.store.mcpStatus.secrets[existing.id] ?? const McpSecretsView())
+        : const McpSecretsView();
+    await showDialog<bool>(
       context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: Text(existing == null ? strings.addMcpServer : strings.edit),
-          content: SizedBox(
-            width: 360,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: labelCtrl,
-                    decoration: InputDecoration(labelText: strings.mcpName),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: urlCtrl,
-                    keyboardType: TextInputType.url,
-                    decoration: InputDecoration(labelText: strings.mcpUrl),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: tokenCtrl,
-                    obscureText: true,
-                    decoration: InputDecoration(labelText: strings.mcpToken),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: headersCtrl,
-                    maxLines: 3,
-                    decoration: InputDecoration(labelText: strings.mcpHeaders),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(strings.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(strings.save),
-            ),
-          ],
-        );
-      },
+      builder: (BuildContext _) => _McpServerEditorDialog(
+        store: widget.store,
+        existing: existing,
+        existingSecrets: secrets,
+      ),
     );
-
-    if (saved == true) {
-      final result = await widget.store.saveMcpServer(
-        McpServerDraft(
-          id: existing?.id,
-          label: labelCtrl.text.trim(),
-          url: urlCtrl.text.trim(),
-          token: tokenCtrl.text.trim(),
-          headers: headersCtrl.text.trim(),
-        ),
-      );
-      if (!result.ok && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(result.error!.describe())),
-        );
-      }
-    }
-
-    labelCtrl.dispose();
-    urlCtrl.dispose();
-    tokenCtrl.dispose();
-    headersCtrl.dispose();
   }
 
   Future<void> _inspectTools(
@@ -369,6 +302,223 @@ class _ToolsMcpSkillsScreenState extends State<ToolsMcpSkillsScreen> {
     if (ok == true) {
       await widget.store.deleteMcpServer(provider.id);
     }
+  }
+}
+
+/// Stateful MCP server add/edit dialog enforcing cross-origin credential protection,
+/// preserving inputs on validation or server `Finding` errors, and disposing controllers cleanly.
+class _McpServerEditorDialog extends StatefulWidget {
+  const _McpServerEditorDialog({
+    required this.store,
+    this.existing,
+    required this.existingSecrets,
+  });
+
+  final BothyStore store;
+  final McpServer? existing;
+  final McpSecretsView existingSecrets;
+
+  @override
+  State<_McpServerEditorDialog> createState() => _McpServerEditorDialogState();
+}
+
+class _McpServerEditorDialogState extends State<_McpServerEditorDialog> {
+  late final TextEditingController _labelCtrl;
+  late final TextEditingController _urlCtrl;
+  late final TextEditingController _tokenCtrl;
+  late final TextEditingController _headersCtrl;
+
+  bool _clearSecrets = false;
+  bool _saving = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _labelCtrl = TextEditingController(text: widget.existing?.label ?? '');
+    _urlCtrl = TextEditingController(text: widget.existing?.url ?? '');
+    _tokenCtrl = TextEditingController();
+    _headersCtrl = TextEditingController();
+    _urlCtrl.addListener(_onInputChanged);
+    _tokenCtrl.addListener(_onInputChanged);
+    _headersCtrl.addListener(_onInputChanged);
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.removeListener(_onInputChanged);
+    _tokenCtrl.removeListener(_onInputChanged);
+    _headersCtrl.removeListener(_onInputChanged);
+    _labelCtrl.dispose();
+    _urlCtrl.dispose();
+    _tokenCtrl.dispose();
+    _headersCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onInputChanged() {
+    if (!mounted) return;
+    setState(() => _errorMessage = null);
+  }
+
+  bool get _originChanged {
+    final existing = widget.existing;
+    if (existing == null || existing.url.trim().isEmpty) return false;
+    return !UrlOrigin.sameOrigin(existing.url, _urlCtrl.text);
+  }
+
+  Future<void> _save() async {
+    final strings = AppStrings.of(context);
+    final label = _labelCtrl.text.trim();
+    final url = _urlCtrl.text.trim();
+    final token = _tokenCtrl.text.trim();
+    final headers = _headersCtrl.text.trim();
+
+    if (label.isEmpty || UrlOrigin.normalize(url) == null) {
+      setState(() => _errorMessage = strings.mcpRequiredFieldsError);
+      return;
+    }
+
+    final hasReplacement = token.isNotEmpty || headers.isNotEmpty;
+    if (widget.existing != null &&
+        _originChanged &&
+        !_clearSecrets &&
+        !hasReplacement) {
+      setState(() => _errorMessage = strings.mcpOriginSecretsRequired);
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _errorMessage = null;
+    });
+    try {
+      final result = await widget.store.saveMcpServer(
+        McpServerDraft(
+          id: widget.existing?.id,
+          label: label,
+          url: url,
+          token: token,
+          headers: headers,
+          clearSecrets: _clearSecrets,
+        ),
+        previousUrl: widget.existing?.url,
+      );
+      if (!mounted) return;
+      if (result.ok) {
+        Navigator.of(context).pop(true);
+      } else {
+        setState(
+          () => _errorMessage =
+              result.error?.describe() ?? strings.connectionFailed,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BothyColors.of(context);
+    final strings = AppStrings.of(context);
+    final existing = widget.existing;
+    final originChanged = _originChanged;
+
+    return AlertDialog(
+      title: Text(existing == null ? strings.addMcpServer : strings.edit),
+      content: SizedBox(
+        width: 360,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _labelCtrl,
+                enabled: !_saving,
+                decoration: InputDecoration(labelText: strings.mcpName),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _urlCtrl,
+                enabled: !_saving,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(labelText: strings.mcpUrl),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _tokenCtrl,
+                enabled: !_saving,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: strings.mcpToken,
+                  helperText: widget.existingSecrets.token && !originChanged
+                      ? strings.mcpSavedTokenHint
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _headersCtrl,
+                enabled: !_saving,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: strings.mcpHeaders,
+                  helperText:
+                      widget.existingSecrets.headers > 0 && !originChanged
+                          ? strings.mcpSavedHeadersHint(
+                              widget.existingSecrets.headers,
+                            )
+                          : null,
+                ),
+              ),
+              if (existing != null) ...[
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(strings.mcpClearSecretsLabel),
+                  subtitle: Text(
+                    originChanged
+                        ? strings.mcpOriginSecretsRequired
+                        : strings.mcpClearSecretsHint,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  value: _clearSecrets,
+                  onChanged: _saving
+                      ? null
+                      : (bool? checked) => setState(() {
+                            _clearSecrets = checked == true;
+                            _errorMessage = null;
+                          }),
+                ),
+              ],
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _errorMessage!,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: colors.danger),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: Text(strings.cancel),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: Text(strings.save),
+        ),
+      ],
+    );
   }
 }
 

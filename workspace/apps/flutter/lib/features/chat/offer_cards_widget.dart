@@ -329,23 +329,84 @@ class _ControlPanelCard extends StatefulWidget {
 }
 
 class _ControlPanelCardState extends State<_ControlPanelCard> {
-  late List<Object> _values;
+  Map<String, Object> _valuesByKey = <String, Object>{};
+  List<String> _controlKeys = const <String>[];
 
   @override
   void initState() {
     super.initState();
-    _values = widget.controls.map<Object>((OfferControl c) {
-      return switch (c) {
-        SliderControl() => c.value,
-        SwitchControl() => c.value,
-        ChoiceControl() => List<int>.from(c.value),
-      };
+    _reconcileControls(widget.controls);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ControlPanelCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controls, widget.controls)) {
+      _reconcileControls(widget.controls);
+    }
+  }
+
+  void _reconcileControls(List<OfferControl> controls) {
+    final keys = _buildStableKeys(controls);
+    final nextValues = <String, Object>{};
+    for (var i = 0; i < controls.length; i++) {
+      final key = keys[i];
+      final control = controls[i];
+      nextValues[key] = _reconcileSingleValue(control, _valuesByKey[key]);
+    }
+    _controlKeys = keys;
+    _valuesByKey = nextValues;
+  }
+
+  static List<String> _buildStableKeys(List<OfferControl> controls) {
+    final counts = <String, int>{};
+    return controls.map((OfferControl c) {
+      final base = '${c.controlKind}:${c.label}';
+      final occ = counts[base] ?? 0;
+      counts[base] = occ + 1;
+      return '$base#$occ';
     }).toList();
+  }
+
+  static Object _reconcileSingleValue(OfferControl control, Object? existing) {
+    switch (control) {
+      case SliderControl():
+        if (existing is double && existing.isFinite) {
+          return control.snapValue(existing);
+        }
+        return control.snapValue(control.value);
+      case SwitchControl():
+        return existing is bool ? existing : control.value;
+      case ChoiceControl():
+        if (existing is List<int>) {
+          final valid = existing
+              .where((int idx) => idx >= 0 && idx < control.options.length)
+              .toSet()
+              .toList()
+            ..sort();
+          if (valid.isNotEmpty) {
+            return control.multiple ? valid : <int>[valid.first];
+          }
+          if (existing.isEmpty) return const <int>[];
+        }
+        final fallback = control.value
+            .where((int idx) => idx >= 0 && idx < control.options.length)
+            .toSet()
+            .toList()
+          ..sort();
+        if (!control.multiple && fallback.length > 1) {
+          return <int>[fallback.first];
+        }
+        return fallback;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
+    if (_controlKeys.length != widget.controls.length) {
+      _reconcileControls(widget.controls);
+    }
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -353,15 +414,22 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < widget.controls.length; i++)
-              _buildControl(context, i, widget.controls[i]),
+              _buildControl(context, _controlKeys[i], widget.controls[i]),
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerRight,
               child: FilledButton(
                 onPressed: () {
+                  final orderedValues = <Object>[
+                    for (var i = 0; i < widget.controls.length; i++)
+                      _reconcileSingleValue(
+                        widget.controls[i],
+                        _valuesByKey[_controlKeys[i]],
+                      ),
+                  ];
                   final text = OfferReplyFormatter.formatControlPanel(
                     controls: widget.controls,
-                    values: _values,
+                    values: orderedValues,
                     chinese: strings.isZh,
                   );
                   if (text.isNotEmpty) {
@@ -377,12 +445,28 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
     );
   }
 
-  Widget _buildControl(BuildContext context, int index, OfferControl control) {
+  Widget _buildControl(
+    BuildContext context,
+    String controlKey,
+    OfferControl control,
+  ) {
     switch (control) {
       case SliderControl():
-        final current = _values[index] as double;
-        final divisions = ((control.max - control.min) / control.step).round();
+        final raw = _valuesByKey[controlKey];
+        final current = control.snapValue(
+          raw is double && raw.isFinite ? raw : control.value,
+        );
+        final rawDivisions =
+            control.step > 0 ? (control.max - control.min) / control.step : 0.0;
+        final roundedDivisions = rawDivisions.round();
+        final divisions = rawDivisions.isFinite &&
+                roundedDivisions > 0 &&
+                roundedDivisions <= 200 &&
+                (rawDivisions - roundedDivisions).abs() < 1e-6
+            ? roundedDivisions
+            : null;
         return Column(
+          key: ValueKey<String>(controlKey),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -395,22 +479,31 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
               value: current.clamp(control.min, control.max),
               min: control.min,
               max: control.max,
-              divisions: divisions > 0 && divisions <= 200 ? divisions : null,
-              onChanged: (double v) => setState(() => _values[index] = v),
+              divisions: divisions,
+              onChanged: (double v) =>
+                  setState(() => _valuesByKey[controlKey] = control.snapValue(v)),
             ),
           ],
         );
       case SwitchControl():
-        final current = _values[index] as bool;
+        final raw = _valuesByKey[controlKey];
+        final current = raw is bool ? raw : control.value;
         return SwitchListTile(
+          key: ValueKey<String>(controlKey),
           contentPadding: EdgeInsets.zero,
           title: Text(control.label),
           value: current,
-          onChanged: (bool v) => setState(() => _values[index] = v),
+          onChanged: (bool v) => setState(() => _valuesByKey[controlKey] = v),
         );
       case ChoiceControl():
-        final selected = _values[index] as List<int>;
+        final raw = _valuesByKey[controlKey];
+        final selected = raw is List<int>
+            ? raw
+                .where((int idx) => idx >= 0 && idx < control.options.length)
+                .toList()
+            : control.value;
         return Padding(
+          key: ValueKey<String>(controlKey),
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -434,9 +527,9 @@ class _ControlPanelCardState extends State<_ControlPanelCard> {
                             } else if (!on) {
                               next.remove(optIdx);
                             }
-                            _values[index] = next;
+                            _valuesByKey[controlKey] = next;
                           } else {
-                            _values[index] = <int>[optIdx];
+                            _valuesByKey[controlKey] = <int>[optIdx];
                           }
                         });
                       },

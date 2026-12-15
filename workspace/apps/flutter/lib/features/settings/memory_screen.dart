@@ -129,83 +129,13 @@ class MemoryScreen extends StatelessWidget {
     BuildContext context, {
     UserMemory? existing,
   }) async {
-    final strings = AppStrings.of(context);
-    var category = existing?.category ?? MemoryCategory.other;
-    final contentCtrl = TextEditingController(text: existing?.content ?? '');
-
-    final submitted = await showDialog<bool>(
+    await showDialog<bool>(
       context: context,
-      builder: (BuildContext dialogContext) {
-        return StatefulBuilder(
-          builder: (BuildContext context, StateSetter setLocalState) {
-            return AlertDialog(
-              title: Text(
-                existing == null ? strings.addMemory : strings.editMemory,
-              ),
-              content: SizedBox(
-                width: 340,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DropdownButtonFormField<MemoryCategory>(
-                      initialValue: category,
-                      decoration: InputDecoration(
-                        labelText: strings.memoryCategoryLabel,
-                      ),
-                      items: MemoryCategory.values
-                          .map(
-                            (MemoryCategory cat) =>
-                                DropdownMenuItem<MemoryCategory>(
-                              value: cat,
-                              child: Text(strings.memoryCategoryName(cat)),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (MemoryCategory? next) {
-                        if (next != null) setLocalState(() => category = next);
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: contentCtrl,
-                      maxLength: 100,
-                      maxLines: 3,
-                      decoration: InputDecoration(
-                        labelText: strings.memoryContentLabel,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: Text(strings.cancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: Text(strings.save),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (BuildContext _) => _MemoryEditorDialog(
+        store: store,
+        existing: existing,
+      ),
     );
-
-    if (submitted == true && contentCtrl.text.trim().isNotEmpty) {
-      final res = await store.writeMemory(
-        category: category,
-        content: contentCtrl.text.trim(),
-        id: existing?.id,
-      );
-      if (!res.saved && res.refusal != null && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(res.refusal!.describe())),
-        );
-      }
-    }
-    contentCtrl.dispose();
   }
 
   Future<void> _confirmClearAll(BuildContext context) async {
@@ -231,7 +161,144 @@ class MemoryScreen extends StatelessWidget {
       ),
     );
     if (ok == true) {
-      await store.clearMemory();
+      final cleared = await store.clearMemory();
+      if (!cleared && context.mounted) {
+        final err = store.lastActionError;
+        if (err != null) {
+          store.clearActionError();
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+        }
+      }
     }
+  }
+}
+
+class _MemoryEditorDialog extends StatefulWidget {
+  const _MemoryEditorDialog({required this.store, this.existing});
+
+  final BothyStore store;
+  final UserMemory? existing;
+
+  @override
+  State<_MemoryEditorDialog> createState() => _MemoryEditorDialogState();
+}
+
+class _MemoryEditorDialogState extends State<_MemoryEditorDialog> {
+  late MemoryCategory _category;
+  late final TextEditingController _contentCtrl;
+  bool _saving = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _category = widget.existing?.category ?? MemoryCategory.other;
+    _contentCtrl = TextEditingController(text: widget.existing?.content ?? '');
+  }
+
+  @override
+  void dispose() {
+    _contentCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final strings = AppStrings.of(context);
+    final content = _contentCtrl.text.trim();
+    if (content.isEmpty) {
+      setState(() => _errorMessage = strings.fieldRequiredError);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _errorMessage = null;
+    });
+    try {
+      final res = await widget.store.writeMemory(
+        category: _category,
+        content: content,
+        id: widget.existing?.id,
+      );
+      if (!mounted) return;
+      if (res.saved) {
+        Navigator.of(context).pop(true);
+      } else {
+        setState(
+          () => _errorMessage =
+              res.refusal?.describe() ?? strings.connectionFailed,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BothyColors.of(context);
+    final strings = AppStrings.of(context);
+    return AlertDialog(
+      title: Text(
+        widget.existing == null ? strings.addMemory : strings.editMemory,
+      ),
+      content: SizedBox(
+        width: 340,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<MemoryCategory>(
+              initialValue: _category,
+              decoration: InputDecoration(
+                labelText: strings.memoryCategoryLabel,
+              ),
+              items: MemoryCategory.values
+                  .map(
+                    (MemoryCategory cat) => DropdownMenuItem<MemoryCategory>(
+                      value: cat,
+                      child: Text(strings.memoryCategoryName(cat)),
+                    ),
+                  )
+                  .toList(),
+              onChanged: _saving
+                  ? null
+                  : (MemoryCategory? next) {
+                      if (next != null) setState(() => _category = next);
+                    },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _contentCtrl,
+              enabled: !_saving,
+              maxLength: 100,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: strings.memoryContentLabel,
+              ),
+            ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorMessage!,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: colors.danger),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: Text(strings.cancel),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: Text(strings.save),
+        ),
+      ],
+    );
   }
 }

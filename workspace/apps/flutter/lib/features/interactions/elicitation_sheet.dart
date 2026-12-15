@@ -1,20 +1,30 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/interaction_models.dart';
+import '../../state/bothy_store.dart';
 
 /// Modal bottom sheet handling MCP Elicitation (`form` and `url`) requests.
+///
+/// Validates finite numbers before encoding, preserves user inputs if submission
+/// fails, and auto-closes when remotely resolved or disconnected.
 class ElicitationSheet extends StatefulWidget {
   const ElicitationSheet({
     super.key,
     required this.request,
     required this.onRespond,
+    this.store,
+    this.connectionGeneration,
   });
 
   final InteractionRequest request;
-  final ValueChanged<InteractionResponse> onRespond;
+  final Future<bool> Function(InteractionResponse response) onRespond;
+  final BothyStore? store;
+  final int? connectionGeneration;
 
   @override
   State<ElicitationSheet> createState() => _ElicitationSheetState();
@@ -26,6 +36,9 @@ class _ElicitationSheetState extends State<ElicitationSheet> {
       <String, TextEditingController>{};
   final Map<String, bool> _boolValues = <String, bool>{};
   final Map<String, String?> _enumValues = <String, String?>{};
+  bool _submitting = false;
+  bool _autoClosing = false;
+  String? _inlineError;
 
   @override
   void initState() {
@@ -47,19 +60,63 @@ class _ElicitationSheetState extends State<ElicitationSheet> {
           );
       }
     }
+    widget.store?.addListener(_onStoreChanged);
   }
 
   @override
   void dispose() {
+    widget.store?.removeListener(_onStoreChanged);
     for (final c in _textControllers.values) {
       c.dispose();
     }
     super.dispose();
   }
 
-  void _submitAccept() {
+  void _onStoreChanged() {
+    if (!mounted) return;
+    final store = widget.store;
+    if (store == null) return;
+    final state = store.state;
+    final stillPending = state.pendingInteractions.any(
+      (InteractionRequest r) => r.interactionId == widget.request.interactionId,
+    );
+    final genMatches = widget.connectionGeneration == null ||
+        state.connectionGeneration == widget.connectionGeneration;
+    if (!state.connected || !genMatches || !stillPending) {
+      if (!_autoClosing) {
+        _autoClosing = true;
+        Navigator.of(context).maybePop(true);
+      }
+    }
+  }
+
+  Future<void> _submitResponse(InteractionResponse response) async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    try {
+      final ok = await widget.onRespond(response);
+      if (!mounted) return;
+      if (ok) {
+        if (!_autoClosing) {
+          _autoClosing = true;
+          Navigator.of(context).pop(true);
+        }
+      } else {
+        final err = widget.store?.lastActionError;
+        if (err != null) widget.store?.clearActionError();
+        setState(() => _inlineError = err ?? 'Failed to submit response.');
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _submitAccept() async {
     if (widget.request.mode == InteractionMode.url) {
-      widget.onRespond(
+      await _submitResponse(
         const InteractionResponse(decision: InteractionDecision.accept),
       );
       return;
@@ -75,16 +132,24 @@ class _ElicitationSheetState extends State<ElicitationSheet> {
           if (selected != null) values[field.name] = selected;
         case InteractionFieldKind.integer:
           final raw = _textControllers[field.name]!.text.trim();
-          if (raw.isNotEmpty) values[field.name] = int.parse(raw);
+          if (raw.isNotEmpty) {
+            final parsed = int.tryParse(raw);
+            if (parsed == null) return;
+            values[field.name] = parsed;
+          }
         case InteractionFieldKind.number:
           final raw = _textControllers[field.name]!.text.trim();
-          if (raw.isNotEmpty) values[field.name] = double.parse(raw);
+          if (raw.isNotEmpty) {
+            final parsed = double.tryParse(raw);
+            if (parsed == null || !parsed.isFinite) return;
+            values[field.name] = parsed;
+          }
         case InteractionFieldKind.string:
           final raw = _textControllers[field.name]!.text;
           if (raw.isNotEmpty || field.required) values[field.name] = raw;
       }
     }
-    widget.onRespond(
+    await _submitResponse(
       InteractionResponse(
         decision: InteractionDecision.accept,
         values: values,
@@ -139,29 +204,49 @@ class _ElicitationSheetState extends State<ElicitationSheet> {
                   ...req.fields.map(
                     (InteractionFieldSpec f) => _buildField(context, f, strings),
                   ),
+                if (_inlineError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _inlineError!,
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: colors.danger),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Row(
                   children: [
                     TextButton(
-                      onPressed: () => widget.onRespond(
-                        const InteractionResponse(
-                          decision: InteractionDecision.cancel,
-                        ),
-                      ),
+                      onPressed: _submitting
+                          ? null
+                          : () => unawaited(
+                                _submitResponse(
+                                  const InteractionResponse(
+                                    decision: InteractionDecision.cancel,
+                                  ),
+                                ),
+                              ),
                       child: Text(strings.cancel),
                     ),
                     const Spacer(),
                     OutlinedButton(
-                      onPressed: () => widget.onRespond(
-                        const InteractionResponse(
-                          decision: InteractionDecision.decline,
-                        ),
-                      ),
+                      onPressed: _submitting
+                          ? null
+                          : () => unawaited(
+                                _submitResponse(
+                                  const InteractionResponse(
+                                    decision: InteractionDecision.decline,
+                                  ),
+                                ),
+                              ),
                       child: Text(strings.interactionDecline),
                     ),
                     const SizedBox(width: 10),
                     FilledButton(
-                      onPressed: _submitAccept,
+                      onPressed: _submitting
+                          ? null
+                          : () => unawaited(_submitAccept()),
                       child: Text(strings.interactionAccept),
                     ),
                   ],
@@ -235,7 +320,9 @@ class _ElicitationSheetState extends State<ElicitationSheet> {
             subtitle:
                 field.description.isNotEmpty ? Text(field.description) : null,
             value: _boolValues[field.name] ?? false,
-            onChanged: (bool v) => setState(() => _boolValues[field.name] = v),
+            onChanged: _submitting
+                ? null
+                : (bool v) => setState(() => _boolValues[field.name] = v),
           ),
         InteractionFieldKind.enumeration => DropdownButtonFormField<String>(
             initialValue: _enumValues[field.name],
@@ -255,13 +342,16 @@ class _ElicitationSheetState extends State<ElicitationSheet> {
                 field.required && (v == null || v.isEmpty)
                     ? strings.fieldRequiredError
                     : null,
-            onChanged: (String? v) => setState(() => _enumValues[field.name] = v),
+            onChanged: _submitting
+                ? null
+                : (String? v) => setState(() => _enumValues[field.name] = v),
           ),
         InteractionFieldKind.string ||
         InteractionFieldKind.integer ||
         InteractionFieldKind.number =>
           TextFormField(
             controller: _textControllers[field.name],
+            enabled: !_submitting,
             obscureText: field.sensitive,
             keyboardType: switch (field.kind) {
               InteractionFieldKind.integer => TextInputType.number,
@@ -305,7 +395,9 @@ class _ElicitationSheetState extends State<ElicitationSheet> {
 
     if (field.kind == InteractionFieldKind.number) {
       final parsed = double.tryParse(trimmed);
-      if (parsed == null) return strings.fieldInvalidNumberError;
+      if (parsed == null || !parsed.isFinite) {
+        return strings.fieldInvalidNumberError;
+      }
       if (field.minimum != null && parsed < field.minimum!) {
         return '>= ${field.minimum}';
       }

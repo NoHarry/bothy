@@ -278,16 +278,42 @@ BothyState _applyItemNotification(
       : state.followedThreads;
 
   var nextFolded = state.folded;
+  var nextReverse = state.reverseApprovals;
+  var nextDismissed = state.dismissedApprovalIds;
+  var nextResponding = state.respondingApprovalIds;
   if (notification.method == 'item/removed') {
     final removedId = asInt(params['itemId']);
     if (removedId != null && state.folded.containsKey(removedId)) {
       nextFolded = Map<int, bool>.from(state.folded)..remove(removedId);
+    }
+  } else if (notification.method == 'item/started' ||
+      notification.method == 'item/updated') {
+    final rawItem = params['item'];
+    if (rawItem is Map<Object?, Object?>) {
+      final parsed = ConversationItem.fromJson(asJsonMap(rawItem));
+      if (parsed is ApprovalItem && parsed.status != ConfirmationStatus.pending) {
+        if (nextReverse.containsKey(parsed.pendingId)) {
+          nextReverse = Map<String, ApprovalRequest>.from(nextReverse)
+            ..remove(parsed.pendingId);
+        }
+        if (nextDismissed.contains(parsed.pendingId)) {
+          nextDismissed = Set<String>.from(nextDismissed)
+            ..remove(parsed.pendingId);
+        }
+        if (nextResponding.contains(parsed.pendingId)) {
+          nextResponding = Set<String>.from(nextResponding)
+            ..remove(parsed.pendingId);
+        }
+      }
     }
   }
   return state.copyWith(
     items: nextItems,
     followedThreads: nextFollowed,
     folded: nextFolded,
+    reverseApprovals: nextReverse,
+    dismissedApprovalIds: nextDismissed,
+    respondingApprovalIds: nextResponding,
   );
 }
 

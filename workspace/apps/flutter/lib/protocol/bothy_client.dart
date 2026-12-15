@@ -13,6 +13,13 @@ typedef ApprovalRequestHandler = Future<ApprovalDecision?> Function(
   ApprovalRequest request,
 );
 
+/// Reverse RPC `approval/request` handler that also receives [responseDelivered]
+/// to observe transport delivery success or failure.
+typedef TrackedApprovalRequestHandler = Future<ApprovalDecision?> Function(
+  ApprovalRequest request,
+  Future<void> responseDelivered,
+);
+
 /// Result of [BothyClient.startHandshake], returning the initial snapshot plus
 /// early notifications buffered while `initialize` was in flight.
 class ConnectHandshake {
@@ -54,7 +61,7 @@ class BothyClient {
       onError: onError,
       defaultTimeout: defaultTimeout,
     );
-    _peer.registerHandler('approval/request', _handleApprovalRequest);
+    _peer.registerTrackedHandler('approval/request', _handleApprovalRequest);
   }
 
   final ClientInfo clientInfo;
@@ -67,6 +74,9 @@ class BothyClient {
 
   /// Handler answering reverse RPC `approval/request` prompts.
   ApprovalRequestHandler? onApprovalRequest;
+
+  /// Handler answering reverse RPC `approval/request` prompts with delivery feedback.
+  TrackedApprovalRequestHandler? onTrackedApprovalRequest;
 
   bool get isClosed => _peer.isClosed;
 
@@ -98,16 +108,22 @@ class BothyClient {
     _externalOnNotification?.call(notification);
   }
 
-  Future<Object?> _handleApprovalRequest(JsonRpcRequest request) async {
-    final handler = onApprovalRequest;
-    if (handler == null) {
+  Future<Object?> _handleApprovalRequest(
+    JsonRpcRequest request,
+    Future<void> responseDelivered,
+  ) async {
+    final trackedHandler = onTrackedApprovalRequest;
+    final simpleHandler = onApprovalRequest;
+    if (trackedHandler == null && simpleHandler == null) {
       throw const JsonRpcException(
         JsonRpcErrorCodes.methodNotFound,
         'No approval handler registered.',
       );
     }
     final ask = ApprovalRequest.fromJson(asJsonMap(request.params));
-    final decision = await handler(ask);
+    final decision = trackedHandler != null
+        ? await trackedHandler(ask, responseDelivered)
+        : await simpleHandler!(ask);
     if (decision == null) {
       throw const JsonRpcException(
         JsonRpcErrorCodes.rejected,

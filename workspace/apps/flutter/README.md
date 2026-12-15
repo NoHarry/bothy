@@ -22,11 +22,21 @@ Standalone Flutter mobile client (`cc.noharry.bothy.mobile`) for Android and iOS
 
 ## Commands
 
+Run the portable verification script (uses `flutter` from `PATH`; pass `--skip-apk` to skip APK assembly):
+
+```bash
+cd workspace/apps/flutter
+./scripts/verify.sh
+```
+
+Or run individual steps:
+
 ```bash
 cd workspace/apps/flutter
 flutter pub get
 flutter analyze
 flutter test
+(cd android && ./gradlew :app:testDebugUnitTest)
 flutter build apk --debug
 flutter build apk --release
 ```

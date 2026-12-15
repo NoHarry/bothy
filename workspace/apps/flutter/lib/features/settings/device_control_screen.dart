@@ -50,8 +50,9 @@ class _DeviceControlScreenState extends State<DeviceControlScreen> {
           state.mcpProviders,
           DeviceToolServerIds.media,
         );
-        final mediaGranted = device.notificationListenerEnabled ||
-            widget.store.mcpStatus.mediaAccess;
+        final mediaGranted = device.isAndroid
+            ? device.notificationListenerEnabled
+            : widget.store.mcpStatus.mediaAccess;
 
         return Scaffold(
           appBar: AppBar(

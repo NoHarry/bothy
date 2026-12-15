@@ -4,10 +4,11 @@ part of 'bothy_store.dart';
 extension BothyStoreSettings on BothyStore {
   Future<void> refreshServices() async {
     final client = _client;
+    final generation = _connectGeneration;
     if (client == null || !_state.connected) return;
     try {
       final list = await client.listServices();
-      if (_disposed) return;
+      if (_disposed || generation != _connectGeneration) return;
       _services = list;
       _notifyNow();
     } catch (_) {
@@ -24,7 +25,7 @@ extension BothyStoreSettings on BothyStore {
     required String baseUrl,
   }) async {
     String? createdId;
-    await _guardAction(() async {
+    final ok = await _guardAction(() async {
       createdId = await _requireClient().createProvider(
         label: label,
         provider: provider,
@@ -34,27 +35,47 @@ extension BothyStoreSettings on BothyStore {
         baseUrl: baseUrl,
       );
     });
-    return createdId;
+    return ok ? createdId : null;
   }
 
-  Future<void> saveProvider({
+  Future<bool> saveProvider({
     required ModelProvider provider,
     required ProviderEndpoint endpoint,
     required String model,
     required String baseUrl,
     String apiKey = '',
-  }) =>
-      _guardAction(
-        () => _requireClient().saveProvider(
-          provider: provider,
-          endpoint: endpoint,
-          model: model,
-          baseUrl: baseUrl,
-          apiKey: apiKey,
-        ),
-      );
+    String? expectedProfileId,
+  }) async {
+    final editor = _state.configEditor;
+    if (expectedProfileId != null &&
+        expectedProfileId.isNotEmpty &&
+        editor.profileId.isNotEmpty &&
+        editor.profileId != expectedProfileId) {
+      _lastActionError =
+          'Active profile changed while editing ($expectedProfileId != ${editor.profileId}).';
+      _notifyNow();
+      return false;
+    }
+    final keyChangedBoundary = editor.provider != provider ||
+        !UrlOrigin.sameOrigin(editor.baseUrl, baseUrl);
+    if (editor.hasApiKey && apiKey.trim().isEmpty && keyChangedBoundary) {
+      _lastActionError =
+          'Cannot retain saved API key across base URL origin or provider change.';
+      _notifyNow();
+      return false;
+    }
+    return _guardAction(
+      () => _requireClient().saveProvider(
+        provider: provider,
+        endpoint: endpoint,
+        model: model,
+        baseUrl: baseUrl,
+        apiKey: apiKey,
+      ),
+    );
+  }
 
-  Future<void> deleteProvider(String profileId) =>
+  Future<bool> deleteProvider(String profileId) =>
       _guardAction(() => _requireClient().deleteProvider(profileId));
 
   Future<List<String>> fetchProviderModels({
@@ -74,14 +95,14 @@ extension BothyStoreSettings on BothyStore {
         baseUrl: baseUrl,
       );
 
-  Future<void> saveProviderModels(List<String> models) => _guardAction(
+  Future<bool> saveProviderModels(List<String> models) => _guardAction(
         () => _requireClient().saveProviderModels(
           editor: _state.configEditor,
           models: models,
         ),
       );
 
-  Future<void> selectModel({
+  Future<bool> selectModel({
     ModelProvider? provider,
     String? profileId,
     bool? manualProfileEnabled,
@@ -98,33 +119,86 @@ extension BothyStoreSettings on BothyStore {
         ),
       );
 
-  Future<List<ModelSettingsView>> readModelSettings(List<String> models) =>
+  Future<List<ModelSettingsView>> readModelSettings(
+    List<String> models, {
+    ProviderEditState? profile,
+  }) =>
       _requireClient().readModelSettings(
-        profile: _state.configEditor,
+        profile: profile ?? _state.configEditor,
         models: models,
       );
 
-  Future<void> saveModelSettings(List<ModelSettingsView> models) =>
+  Future<bool> saveModelSettings(
+    List<ModelSettingsView> models, {
+    ProviderEditState? profile,
+  }) =>
       _guardAction(
         () => _requireClient().saveModelSettings(
-          profile: _state.configEditor,
+          profile: profile ?? _state.configEditor,
           models: models,
         ),
       );
 
-  Future<void> setConfirmationMode(ConfirmationMode mode) => _guardAction(
+  Future<bool> setConfirmationMode(ConfirmationMode mode) => _guardAction(
         () => _requireClient().setRunSettings(confirmationMode: mode),
       );
 
-  Future<void> toggleStream() =>
-      _guardAction(() => _requireClient().setRunSettings(toggleStream: true));
+  /// Drives streaming state toward [desired], serializing in-flight toggles,
+  /// deduplicating rapid taps against the latest desired target, and never
+  /// blindly retrying failed RPCs.
+  Future<bool> setStreamEnabled(bool desired) async {
+    if (_disposed || !_state.connected) return false;
+    _desiredStreamTarget = desired;
+    if (_streamToggleInFlight) return true;
+    if (_state.stream == desired) {
+      _desiredStreamTarget = null;
+      return true;
+    }
 
-  Future<void> setBasicTool(String name, {required bool enabled}) =>
+    final generation = _connectGeneration;
+    _streamToggleInFlight = true;
+    _notifyNow();
+
+    var observedStream = _state.stream;
+    var ok = true;
+    try {
+      while (!_disposed &&
+          generation == _connectGeneration &&
+          _state.connected &&
+          _desiredStreamTarget != null &&
+          observedStream != _desiredStreamTarget) {
+        final targetForStep = _desiredStreamTarget!;
+        final sent = await _guardAction(
+          () => _requireClient().setRunSettings(toggleStream: true),
+        );
+        if (!sent || _disposed || generation != _connectGeneration) {
+          ok = false;
+          _desiredStreamTarget = null;
+          break;
+        }
+        // Server accepted one toggle; update expected state (or take authoritative notification if already arrived).
+        observedStream = _state.stream == targetForStep
+            ? _state.stream
+            : !observedStream;
+      }
+      return ok;
+    } finally {
+      if (generation == _connectGeneration) {
+        _streamToggleInFlight = false;
+        _desiredStreamTarget = null;
+        if (!_disposed) _notifyNow();
+      }
+    }
+  }
+
+  Future<bool> toggleStream() => setStreamEnabled(!_state.stream);
+
+  Future<bool> setBasicTool(String name, {required bool enabled}) =>
       _guardAction(
         () => _requireClient().setBasicTool(name, enabled: enabled),
       );
 
-  Future<void> setAndroidUse({required bool on}) =>
+  Future<bool> setAndroidUse({required bool on}) =>
       _guardAction(() => _requireClient().setAndroidUse(on: on));
 
   Future<void> refreshDeviceStatus() async {
@@ -160,10 +234,11 @@ extension BothyStoreSettings on BothyStore {
 
   Future<void> refreshMcpStatus() async {
     final client = _client;
+    final generation = _connectGeneration;
     if (client == null || !_state.connected) return;
     try {
       final status = await client.readMcpStatus();
-      if (_disposed) return;
+      if (_disposed || generation != _connectGeneration) return;
       _mcpStatus = status;
       _notifyNow();
     } catch (_) {
@@ -174,64 +249,136 @@ extension BothyStoreSettings on BothyStore {
   Future<McpToolsView> listMcpTools(String providerId) =>
       _requireClient().listMcpTools(providerId);
 
-  Future<void> setMcpEnabled(String id, {required bool enabled}) =>
+  Future<bool> setMcpEnabled(String id, {required bool enabled}) =>
       _guardAction(() async {
         await _requireClient().setMcpEnabled(id, enabled: enabled);
         await refreshMcpStatus();
       });
 
-  Future<SaveResult> saveMcpServer(McpServerDraft draft) async {
-    final result = await _requireClient().saveMcpServer(draft);
-    await refreshMcpStatus();
-    return result;
+  Future<SaveResult> saveMcpServer(
+    McpServerDraft draft, {
+    String? previousUrl,
+  }) async {
+    if (draft.id != null && draft.id!.isNotEmpty) {
+      final existingUrl = previousUrl ?? _existingMcpUrl(draft.id!);
+      final originChanged = existingUrl != null &&
+          existingUrl.isNotEmpty &&
+          !UrlOrigin.sameOrigin(existingUrl, draft.url);
+      final hasReplacement = draft.token.trim().isNotEmpty ||
+          draft.headers.trim().isNotEmpty ||
+          draft.query.isNotEmpty;
+      if (originChanged && !draft.clearSecrets && !hasReplacement) {
+        return const SaveResult(
+          error: Finding(
+            code: 'SAVED_KEY_MOVES',
+            args: <String>[
+              'Server URL origin changed. Check "Clear saved credentials" or provide replacement credentials.',
+            ],
+          ),
+        );
+      }
+    }
+    try {
+      final result = await _requireClient().saveMcpServer(draft);
+      if (result.ok) {
+        await refreshMcpStatus();
+      }
+      return result;
+    } catch (error) {
+      final message = _describeError(error);
+      if (!_disposed) {
+        _lastActionError = message;
+        _notifyNow();
+      }
+      return SaveResult(
+        error: Finding(code: 'TEXT', args: <String>[message]),
+      );
+    }
   }
 
-  Future<void> deleteMcpServer(String id) => _guardAction(() async {
+  String? _existingMcpUrl(String id) {
+    for (final provider in _state.mcpProviders) {
+      if (provider.id == id && provider.server != null) {
+        return provider.server!.url;
+      }
+    }
+    return null;
+  }
+
+  Future<bool> deleteMcpServer(String id) => _guardAction(() async {
         await _requireClient().deleteMcpServer(id);
         await refreshMcpStatus();
       });
 
-  Future<void> setSkillEnabled(String id, {required bool enabled}) =>
+  Future<bool> setSkillEnabled(String id, {required bool enabled}) =>
       _guardAction(() => _requireClient().setSkillEnabled(id, enabled: enabled));
 
-  Future<void> setMemoryEnabled({required bool on}) =>
+  Future<bool> setMemoryEnabled({required bool on}) =>
       _guardAction(() => _requireClient().setMemoryEnabled(on: on));
 
   Future<MemoryWriteResult> writeMemory({
     required MemoryCategory category,
     required String content,
     String? id,
-  }) =>
-      _requireClient().writeMemory(category: category, content: content, id: id);
+  }) async {
+    try {
+      return await _requireClient().writeMemory(
+        category: category,
+        content: content,
+        id: id,
+      );
+    } catch (error) {
+      final message = _describeError(error);
+      if (!_disposed) {
+        _lastActionError = message;
+        _notifyNow();
+      }
+      return MemoryWriteResult(
+        saved: false,
+        refusal: Finding(code: 'TEXT', args: <String>[message]),
+      );
+    }
+  }
 
-  Future<void> deleteMemory(String id) =>
+  Future<bool> deleteMemory(String id) =>
       _guardAction(() => _requireClient().deleteMemory(id));
 
-  Future<bool> clearMemory() => _requireClient().clearMemory();
+  Future<bool> clearMemory() async {
+    var done = false;
+    final ok = await _guardAction(() async {
+      done = await _requireClient().clearMemory();
+    });
+    return ok && done;
+  }
 
-  Future<void> refreshUsage() async {
+  Future<bool> refreshUsage() async {
     final client = _client;
-    if (client == null || !_state.connected) return;
-    await _guardAction(() async {
+    final generation = _connectGeneration;
+    if (client == null || !_state.connected) return false;
+    return _guardAction(() async {
       final data = await client.readUsage();
-      if (_disposed) return;
+      if (_disposed || generation != _connectGeneration) return;
       _usageData = data;
       _notifyNow();
     });
   }
 
   Future<bool> clearData({bool includeMemory = false}) async {
-    final cleared = await _requireClient().clearData(
-      also: includeMemory ? const <String>['memory'] : const <String>[],
-    );
-    if (cleared) {
-      _pageCache.clear();
-      _pictureCache.clear();
-    }
-    return cleared;
+    var cleared = false;
+    final ok = await _guardAction(() async {
+      cleared = await _requireClient().clearData(
+        also: includeMemory ? const <String>['memory'] : const <String>[],
+      );
+      if (cleared) {
+        _pageCache.clear();
+        _pictureCache.clear();
+      }
+    });
+    return ok && cleared;
   }
 
   Future<String?> loadPageHtml(String reference) async {
+    final generation = _connectGeneration;
     final cached = _pageCache.remove(reference);
     if (cached != null) {
       _pageCache[reference] = cached;
@@ -241,6 +388,7 @@ extension BothyStoreSettings on BothyStore {
     if (client == null || !_state.connected) return null;
     try {
       final result = await client.readPage(reference);
+      if (_disposed || generation != _connectGeneration) return null;
       final html = result.html;
       if (html != null && html.isNotEmpty) {
         _putLru(_pageCache, reference, html);
@@ -252,6 +400,7 @@ extension BothyStoreSettings on BothyStore {
   }
 
   Future<Uint8List?> loadPictureBytes(String reference) async {
+    final generation = _connectGeneration;
     final cached = _pictureCache.remove(reference);
     if (cached != null) {
       _pictureCache[reference] = cached;
@@ -261,6 +410,7 @@ extension BothyStoreSettings on BothyStore {
     if (client == null || !_state.connected) return null;
     try {
       final result = await client.readPicture(reference);
+      if (_disposed || generation != _connectGeneration) return null;
       final raw = result.base64;
       if (raw == null || raw.isEmpty) return null;
       final bytes = base64Decode(raw);

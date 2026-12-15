@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StringCodec
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -43,8 +44,18 @@ internal interface ProtocolFramePort {
 /** Injectable control-channel port wrapping Flutter's [MethodChannel]. */
 internal interface ProtocolControlPort {
     fun setMethodCallHandler(
-        handler: ((method: String, onSuccess: (Any?) -> Unit, onError: (String, String) -> Unit, onNotImplemented: () -> Unit) -> Unit)?,
+        handler: (
+            (
+                method: String,
+                arguments: Any?,
+                onSuccess: (Any?) -> Unit,
+                onError: (String, String) -> Unit,
+                onNotImplemented: () -> Unit,
+            ) -> Unit
+        )?,
     )
+
+    fun invokeMethod(method: String, arguments: Any?)
 }
 
 /**
@@ -53,7 +64,7 @@ internal interface ProtocolControlPort {
  * opened via [BothyMobileServer.connect].
  *
  * Enforces strict `"ok"` ACKs, explicit per-frame permit accounting, generation-isolated
- * reconnects, and main-thread channel registration/teardown.
+ * reconnects/disconnects, unsolicited `onDisconnected` notifications, and main-thread lifecycle.
  */
 class MobileChannelBridge internal constructor(
     private val protocolPort: ProtocolFramePort,
@@ -82,6 +93,12 @@ class MobileChannelBridge internal constructor(
     private val generation = AtomicLong(0L)
     private val detached = AtomicBoolean(false)
     private var activeConnection: ActiveConnection? = null
+    @Volatile
+    private var lastClosedSettledCount: Int = 0
+    @Volatile
+    private var lastClosedUnsettledCount: Int = 0
+    @Volatile
+    private var lastClosedAvailablePermits: Int = maxInFlightFrames
 
     init {
         mainThreadRunner {
@@ -125,15 +142,22 @@ class MobileChannelBridge internal constructor(
         activeConnection?.inFlight?.size ?: 0
     }
 
+    internal fun lastClosedSettledCountForTest(): Int = lastClosedSettledCount
+
+    internal fun lastClosedUnsettledCountForTest(): Int = lastClosedUnsettledCount
+
+    internal fun lastClosedAvailablePermitsForTest(): Int = lastClosedAvailablePermits
+
     private fun handleControlCall(
         method: String,
+        arguments: Any?,
         onSuccess: (Any?) -> Unit,
         onError: (String, String) -> Unit,
         onNotImplemented: () -> Unit,
     ) {
         when (method) {
             METHOD_CONNECT -> handleConnect(onSuccess, onError)
-            METHOD_DISCONNECT -> handleDisconnect(onSuccess)
+            METHOD_DISCONNECT -> handleDisconnect(extractGeneration(arguments), onSuccess)
             else -> onNotImplemented()
         }
     }
@@ -189,23 +213,31 @@ class MobileChannelBridge internal constructor(
             if (detached.get()) {
                 onError(ERROR_DETACHED, "Protocol bridge detached during connect.")
             } else {
-                onSuccess(false)
+                onError(ERROR_SUPERSEDED, "Connect superseded by a newer generation.")
             }
             return
         }
         created.scope.launch { runOutboundWriter(created) }
         created.scope.launch { runInboundReader(created) }
-        onSuccess(true)
+        onSuccess(expectedGeneration)
     }
 
-    private fun handleDisconnect(onSuccess: (Any?) -> Unit) {
+    private fun handleDisconnect(requestedGeneration: Long?, onSuccess: (Any?) -> Unit) {
         val previous = synchronized(stateLock) {
+            val current = activeConnection
+            if (requestedGeneration != null && (current == null || current.generation != requestedGeneration)) {
+                return@synchronized null
+            }
+            if (current == null) return@synchronized null
             generation.incrementAndGet()
-            activeConnection.also { activeConnection = null }
+            activeConnection = null
+            current
         }
-        if (previous != null) {
-            teardownConnection(previous, "client requested disconnect")
+        if (previous == null) {
+            onSuccess(requestedGeneration == null)
+            return
         }
+        teardownConnection(previous, "client requested disconnect")
         onSuccess(true)
     }
 
@@ -246,6 +278,7 @@ class MobileChannelBridge internal constructor(
     }
 
     private suspend fun runInboundReader(conn: ActiveConnection) {
+        var closeReason = "server stream closed"
         try {
             while (!conn.closed.get() && !detached.get()) {
                 val frame = conn.serverConnection.receive() ?: break
@@ -254,9 +287,10 @@ class MobileChannelBridge internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            closeReason = "inbound reader failed"
             warnLog("Inbound protocol reader stopped (gen=${conn.generation}): ${error.message}")
         } finally {
-            closeConnection(conn.generation, "inbound reader ended")
+            closeConnection(conn.generation, closeReason)
         }
     }
 
@@ -268,6 +302,7 @@ class MobileChannelBridge internal constructor(
             return false
         }
         val token = DeliveryToken(conn)
+        conn.createdTokens.incrementAndGet()
         conn.inFlight.add(token)
         if (conn.closed.get() || detached.get() || generation.get() != conn.generation) {
             token.settle()
@@ -324,17 +359,40 @@ class MobileChannelBridge internal constructor(
             activeConnection = null
             current
         }
-        teardownConnection(toClose, reason)
+        if (teardownConnection(toClose, reason)) {
+            notifyDisconnected(expectedGeneration, reason)
+        }
     }
 
-    private fun teardownConnection(conn: ActiveConnection, reason: String) {
-        if (!conn.closed.compareAndSet(false, true)) return
+    private fun teardownConnection(conn: ActiveConnection, reason: String): Boolean {
+        if (!conn.closed.compareAndSet(false, true)) return false
         debugLog("Closing protocol connection gen=${conn.generation}: $reason")
         conn.outbound.close()
         val pending = synchronized(conn.inFlight) { conn.inFlight.toList() }
         pending.forEach { it.settle() }
         runCatching { conn.serverConnection.close() }
         conn.scope.cancel()
+        val settled = conn.settledTokens.get()
+        lastClosedSettledCount = settled
+        lastClosedUnsettledCount = (conn.createdTokens.get() - settled).coerceAtLeast(0)
+        lastClosedAvailablePermits = conn.deliveryWindow.availablePermits
+        return true
+    }
+
+    private fun notifyDisconnected(closedGeneration: Long, reason: String) {
+        if (detached.get()) return
+        mainThreadRunner {
+            if (!detached.get()) {
+                runCatching {
+                    controlPort.invokeMethod(
+                        METHOD_ON_DISCONNECTED,
+                        mapOf("generation" to closedGeneration, "reason" to reason),
+                    )
+                }.onFailure { error ->
+                    debugLog("Failed to notify Dart of disconnect (gen=$closedGeneration): ${error.message}")
+                }
+            }
+        }
     }
 
     private inner class ActiveConnection(
@@ -346,6 +404,8 @@ class MobileChannelBridge internal constructor(
         val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
         val closed = AtomicBoolean(false)
         val inFlight: MutableSet<DeliveryToken> = Collections.synchronizedSet(HashSet())
+        val createdTokens = AtomicInteger(0)
+        val settledTokens = AtomicInteger(0)
     }
 
     private inner class DeliveryToken(
@@ -359,6 +419,7 @@ class MobileChannelBridge internal constructor(
             if (!settled.compareAndSet(false, true)) return false
             timeoutJob?.cancel()
             conn.inFlight.remove(this)
+            conn.settledTokens.incrementAndGet()
             conn.deliveryWindow.release()
             return true
         }
@@ -369,15 +430,23 @@ class MobileChannelBridge internal constructor(
         const val CONTROL_CHANNEL_NAME = "cc.noharry.bothy.mobile/protocol_control"
         const val METHOD_CONNECT = "connect"
         const val METHOD_DISCONNECT = "disconnect"
+        const val METHOD_ON_DISCONNECTED = "onDisconnected"
         private const val ACK_OK = "ok"
         private const val ERROR_PREFIX = "error:"
         private const val ERROR_DETACHED = "DETACHED"
         private const val ERROR_CONNECT_FAILED = "CONNECT_FAILED"
+        private const val ERROR_SUPERSEDED = "SUPERSEDED"
         private const val TAG = "MobileChannelBridge"
         private const val OUTBOUND_CAPACITY = 256
         private const val MAX_IN_FLIGHT_FRAMES = 64
         private const val ACK_TIMEOUT_MS = 15_000L
     }
+}
+
+private fun extractGeneration(arguments: Any?): Long? = when (arguments) {
+    is Number -> arguments.toLong()
+    is Map<*, *> -> (arguments["generation"] as? Number)?.toLong()
+    else -> null
 }
 
 private fun connectMobileServer(appContext: Context): MobileServerConnection {
@@ -418,7 +487,15 @@ private class FlutterProtocolControlPort(
     private val channel: MethodChannel,
 ) : ProtocolControlPort {
     override fun setMethodCallHandler(
-        handler: ((method: String, onSuccess: (Any?) -> Unit, onError: (String, String) -> Unit, onNotImplemented: () -> Unit) -> Unit)?,
+        handler: (
+            (
+                method: String,
+                arguments: Any?,
+                onSuccess: (Any?) -> Unit,
+                onError: (String, String) -> Unit,
+                onNotImplemented: () -> Unit,
+            ) -> Unit
+        )?,
     ) {
         if (handler == null) {
             channel.setMethodCallHandler(null)
@@ -426,11 +503,16 @@ private class FlutterProtocolControlPort(
             channel.setMethodCallHandler { call, result ->
                 handler(
                     call.method,
+                    call.arguments,
                     result::success,
                     { code, message -> result.error(code, message, null) },
                     result::notImplemented,
                 )
             }
         }
+    }
+
+    override fun invokeMethod(method: String, arguments: Any?) {
+        channel.invokeMethod(method, arguments)
     }
 }

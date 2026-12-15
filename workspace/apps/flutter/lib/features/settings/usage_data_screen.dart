@@ -38,6 +38,7 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
         var total = const ModelUsage();
         double totalCostUsd = 0;
         var hasCost = false;
+        var hasUnpricedModels = false;
 
         final sortedDays = data.days.keys.toList()
           ..sort((String a, String b) => b.compareTo(a));
@@ -54,6 +55,8 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
           if (usd != null) {
             hasCost = true;
             totalCostUsd += usd;
+          } else if (entry.value.totalTokens > 0) {
+            hasUnpricedModels = true;
           }
         }
 
@@ -83,29 +86,46 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Wrap(
-                    spacing: 16,
-                    runSpacing: 14,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _MetricTile(
-                        label: strings.totalTokensLabel,
-                        value: _formatInt(total.totalTokens),
+                      Wrap(
+                        spacing: 16,
+                        runSpacing: 14,
+                        children: [
+                          _MetricTile(
+                            label: strings.totalTokensLabel,
+                            value: _formatInt(total.totalTokens),
+                          ),
+                          _MetricTile(
+                            label: strings.totalRequestsLabel,
+                            value: _formatInt(total.requests),
+                          ),
+                          _MetricTile(
+                            label: strings.cacheHitLabel,
+                            value: total.cacheHitPercent != null
+                                ? '${total.cacheHitPercent}%'
+                                : '—',
+                          ),
+                          if (hasCost)
+                            _MetricTile(
+                              label: hasUnpricedModels
+                                  ? strings.estimatedCostPartialLabel
+                                  : strings.estimatedCostLabel,
+                              value: '\$${totalCostUsd.toStringAsFixed(3)}',
+                            ),
+                        ],
                       ),
-                      _MetricTile(
-                        label: strings.totalRequestsLabel,
-                        value: _formatInt(total.requests),
-                      ),
-                      _MetricTile(
-                        label: strings.cacheHitLabel,
-                        value: total.cacheHitPercent != null
-                            ? '${total.cacheHitPercent}%'
-                            : '—',
-                      ),
-                      if (hasCost)
-                        _MetricTile(
-                          label: strings.estimatedCostLabel,
-                          value: '\$${totalCostUsd.toStringAsFixed(3)}',
+                      if (hasCost && hasUnpricedModels) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          strings.estimatedCostPartialNote,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(color: colors.muted),
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -246,10 +266,19 @@ class _UsageDataScreenState extends State<UsageDataScreen> {
     );
     if (confirmed == true) {
       final cleared = await widget.store.clearData(includeMemory: includeMemory);
-      if (cleared && context.mounted) {
+      if (!context.mounted) return;
+      if (cleared) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(strings.clearDataSuccess)),
         );
+      } else {
+        final err = widget.store.lastActionError;
+        if (err != null) {
+          widget.store.clearActionError();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(err)),
+          );
+        }
       }
     }
   }

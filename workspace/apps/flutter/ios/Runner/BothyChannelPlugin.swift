@@ -4,8 +4,9 @@ import Foundation
 /// Phase 0 iOS stub plugin for the Bothy Mobile protocol, protocol_control, and device channels.
 ///
 /// Embedded iOS runtime support arrives with the Phase 3 KMP backend; until then, JSON-RPC requests
-/// receive a structured `-32003` error (`IOS_RUNTIME_PENDING`, non-retryable) and `getDeviceStatus`
-/// reports iOS capability flags.
+/// receive a structured `-32003` error (`IOS_RUNTIME_PENDING`, non-retryable), `protocol_control`
+/// returns monotonically increasing connection generations matching Android's contract, and
+/// `getDeviceStatus` reports iOS capability flags.
 public final class BothyChannelPlugin: NSObject, FlutterPlugin {
   private static let protocolChannelName = "cc.noharry.bothy.mobile/protocol"
   private static let protocolControlChannelName = "cc.noharry.bothy.mobile/protocol_control"
@@ -18,6 +19,8 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
 
   private let protocolChannel: FlutterBasicMessageChannel
   private let protocolControlChannel: FlutterMethodChannel
+  private var generationCounter: Int = 0
+  private var activeGeneration: Int?
 
   private init(
     protocolChannel: FlutterBasicMessageChannel,
@@ -48,13 +51,12 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
       protocolControlChannel: protocolControlChannel
     )
     registrar.addMethodCallDelegate(instance, channel: deviceChannel)
-    protocolControlChannel.setMethodCallHandler { call, result in
-      switch call.method {
-      case "connect", "disconnect":
-        result(true)
-      default:
-        result(FlutterMethodNotImplemented)
+    protocolControlChannel.setMethodCallHandler { [weak instance] call, result in
+      guard let instance else {
+        result(FlutterError(code: "DETACHED", message: "Plugin detached.", details: nil))
+        return
       }
+      instance.handleControlCall(call, result: result)
     }
     protocolChannel.setMessageHandler { [weak instance] message, reply in
       guard
@@ -80,6 +82,35 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  private func handleControlCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "connect":
+      generationCounter += 1
+      activeGeneration = generationCounter
+      result(generationCounter)
+    case "disconnect":
+      let requestedGen = Self.extractGeneration(call.arguments)
+      if let requestedGen, requestedGen != activeGeneration {
+        result(false)
+        return
+      }
+      activeGeneration = nil
+      result(true)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private static func extractGeneration(_ arguments: Any?) -> Int? {
+    if let number = arguments as? NSNumber {
+      return number.intValue
+    }
+    if let map = arguments as? [String: Any], let number = map["generation"] as? NSNumber {
+      return number.intValue
+    }
+    return nil
   }
 
   private func handleProtocolFrame(_ frame: String) {

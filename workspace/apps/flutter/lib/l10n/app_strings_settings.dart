@@ -28,6 +28,27 @@ extension AppStringsSettings on AppStrings {
   String get baseUrl => _t('接口地址 (Base URL)', 'Base URL');
   String get apiKey => _t('API Key', 'API Key');
   String get apiKeyBlankKeepsSaved => _t('留空则保留已保存密钥', 'Leave blank to keep saved key');
+  String get providerOriginKeyRequired => _t(
+        '接口地址来源或协议类型已变更，请重新输入新的 API Key。',
+        'Base URL origin or provider changed. Enter a new API key.',
+      );
+  String get providerProfileChangedError => _t(
+        '当前激活的配置在编辑期间已切换，请关闭后重新打开目标配置。',
+        'Active profile changed while editing. Close and reopen the target profile.',
+      );
+  String get providerRequiredFieldsError => _t(
+        '请填写有效的接口地址和模型名称。',
+        'Enter a valid Base URL and model name.',
+      );
+  String get contextWindowInvalidError => _t(
+        '上下文窗口必须是正整数（留空则使用默认值）。',
+        'Context window must be a positive whole number (or blank for default).',
+      );
+  String get allowAllConfirmTitle => _t('确认开启「全部放行」？', 'Enable "Allow all"?');
+  String get allowAllConfirmBody => _t(
+        '开启后，本会话内的常规工具调用将不再逐次弹窗确认（敏感高风险操作仍会强制询问）。请仅在可信环境中使用。',
+        'Normal tool calls in this session will run without per-call prompts (sensitive actions still ask). Use only in trusted environments.',
+      );
   String get apiKeySavedBadge => _t('已保存密钥', 'Key saved');
   String get apiKeyMissingBadge => _t('未设密钥', 'No key');
   String get modelId => _t('模型名称', 'Model');
@@ -82,6 +103,27 @@ extension AppStringsSettings on AppStrings {
   String get mcpUrl => _t('服务地址 (URL)', 'Server URL');
   String get mcpToken => _t('Bearer Token（选填）', 'Bearer Token (optional)');
   String get mcpHeaders => _t('请求头（每行 Key: Value）', 'Headers (Key: Value per line)');
+  String get mcpClearSecretsLabel => _t('清除已保存凭据', 'Clear saved credentials');
+  String get mcpClearSecretsHint => _t(
+        '勾选后将清除原保存的 Token、请求头和查询凭据',
+        'Check to clear saved token, headers, and query credentials',
+      );
+  String get mcpOriginSecretsRequired => _t(
+        '服务地址域名已变更。请勾选「清除已保存凭据」或填写新的认证凭据。',
+        'Server URL origin changed. Check "Clear saved credentials" or provide replacement credentials.',
+      );
+  String get mcpRequiredFieldsError => _t(
+        '请填写服务名称和有效的服务地址。',
+        'Enter a server label and valid server URL.',
+      );
+  String get mcpSavedTokenHint => _t(
+        '已保存 Token（同源编辑留空可保留）',
+        'Saved token kept on same-origin edit',
+      );
+  String mcpSavedHeadersHint(int count) => _t(
+        '已保存 $count 个请求头（同源编辑留空可保留）',
+        '$count saved headers kept on same-origin edit',
+      );
   String get inspectTools => _t('查看工具', 'Inspect Tools');
   String get noMcpServers => _t('尚未添加外部 HTTP MCP 服务', 'No custom HTTP MCP servers');
   String get noSkills => _t('当前无可用技能', 'No runtime skills available');
@@ -117,6 +159,11 @@ extension AppStringsSettings on AppStrings {
   String get totalRequestsLabel => _t('请求次数', 'Requests');
   String get cacheHitLabel => _t('缓存命中率', 'Cache Hit');
   String get estimatedCostLabel => _t('估算费用', 'Est. Cost');
+  String get estimatedCostPartialLabel => _t('估算费用（部分）', 'Est. Cost (partial)');
+  String get estimatedCostPartialNote => _t(
+        '部分已使用模型缺少价格信息，估算费用仅覆盖已定价模型。',
+        'Some models lack pricing data; estimate covers priced models only.',
+      );
   String get usageByModelSection => _t('按模型统计', 'By Model');
   String get usageByDaySection => _t('按日期统计', 'By Day');
   String get noUsageYet => _t('暂无用量记录', 'No usage recorded yet');

@@ -1,11 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/settings_models.dart';
 import '../../state/bothy_store.dart';
 
-/// Dialog for creating a new provider profile or editing the active one.
-/// API keys are strictly write-only: leaving the field blank when editing keeps the saved key.
+/// Dialog for creating a new provider profile or editing the opened profile.
+///
+/// Bound explicitly to the `profileId` opened in edit mode. API keys are strictly
+/// write-only: same-origin, same-provider edits keep the saved key when left blank,
+/// while changing the URL origin (`scheme + host + effectivePort`) or provider type
+/// requires entering a fresh non-empty API key.
 class ProviderEditorDialog extends StatefulWidget {
   const ProviderEditorDialog({
     super.key,
@@ -28,18 +33,29 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
   late final TextEditingController _apiKeyController;
   late final TextEditingController _modelController;
 
+  late final String _openedProfileId;
+  late final ModelProvider _openedProvider;
+  late final String _openedBaseUrl;
+  late final bool _openedHasApiKey;
+
   late ModelProvider _provider;
   late ProviderEndpoint _endpoint;
   List<String> _fetchedModels = const <String>[];
   bool _fetching = false;
   bool _saving = false;
   String? _statusMessage;
+  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
     final editor = widget.store.state.configEditor;
     final preset = widget.servicePreset;
+
+    _openedProfileId = widget.isCreate ? '' : editor.profileId;
+    _openedProvider = editor.provider;
+    _openedBaseUrl = editor.baseUrl;
+    _openedHasApiKey = !widget.isCreate && editor.hasApiKey;
 
     if (preset != null) {
       final firstEp = preset.endpoints.firstOrNull;
@@ -70,10 +86,14 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
       _modelController = TextEditingController(text: editor.model);
       _fetchedModels = List<String>.from(editor.modelOptions);
     }
+    _baseUrlController.addListener(_onInputChanged);
+    _apiKeyController.addListener(_onInputChanged);
   }
 
   @override
   void dispose() {
+    _baseUrlController.removeListener(_onInputChanged);
+    _apiKeyController.removeListener(_onInputChanged);
     _labelController.dispose();
     _baseUrlController.dispose();
     _apiKeyController.dispose();
@@ -81,17 +101,33 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
     super.dispose();
   }
 
+  void _onInputChanged() {
+    if (!mounted) return;
+    setState(() => _errorMessage = null);
+  }
+
+  bool get _requiresFreshApiKey {
+    if (widget.isCreate || !_openedHasApiKey) return false;
+    final providerChanged = _provider != _openedProvider;
+    final originChanged =
+        !UrlOrigin.sameOrigin(_openedBaseUrl, _baseUrlController.text);
+    return providerChanged || originChanged;
+  }
+
   Future<void> _fetchModels() async {
+    final strings = AppStrings.of(context);
+    if (_requiresFreshApiKey && _apiKeyController.text.trim().isEmpty) {
+      setState(() => _errorMessage = strings.providerOriginKeyRequired);
+      return;
+    }
     setState(() {
       _fetching = true;
       _statusMessage = null;
+      _errorMessage = null;
     });
     try {
-      final profileId = widget.isCreate
-          ? ''
-          : widget.store.state.configEditor.profileId;
       final models = await widget.store.fetchProviderModels(
-        profileId: profileId,
+        profileId: _openedProfileId,
         provider: _provider,
         endpoint: _endpoint,
         apiKey: _apiKeyController.text.trim(),
@@ -115,14 +151,33 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
   }
 
   Future<void> _save() async {
+    final strings = AppStrings.of(context);
     final model = _modelController.text.trim();
     final baseUrl = _baseUrlController.text.trim();
     final apiKey = _apiKeyController.text.trim();
     final label = _labelController.text.trim();
-    if (baseUrl.isEmpty || model.isEmpty) return;
 
-    setState(() => _saving = true);
+    if (baseUrl.isEmpty || model.isEmpty || UrlOrigin.normalize(baseUrl) == null) {
+      setState(() => _errorMessage = strings.providerRequiredFieldsError);
+      return;
+    }
+    if (_requiresFreshApiKey && apiKey.isEmpty) {
+      setState(() => _errorMessage = strings.providerOriginKeyRequired);
+      return;
+    }
+    if (!widget.isCreate &&
+        _openedProfileId.isNotEmpty &&
+        widget.store.state.configEditor.profileId != _openedProfileId) {
+      setState(() => _errorMessage = strings.providerProfileChangedError);
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _errorMessage = null;
+    });
     try {
+      bool ok;
       if (widget.isCreate) {
         final created = await widget.store.createProvider(
           label: label.isEmpty ? _provider.label : label,
@@ -132,20 +187,28 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
           model: model,
           baseUrl: baseUrl,
         );
-        if (created != null && created.isNotEmpty) {
+        ok = created != null && created.isNotEmpty;
+        if (ok) {
           await widget.store.selectModel(profileId: created);
         }
       } else {
-        await widget.store.saveProvider(
+        ok = await widget.store.saveProvider(
           provider: _provider,
           endpoint: _endpoint,
           model: model,
           baseUrl: baseUrl,
           apiKey: apiKey,
+          expectedProfileId: _openedProfileId,
         );
       }
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      if (ok) {
+        Navigator.of(context).pop(true);
+      } else {
+        final err = widget.store.lastActionError;
+        if (err != null) widget.store.clearActionError();
+        setState(() => _errorMessage = err ?? strings.connectionFailed);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -153,9 +216,10 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
     final endpoints = ProviderEndpoint.optionsFor(_provider);
-    final hasSavedKey = !widget.isCreate && widget.store.state.configEditor.hasApiKey;
+    final requiresFreshKey = _requiresFreshApiKey;
 
     return AlertDialog(
       title: Text(
@@ -191,6 +255,7 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
                   setState(() {
                     _provider = next;
                     _endpoint = ProviderEndpoint.defaultFor(next);
+                    _errorMessage = null;
                   });
                 },
               ),
@@ -224,9 +289,12 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
                 obscureText: true,
                 decoration: InputDecoration(
                   labelText: strings.apiKey,
-                  helperText: hasSavedKey
-                      ? strings.apiKeyBlankKeepsSaved
-                      : widget.servicePreset?.keyHint,
+                  helperText: requiresFreshKey
+                      ? strings.providerOriginKeyRequired
+                      : (_openedHasApiKey
+                          ? strings.apiKeyBlankKeepsSaved
+                          : widget.servicePreset?.keyHint),
+                  helperMaxLines: 2,
                 ),
               ),
               const SizedBox(height: 12),
@@ -234,6 +302,16 @@ class _ProviderEditorDialogState extends State<ProviderEditorDialog> {
                 controller: _modelController,
                 decoration: InputDecoration(labelText: strings.modelId),
               ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _errorMessage!,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: colors.danger),
+                ),
+              ],
               const SizedBox(height: 10),
               Row(
                 children: [
@@ -308,16 +386,20 @@ class ModelParametersSheet extends StatefulWidget {
 }
 
 class _ModelParametersSheetState extends State<ModelParametersSheet> {
+  late final ProviderEditState _openedProfile;
   List<ModelSettingsView> _rows = const <ModelSettingsView>[];
   final Map<String, TextEditingController> _windowControllers =
       <String, TextEditingController>{};
+  final Map<String, String?> _windowErrors = <String, String?>{};
   bool _loading = true;
   bool _saving = false;
   String? _error;
+  String? _saveError;
 
   @override
   void initState() {
     super.initState();
+    _openedProfile = widget.store.state.configEditor;
     _load();
   }
 
@@ -330,17 +412,19 @@ class _ModelParametersSheetState extends State<ModelParametersSheet> {
   }
 
   Future<void> _load() async {
-    final editor = widget.store.state.configEditor;
     final models = <String>{
-      if (editor.model.isNotEmpty) editor.model,
-      ...editor.modelOptions,
+      if (_openedProfile.model.isNotEmpty) _openedProfile.model,
+      ..._openedProfile.modelOptions,
     }.toList();
     if (models.isEmpty) {
       setState(() => _loading = false);
       return;
     }
     try {
-      final fetched = await widget.store.readModelSettings(models);
+      final fetched = await widget.store.readModelSettings(
+        models,
+        profile: _openedProfile,
+      );
       if (!mounted) return;
       for (final row in fetched) {
         _windowControllers[row.model] = TextEditingController(
@@ -361,19 +445,52 @@ class _ModelParametersSheetState extends State<ModelParametersSheet> {
   }
 
   Future<void> _save() async {
-    setState(() => _saving = true);
+    final strings = AppStrings.of(context);
+    final nextErrors = <String, String?>{};
+    final updated = <ModelSettingsView>[];
+
+    for (final row in _rows) {
+      final text = _windowControllers[row.model]?.text.trim() ?? '';
+      if (text.isEmpty) {
+        updated.add(row.copyWith(clearWindowOverride: true));
+      } else {
+        final parsed = int.tryParse(text);
+        if (parsed == null || parsed <= 0) {
+          nextErrors[row.model] = strings.contextWindowInvalidError;
+        } else {
+          updated.add(row.copyWith(windowOverride: parsed));
+        }
+      }
+    }
+
+    if (nextErrors.isNotEmpty) {
+      setState(() {
+        _windowErrors
+          ..clear()
+          ..addAll(nextErrors);
+        _saveError = strings.contextWindowInvalidError;
+      });
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _windowErrors.clear();
+      _saveError = null;
+    });
     try {
-      final updated = _rows.map((ModelSettingsView row) {
-        final text = _windowControllers[row.model]?.text.trim() ?? '';
-        final parsed = text.isEmpty ? null : int.tryParse(text);
-        return row.copyWith(
-          windowOverride: parsed,
-          clearWindowOverride: parsed == null,
-        );
-      }).toList();
-      await widget.store.saveModelSettings(updated);
+      final ok = await widget.store.saveModelSettings(
+        updated,
+        profile: _openedProfile,
+      );
       if (!mounted) return;
-      Navigator.of(context).pop();
+      if (ok) {
+        Navigator.of(context).pop();
+      } else {
+        final err = widget.store.lastActionError;
+        if (err != null) widget.store.clearActionError();
+        setState(() => _saveError = err ?? strings.connectionFailed);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -381,6 +498,7 @@ class _ModelParametersSheetState extends State<ModelParametersSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = BothyColors.of(context);
     final strings = AppStrings.of(context);
     return SafeArea(
       child: Padding(
@@ -429,6 +547,7 @@ class _ModelParametersSheetState extends State<ModelParametersSheet> {
                                     hintText: row.defaultWindow > 0
                                         ? '${row.defaultWindow}'
                                         : strings.contextWindowHint,
+                                    errorText: _windowErrors[row.model],
                                   ),
                                 ),
                                 SwitchListTile(
@@ -437,7 +556,8 @@ class _ModelParametersSheetState extends State<ModelParametersSheet> {
                                   value: row.imageInput,
                                   onChanged: (bool on) {
                                     setState(() {
-                                      final next = List<ModelSettingsView>.from(_rows);
+                                      final next =
+                                          List<ModelSettingsView>.from(_rows);
                                       next[index] = row.copyWith(imageInput: on);
                                       _rows = next;
                                     });
@@ -448,6 +568,16 @@ class _ModelParametersSheetState extends State<ModelParametersSheet> {
                           },
                         ),
                       ),
+                      if (_saveError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _saveError!,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(color: colors.danger),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       FilledButton(
                         onPressed: _saving ? null : _save,

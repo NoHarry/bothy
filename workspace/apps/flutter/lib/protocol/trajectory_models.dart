@@ -166,6 +166,11 @@ class TrajectorySnapshot {
   List<UserQuestion> userQuestions() {
     final result = <UserQuestion>[];
     for (final group in runGroups) {
+      if (sessionId.isNotEmpty &&
+          group.sessionId.isNotEmpty &&
+          group.sessionId != sessionId) {
+        continue;
+      }
       final byId = <String, UserQuestion>{};
       final sorted = List<TrajectoryRecord>.from(group.records)
         ..sort((TrajectoryRecord a, TrajectoryRecord b) {

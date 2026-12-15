@@ -23,8 +23,8 @@ class ChatComposer extends StatefulWidget {
   final RunActivity activity;
   final String activityTool;
   final ContextUsage contextUsage;
-  final Future<void> Function(String text) onSend;
-  final Future<void> Function(String text) onSteer;
+  final Future<bool> Function(String text) onSend;
+  final Future<bool> Function(String text) onSteer;
   final Future<void> Function() onInterrupt;
 
   @override
@@ -34,6 +34,7 @@ class ChatComposer extends StatefulWidget {
 class _ChatComposerState extends State<ChatComposer> {
   final TextEditingController _controller = TextEditingController();
   bool _hasText = false;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -57,12 +58,17 @@ class _ChatComposerState extends State<ChatComposer> {
 
   Future<void> _submit() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || !widget.connected) return;
-    _controller.clear();
-    if (widget.isRunning) {
-      await widget.onSteer(text);
-    } else {
-      await widget.onSend(text);
+    if (text.isEmpty || !widget.connected || _submitting) return;
+    setState(() => _submitting = true);
+    try {
+      final ok = widget.isRunning
+          ? await widget.onSteer(text)
+          : await widget.onSend(text);
+      if (ok && mounted && _controller.text.trim() == text) {
+        _controller.clear();
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -156,7 +162,7 @@ class _ChatComposerState extends State<ChatComposer> {
               const SizedBox(width: 8),
               if (widget.isRunning && _hasText)
                 IconButton.filled(
-                  onPressed: widget.connected ? _submit : null,
+                  onPressed: widget.connected && !_submitting ? _submit : null,
                   tooltip: strings.steer,
                   style: IconButton.styleFrom(
                     backgroundColor: colors.activity,
@@ -180,7 +186,8 @@ class _ChatComposerState extends State<ChatComposer> {
                 )
               else
                 IconButton.filled(
-                  onPressed: widget.connected && _hasText ? _submit : null,
+                  onPressed:
+                      widget.connected && _hasText && !_submitting ? _submit : null,
                   tooltip: strings.send,
                   icon: const Icon(Icons.arrow_upward_rounded),
                 ),

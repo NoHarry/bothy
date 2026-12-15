@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/bothy_theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../protocol/interaction_models.dart';
-import '../../protocol/models.dart';
 import '../../state/app_preferences.dart';
 import '../../state/bothy_state.dart';
 import '../../state/bothy_store.dart';
@@ -20,7 +19,8 @@ import 'saved_picture_card.dart';
 import 'transcript_item_widgets.dart';
 
 /// Main Stitch phone chat shell with thread drawer, quick model switcher,
-/// streaming transcript, scroll-preserving paging, offers/questions, and safe approval/elicitation modals.
+/// streaming transcript, scroll-preserving paging, offers/questions, and
+/// serialized safe approval/elicitation modals.
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key,
@@ -45,14 +45,16 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _scrollController = ScrollController();
-  String? _shownApprovalId;
-  String? _shownInteractionId;
-  int _lastItemCount = 0;
+  bool _isSheetOpen = false;
+  bool _isNearBottom = true;
+  int _lastTranscriptRevision = 0;
   String _lastThreadId = '';
 
   @override
   void initState() {
     super.initState();
+    _lastThreadId = widget.store.state.activeThreadId;
+    _lastTranscriptRevision = widget.store.transcriptRevision;
     widget.store.addListener(_onStoreChanged);
     _scrollController.addListener(_onScroll);
   }
@@ -67,13 +69,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
-    if (_scrollController.position.pixels <= 48 &&
-        widget.store.state.canLoadOlder) {
+    final pos = _scrollController.position;
+    _isNearBottom = (pos.maxScrollExtent - pos.pixels) < 120;
+    if (pos.pixels <= 48 && widget.store.state.canLoadOlder) {
       unawaited(_loadOlderPreservingScroll());
     }
   }
 
   Future<void> _loadOlderPreservingScroll() async {
+    final startThreadId = widget.store.state.activeThreadId;
+    final startGeneration = widget.store.state.connectionGeneration;
     final beforeMax = _scrollController.hasClients
         ? _scrollController.position.maxScrollExtent
         : 0.0;
@@ -81,8 +86,16 @@ class _ChatScreenState extends State<ChatScreen> {
         _scrollController.hasClients ? _scrollController.position.pixels : 0.0;
     final loaded = await widget.store.loadOlder();
     if (!loaded || !mounted) return;
+    if (widget.store.state.activeThreadId != startThreadId ||
+        widget.store.state.connectionGeneration != startGeneration) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
+      if (widget.store.state.activeThreadId != startThreadId ||
+          widget.store.state.connectionGeneration != startGeneration) {
+        return;
+      }
       final delta = _scrollController.position.maxScrollExtent - beforeMax;
       if (delta > 0) {
         _scrollController.jumpTo(
@@ -98,20 +111,27 @@ class _ChatScreenState extends State<ChatScreen> {
   void _onStoreChanged() {
     if (!mounted) return;
     final state = widget.store.state;
+    final revision = widget.store.transcriptRevision;
 
     if (state.activeThreadId != _lastThreadId) {
       _lastThreadId = state.activeThreadId;
-      _lastItemCount = state.items.length;
-    } else if (state.items.length > _lastItemCount &&
-        !state.isLoadingOlderForActive) {
-      _lastItemCount = state.items.length;
-      _scrollToBottomIfNearBottom();
-    } else {
-      _lastItemCount = state.items.length;
+      _lastTranscriptRevision = revision;
+      _isNearBottom = true;
+    } else if (revision != _lastTranscriptRevision) {
+      _lastTranscriptRevision = revision;
+      final nearBottomBeforeLayout = _scrollController.hasClients
+          ? (_scrollController.position.maxScrollExtent -
+                  _scrollController.position.pixels) <
+              120
+          : _isNearBottom;
+      _isNearBottom = nearBottomBeforeLayout;
+      if (!state.isLoadingOlderForActive && nearBottomBeforeLayout) {
+        _scrollToBottom();
+      }
     }
 
     final actionError = widget.store.lastActionError;
-    if (actionError != null) {
+    if (actionError != null && !_isSheetOpen) {
       widget.store.clearActionError();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -121,94 +141,139 @@ class _ChatScreenState extends State<ChatScreen> {
       });
     }
 
+    _maybeScheduleNextModal();
+  }
+
+  void _maybeScheduleNextModal() {
+    if (!mounted || _isSheetOpen) return;
+    final state = widget.store.state;
+    if (!state.connected) return;
+
     final approval = state.nextApprovalModal;
-    if (approval != null && _shownApprovalId != approval.pendingId) {
-      _shownApprovalId = approval.pendingId;
+    if (approval != null) {
+      _isSheetOpen = true;
+      final generation = state.connectionGeneration;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        unawaited(_presentApprovalSheet(approval));
+        if (!mounted) {
+          _isSheetOpen = false;
+          return;
+        }
+        unawaited(_presentApprovalSheet(generation, approval.pendingId));
       });
       return;
     }
 
     final interaction = state.nextInteractionModal;
-    if (interaction != null &&
-        _shownApprovalId == null &&
-        _shownInteractionId != interaction.interactionId) {
-      _shownInteractionId = interaction.interactionId;
+    if (interaction != null) {
+      _isSheetOpen = true;
+      final generation = state.connectionGeneration;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        unawaited(_presentInteractionSheet(interaction));
+        if (!mounted) {
+          _isSheetOpen = false;
+          return;
+        }
+        unawaited(_presentInteractionSheet(generation, interaction));
       });
     }
   }
 
-  void _scrollToBottomIfNearBottom() {
+  void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
       final pos = _scrollController.position;
-      if (pos.maxScrollExtent - pos.pixels < 180) {
+      if (pos.maxScrollExtent > pos.pixels) {
         _scrollController.jumpTo(pos.maxScrollExtent);
       }
     });
   }
 
-  Future<void> _presentApprovalSheet(PendingApproval approval) async {
-    ApprovalDecision? chosen;
+  Future<void> _presentApprovalSheet(int generation, String pendingId) async {
     try {
-      chosen = await showModalBottomSheet<ApprovalDecision>(
+      final state = widget.store.state;
+      if (!state.connected ||
+          state.connectionGeneration != generation ||
+          state.pendingApprovalById(pendingId) == null) {
+        return;
+      }
+      await showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        builder: (BuildContext sheetContext) {
+        builder: (BuildContext _) {
           return ApprovalSheet(
-            approval: approval,
-            onDecide: (ApprovalDecision decision) =>
-                Navigator.of(sheetContext).pop(decision),
+            store: widget.store,
+            connectionGeneration: generation,
+            pendingId: pendingId,
           );
         },
       );
     } finally {
-      _shownApprovalId = null;
+      _isSheetOpen = false;
     }
     if (!mounted) return;
-    if (chosen != null) {
-      await widget.store.decideApproval(approval.pendingId, chosen);
-    } else {
+    final state = widget.store.state;
+    final stillPending = state.connected &&
+        state.connectionGeneration == generation &&
+        state.pendingApprovalById(pendingId) != null;
+    if (stillPending && !state.respondingApprovalIds.contains(pendingId)) {
       // Dismissing NEVER approves — leaves persistent banner visible.
-      widget.store.dismissApprovalModal(approval.pendingId);
+      widget.store.dismissApprovalModal(pendingId);
     }
+    _maybeScheduleNextModal();
   }
 
-  Future<void> _presentInteractionSheet(InteractionRequest request) async {
-    InteractionResponse? response;
+  Future<void> _presentInteractionSheet(
+    int generation,
+    InteractionRequest request,
+  ) async {
+    bool? resolved;
     try {
-      response = await showModalBottomSheet<InteractionResponse>(
+      final state = widget.store.state;
+      if (!state.connected ||
+          state.connectionGeneration != generation ||
+          !state.pendingInteractions
+              .any((InteractionRequest r) => r.interactionId == request.interactionId)) {
+        return;
+      }
+      resolved = await showModalBottomSheet<bool>(
         context: context,
         isScrollControlled: true,
-        builder: (BuildContext sheetContext) {
+        builder: (BuildContext _) {
           return ElicitationSheet(
             request: request,
+            store: widget.store,
+            connectionGeneration: generation,
             onRespond: (InteractionResponse r) =>
-                Navigator.of(sheetContext).pop(r),
+                widget.store.respondInteraction(request.interactionId, r),
           );
         },
       );
     } finally {
-      _shownInteractionId = null;
+      _isSheetOpen = false;
     }
     if (!mounted) return;
-    if (response != null) {
-      await widget.store.respondInteraction(request.interactionId, response);
-    } else {
-      widget.store.dismissInteractionModal(request.interactionId);
+    if (resolved != true) {
+      final state = widget.store.state;
+      final stillPending = state.connected &&
+          state.connectionGeneration == generation &&
+          state.pendingInteractions
+              .any((InteractionRequest r) => r.interactionId == request.interactionId);
+      if (stillPending) {
+        widget.store.dismissInteractionModal(request.interactionId);
+      }
     }
+    _maybeScheduleNextModal();
   }
 
   void _reopenApproval(PendingApproval approval) {
     widget.store.reopenApprovalModal(approval.pendingId);
-    if (_shownApprovalId == null) {
-      _shownApprovalId = approval.pendingId;
-      unawaited(_presentApprovalSheet(approval));
+    if (!_isSheetOpen) {
+      _isSheetOpen = true;
+      unawaited(
+        _presentApprovalSheet(
+          widget.store.state.connectionGeneration,
+          approval.pendingId,
+        ),
+      );
     }
   }
 
@@ -217,9 +282,14 @@ class _ChatScreenState extends State<ChatScreen> {
     final match = widget.store.state.pendingInteractions
         .where((InteractionRequest r) => r.interactionId == interactionId)
         .firstOrNull;
-    if (match != null && _shownInteractionId == null) {
-      _shownInteractionId = match.interactionId;
-      unawaited(_presentInteractionSheet(match));
+    if (match != null && !_isSheetOpen) {
+      _isSheetOpen = true;
+      unawaited(
+        _presentInteractionSheet(
+          widget.store.state.connectionGeneration,
+          match,
+        ),
+      );
     }
   }
 
@@ -341,9 +411,12 @@ class _ChatScreenState extends State<ChatScreen> {
   ) {
     final offer = state.activeOffer;
     final questions = state.questionCards;
-    final pictures = state.offerPictures.values.toList();
+    final pictures = state.activeOfferPictures;
 
-    if (state.items.isEmpty && offer == null && questions.isEmpty) {
+    if (state.items.isEmpty &&
+        offer == null &&
+        questions.isEmpty &&
+        pictures.isEmpty) {
       return ChatWelcomeView(
         state: state,
         onConfigureModels: widget.onOpenModelSettings,
@@ -378,9 +451,7 @@ class _ChatScreenState extends State<ChatScreen> {
             folded: state.isFolded(item),
             onToggleFold: () => widget.store.toggleItemFold(item),
             onReviewApproval: (String pendingId) {
-              final match = state.pendingApprovals
-                  .where((PendingApproval a) => a.pendingId == pendingId)
-                  .firstOrNull;
+              final match = state.pendingApprovalById(pendingId);
               if (match != null) _reopenApproval(match);
             },
           ),

@@ -196,8 +196,10 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
                           ),
                         ),
                         onTap: state.connected
-                            ? () => widget.store
-                                .setConfirmationMode(ConfirmationMode.values[i])
+                            ? () => _selectConfirmationMode(
+                                  context,
+                                  ConfirmationMode.values[i],
+                                )
                             : null,
                       ),
                     ],
@@ -205,8 +207,9 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
                     SwitchListTile(
                       title: Text(strings.streamingReplyLabel),
                       value: state.stream,
-                      onChanged: state.connected
-                          ? (_) => widget.store.toggleStream()
+                      onChanged: state.connected &&
+                              !widget.store.isStreamToggleInFlight
+                          ? (bool next) => widget.store.setStreamEnabled(next)
                           : null,
                     ),
                   ],
@@ -218,6 +221,39 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
         );
       },
     );
+  }
+
+  Future<void> _selectConfirmationMode(
+    BuildContext context,
+    ConfirmationMode mode,
+  ) async {
+    if (mode == ConfirmationMode.allowAllSession &&
+        widget.store.state.confirmationMode !=
+            ConfirmationMode.allowAllSession) {
+      final strings = AppStrings.of(context);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          title: Text(strings.allowAllConfirmTitle),
+          content: Text(strings.allowAllConfirmBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: FilledButton.styleFrom(
+                backgroundColor: BothyColors.of(dialogContext).danger,
+              ),
+              child: Text(strings.confirm),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    await widget.store.setConfirmationMode(mode);
   }
 
   Future<void> _openProviderDialog(

@@ -6,6 +6,13 @@ import 'json_rpc.dart';
 /// Handler invoked when the server sends a reverse JSON-RPC request to the client.
 typedef ReverseRpcHandler = Future<Object?> Function(JsonRpcRequest request);
 
+/// Reverse JSON-RPC handler that also receives [responseDelivered], which completes
+/// when the reverse response frame is sent or errors if transport delivery fails/times out.
+typedef TrackedReverseRpcHandler = Future<Object?> Function(
+  JsonRpcRequest request,
+  Future<void> responseDelivered,
+);
+
 /// Callback invoked synchronously when a server notification arrives.
 typedef NotificationCallback = void Function(JsonRpcNotification notification);
 
@@ -13,7 +20,7 @@ typedef NotificationCallback = void Function(JsonRpcNotification notification);
 typedef PeerErrorCallback = void Function(Object error, StackTrace stackTrace);
 
 /// Bidirectional JSON-RPC peer supporting request correlation, unified request
-/// timeouts, notifications, and non-blocking reverse RPC dispatch.
+/// timeouts, notifications, and non-blocking reverse RPC dispatch with delivery tracking.
 class RpcPeer {
   RpcPeer({
     required this._transport,
@@ -41,14 +48,23 @@ class RpcPeer {
 
   late final StreamSubscription<String> _incomingSub;
   final Map<String, Completer<Object?>> _pending = <String, Completer<Object?>>{};
-  final Map<String, ReverseRpcHandler> _handlers = <String, ReverseRpcHandler>{};
+  final Map<String, TrackedReverseRpcHandler> _handlers =
+      <String, TrackedReverseRpcHandler>{};
   int _nextId = 1;
   bool _closed = false;
 
   bool get isClosed => _closed;
 
+  /// Number of currently tracked in-flight outbound requests (exposed for diagnostics/tests).
+  int get pendingRequestCount => _pending.length;
+
   /// Registers a reverse-RPC handler for server-initiated [method] requests.
   void registerHandler(String method, ReverseRpcHandler handler) {
+    _handlers[method] = (JsonRpcRequest request, Future<void> _) => handler(request);
+  }
+
+  /// Registers a reverse-RPC handler with explicit response delivery tracking.
+  void registerTrackedHandler(String method, TrackedReverseRpcHandler handler) {
     _handlers[method] = handler;
   }
 
@@ -66,6 +82,24 @@ class RpcPeer {
       );
     }
     final id = JsonRpcId.integer(_nextId++);
+    // Encode BEFORE registering _pending or timers so non-JSON-encodable params
+    // (such as NaN/Infinity doubles) never leak pending entries or dangling timers.
+    final String frame;
+    try {
+      frame = JsonRpcCodec.encode(
+        JsonRpcRequest(
+          id: id,
+          method: method,
+          params: params ?? const <String, Object?>{},
+        ),
+      );
+    } catch (error) {
+      throw JsonRpcException(
+        JsonRpcErrorCodes.invalidParams,
+        'Failed to encode $method params: $error',
+      );
+    }
+
     final completer = Completer<Object?>();
     unawaited(completer.future.then<void>((_) {}, onError: (Object _) {}));
     _pending[id.key] = completer;
@@ -82,14 +116,6 @@ class RpcPeer {
         );
       }
     });
-
-    final frame = JsonRpcCodec.encode(
-      JsonRpcRequest(
-        id: id,
-        method: method,
-        params: params ?? const <String, Object?>{},
-      ),
-    );
 
     try {
       await _transport.send(frame).timeout(effectiveTimeout);
@@ -131,12 +157,20 @@ class RpcPeer {
         'RPC connection is closed.',
       );
     }
-    final frame = JsonRpcCodec.encode(
-      JsonRpcNotification(
-        method: method,
-        params: params ?? const <String, Object?>{},
-      ),
-    );
+    final String frame;
+    try {
+      frame = JsonRpcCodec.encode(
+        JsonRpcNotification(
+          method: method,
+          params: params ?? const <String, Object?>{},
+        ),
+      );
+    } catch (error) {
+      throw JsonRpcException(
+        JsonRpcErrorCodes.invalidParams,
+        'Failed to encode $method notification: $error',
+      );
+    }
     try {
       await _transport.send(frame).timeout(defaultTimeout);
     } catch (error) {
@@ -204,35 +238,91 @@ class RpcPeer {
       );
       return;
     }
+    final delivery = Completer<void>();
+    unawaited(delivery.future.then<void>((_) {}, onError: (Object _) {}));
+
     try {
-      final result = await handler(request);
-      if (_closed) return;
-      await _sendResponse(JsonRpcResponse.result(id: request.id, result: result));
-    } on JsonRpcException catch (error) {
-      if (_closed) return;
-      await _sendResponse(
-        JsonRpcResponse.error(id: request.id, error: error.toError()),
-      );
-    } catch (error) {
-      if (_closed) return;
-      await _sendResponse(
-        JsonRpcResponse.error(
-          id: request.id,
-          error: JsonRpcError(
-            code: JsonRpcErrorCodes.internalError,
-            message: error.toString(),
+      final result = await handler(request, delivery.future);
+      if (_closed) {
+        _completeDeliveryError(
+          delivery,
+          const JsonRpcException(
+            JsonRpcErrorCodes.connectionClosed,
+            'RPC connection closed before response could be sent.',
           ),
-        ),
+        );
+        return;
+      }
+      final sendError = await _sendResponse(
+        JsonRpcResponse.result(id: request.id, result: result),
       );
+      if (sendError == null) {
+        if (!delivery.isCompleted) delivery.complete();
+      } else {
+        _completeDeliveryError(delivery, sendError);
+      }
+    } on JsonRpcException catch (error) {
+      if (!_closed) {
+        await _sendResponse(
+          JsonRpcResponse.error(id: request.id, error: error.toError()),
+        );
+      }
+      _completeDeliveryError(delivery, error);
+    } catch (error) {
+      if (!_closed) {
+        await _sendResponse(
+          JsonRpcResponse.error(
+            id: request.id,
+            error: JsonRpcError(
+              code: JsonRpcErrorCodes.internalError,
+              message: error.toString(),
+            ),
+          ),
+        );
+      }
+      _completeDeliveryError(delivery, error);
     }
   }
 
-  Future<void> _sendResponse(JsonRpcResponse response) async {
-    if (_closed) return;
+  void _completeDeliveryError(Completer<void> delivery, Object error) {
+    if (!delivery.isCompleted) {
+      delivery.completeError(error);
+    }
+  }
+
+  Future<Object?> _sendResponse(JsonRpcResponse response) async {
+    if (_closed) {
+      return const JsonRpcException(
+        JsonRpcErrorCodes.connectionClosed,
+        'RPC connection is closed.',
+      );
+    }
+    final String frame;
     try {
-      await _transport.send(JsonRpcCodec.encode(response));
+      frame = JsonRpcCodec.encode(response);
     } catch (error, stackTrace) {
       onError?.call(error, stackTrace);
+      return JsonRpcException(
+        JsonRpcErrorCodes.invalidParams,
+        'Failed to encode reverse RPC response: $error',
+      );
+    }
+    try {
+      await _transport.send(frame).timeout(defaultTimeout);
+      return null;
+    } on TimeoutException catch (error, stackTrace) {
+      const wrapped = JsonRpcException(
+        JsonRpcErrorCodes.internalError,
+        'Timed out sending reverse RPC response.',
+      );
+      onError?.call(error, stackTrace);
+      return wrapped;
+    } catch (error, stackTrace) {
+      onError?.call(error, stackTrace);
+      return JsonRpcException(
+        JsonRpcErrorCodes.connectionClosed,
+        'Failed to send reverse RPC response: $error',
+      );
     }
   }
 

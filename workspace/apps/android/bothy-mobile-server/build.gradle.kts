@@ -46,6 +46,29 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().matching { 
     compilerOptions.optIn.add("cc.noharry.agent.appserver.InternalAppServerApi")
 }
 
+// Track external Flutter Android host files inspected by MobileReleaseHardeningTest so
+// Gradle never serves stale UP-TO-DATE results when those files change.
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    inputs.dir(file("../../flutter/android/app/src/main/kotlin"))
+        .withPropertyName("flutterAndroidKotlinSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../flutter/android/app/src/main/AndroidManifest.xml"))
+        .withPropertyName("flutterAndroidManifest")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../flutter/android/app/src/main/res/xml/data_extraction_rules.xml"))
+        .withPropertyName("flutterDataExtractionRules")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../flutter/android/app/src/main/res/xml/backup_rules.xml"))
+        .withPropertyName("flutterBackupRules")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../flutter/android/settings.gradle.kts"))
+        .withPropertyName("flutterAndroidSettingsGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../flutter/android/build.gradle.kts"))
+        .withPropertyName("flutterAndroidBuildGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 dependencies {
     api(platform("cc.noharry:agent-bom:${providers.gradleProperty("agentRuntimeVersion").get()}"))
     api("cc.noharry:agent-app-protocol")
