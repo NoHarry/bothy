@@ -150,16 +150,17 @@ fun collectBoundaryViolations(): List<String> {
             .distinct().forEach { violations += ":bothy-mobile-server (${cfg.name}) -> $it" }
     }
 
+    val appMainCompileAllowedProjects = setOf(":bothy-app", ":bothy-server", ":bothy-protocol")
     val appMainCompileForbidden = setOf(
         "cc.noharry:agent-runtime", "cc.noharry:agent-app-server", "cc.noharry:agent-app-models",
         "cc.noharry:agent-android-use", "cc.noharry:agent-exec-js", "cc.noharry:agent-a2a",
     )
-    val pluginPaths = pluginProjects.map { it.path }.toSet()
     project(":bothy-app").configurations.filter {
         it.isCanBeResolved && it.name in setOf("debugCompileClasspath", "releaseCompileClasspath")
     }.forEach { cfg ->
-        resolvedBoundaryIds(cfg).filter { it in appMainCompileForbidden || it in pluginPaths }
-            .distinct().forEach { violations += ":bothy-app (${cfg.name}) -> $it" }
+        resolvedBoundaryIds(cfg).filter { id ->
+            (id.startsWith(":") && id !in appMainCompileAllowedProjects) || id in appMainCompileForbidden
+        }.distinct().forEach { violations += ":bothy-app (${cfg.name}) -> $it" }
     }
     return violations.distinct()
 }

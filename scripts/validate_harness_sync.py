@@ -1,6 +1,7 @@
 # pyright: reportUnknownParameterType=false, reportMissingParameterType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportAny=false
 """Check that implementation changes keep harness context in sync."""
 
+import argparse
 import subprocess
 from pathlib import Path
 
@@ -98,26 +99,44 @@ def normalize(path_text):
     return path_text.replace("\\", "/").strip()
 
 
-def changed_files():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Check that implementation changes keep harness context in sync."
+    )
+    _ = parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Check only staged files (recommended for git pre-commit hooks).",
+    )
+    return parser.parse_args(argv)
+
+
+def changed_files(staged_only=False):
     if run_git(["rev-parse", "--is-inside-work-tree"]).returncode != 0:
         print("[WARN] Not inside a git repository; harness sync check skipped.")
         return set()
 
     files = set()
+    if staged_only:
+        result = run_git(["diff", "--cached", "--name-only", "-z"])
+        if result.returncode == 0:
+            files.update(normalize(item) for item in result.stdout.split("\0") if item)
+        return files
+
     commands = [
-        ["diff", "--name-only"],
-        ["diff", "--cached", "--name-only"],
-        ["ls-files", "--others", "--exclude-standard"],
+        ["diff", "--name-only", "-z"],
+        ["diff", "--cached", "--name-only", "-z"],
+        ["ls-files", "--others", "--exclude-standard", "-z"],
     ]
     upstream = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
     if upstream.returncode == 0 and upstream.stdout.strip():
-        commands.append(["diff", "--name-only", f"{upstream.stdout.strip()}...HEAD"])
+        commands.append(["diff", "--name-only", "-z", f"{upstream.stdout.strip()}...HEAD"])
 
     for command in commands:
         result = run_git(command)
         if result.returncode != 0:
             continue
-        files.update(normalize(line) for line in result.stdout.splitlines() if line)
+        files.update(normalize(item) for item in result.stdout.split("\0") if item)
     return files
 
 
@@ -141,8 +160,9 @@ def is_sync_artifact(path_text):
     return path in SYNC_FILES or any(path.startswith(prefix) for prefix in SYNC_PREFIXES)
 
 
-def main():
-    files = changed_files()
+def main(argv=None):
+    args = parse_args(argv)
+    files = changed_files(staged_only=args.staged)
     if not files:
         print("[OK] No changed files to check for harness sync.")
         return 0

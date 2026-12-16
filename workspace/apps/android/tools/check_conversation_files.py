@@ -14,7 +14,7 @@ SCAN_DIRS = (
     "bothy-voice",
     "bothy-llm",
     "bothy-playground",
-    "../flutter/android/app/src/main/kotlin",
+    "../flutter/android/app/src",
 )
 
 OLD_NAMES = (

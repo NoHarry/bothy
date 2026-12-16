@@ -169,6 +169,26 @@ listOf("Debug", "Release").forEach { variant ->
     }
 }
 
+// Track sibling source trees, assets, and build files inspected by ReleaseHardeningTest so
+// Gradle never reuses stale UP-TO-DATE results when those external files change.
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    inputs.files(
+        fileTree(rootProject.projectDir) {
+            include("build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/wrapper/gradle-wrapper.properties")
+            include("*/build.gradle.kts", "plugins/*/build.gradle.kts")
+            include("*/src/**/*.kt", "*/src/**/*.java", "plugins/*/src/**/*.kt", "plugins/*/src/**/*.java")
+            include("*/src/*/assets/model-provider-profiles.json", "*/src/*/AndroidManifest.xml")
+            exclude("**/build/**", "**/.gradle/**")
+        },
+        fileTree(file("../../flutter/android")) {
+            include("build.gradle.kts", "settings.gradle.kts", "gradle/wrapper/gradle-wrapper.properties")
+            include("app/build.gradle.kts", "app/src/**/*.kt", "app/src/**/*.java")
+            exclude("**/build/**", "**/.gradle/**")
+        },
+    ).withPropertyName("releaseHardeningCrossModuleInputs")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 dependencies {
     implementation(platform("cc.noharry:agent-bom:${providers.gradleProperty("agentRuntimeVersion").get()}"))
     implementation("cc.noharry:agent-runtime")

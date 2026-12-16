@@ -330,6 +330,138 @@ architecture:
         self.assertEqual(len(violations), 1)
         self.assertEqual(set(violations[0]), {"mod-a", "mod-b"})
 
+    def test_gradle_literal_list_loops_expand_plugin_deps_without_scopes(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            android_dir = root / "workspace/apps/android"
+            write(
+                android_dir / "settings.gradle.kts",
+                'include(":bothy-server")\ninclude(":agent-app-cards")\ninclude(":agent-app-plans")\n',
+            )
+            write(
+                android_dir / "bothy-server/build.gradle.kts",
+                """
+dependencies {
+    val plugins = listOf("agent-app-cards", "agent-app-plans")
+    listOf("debugImplementation", "releaseImplementation").forEach { scope ->
+        plugins.forEach { add(scope, project(":$it")) }
+    }
+    listOf(":bothy-protocol").forEach { implementation(project(it)) }
+}
+""".lstrip(),
+            )
+            write(
+                android_dir / "agent-app-cards/build.gradle.kts",
+                'dependencies { implementation(project(":bothy-server")) }\n',
+            )
+            write(android_dir / "agent-app-plans/build.gradle.kts", "dependencies {}\n")
+            graph = lint_deps.scan_gradle_modules(android_dir)
+
+        self.assertIn("agent-app-cards", graph["bothy-server"])
+        self.assertIn("agent-app-plans", graph["bothy-server"])
+        self.assertIn("bothy-protocol", graph["bothy-server"])
+        self.assertNotIn("debugImplementation", graph["bothy-server"])
+        self.assertNotIn("releaseImplementation", graph["bothy-server"])
+        cycles = lint_deps._detect_circular_deps(graph)
+        self.assertEqual(len(cycles), 1)
+        self.assertEqual(set(cycles[0]), {"bothy-server", "agent-app-cards"})
+
+    def test_cycle_detector_unwinds_rec_stack_without_spurious_edges(self):
+        graph = {
+            "A": {"B"},
+            "B": {"A"},
+            "C": {"A"},
+            "D": {"C"},
+        }
+        cycles = lint_deps._detect_circular_deps(graph)
+        self.assertEqual(cycles, [("A", "B")])
+
+    def test_kotlin_and_java_imports_strip_comments_and_allow_semicolons(self):
+        kt_source = "\n".join(
+            [
+                "import cc.noharry.agent.runtime.One // trailing comment",
+                "import cc.noharry.agent.runtime.Two;",
+                "import cc.noharry.agent.runtime.Three /* inline */ as Alias;",
+                "/* import cc.noharry.agent.runtime.CommentedOut */",
+                "// import cc.noharry.agent.runtime.LineCommented",
+            ]
+        )
+        kt_imports = [ref for _, ref in lint_deps.extract_imports(kt_source, ".kt")]
+        self.assertEqual(
+            kt_imports,
+            [
+                "cc.noharry.agent.runtime.One",
+                "cc.noharry.agent.runtime.Two",
+                "cc.noharry.agent.runtime.Three",
+            ],
+        )
+
+        java_source = "import cc.noharry.agent.runtime.Four; // trailing\n/* import cc.noharry.agent.runtime.Five; */\n"
+        java_imports = [ref for _, ref in lint_deps.extract_imports(java_source, ".java")]
+        self.assertEqual(java_imports, ["cc.noharry.agent.runtime.Four"])
+
+    def test_facade_isolation_and_per_layer_external_sdk_prefixes(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            old_root = lint_deps.ROOT
+            old_argv = sys.argv
+            lint_deps.ROOT = root
+            try:
+                write(
+                    root / "harness.yaml",
+                    """
+platforms:
+  android:
+    path: "workspace/apps/android"
+architecture:
+  layers:
+    - name: "bothy_app"
+      path: "workspace/apps/android/bothy-app/src/main"
+      level: 0
+      import_prefix: "cc.noharry.bothy.app"
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver.protocol."
+    - name: "bothy_server"
+      path: "workspace/apps/android/bothy-server/src/main"
+      level: 1
+      import_prefix: "cc.noharry.bothy.server"
+  isolation:
+    - import_prefix: "cc.noharry.bothy.server"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+      allowed_facade_paths:
+        - "workspace/apps/android/bothy-app/**"
+      allowed_facade_references:
+        - "cc.noharry.bothy.server.server.BothyServer"
+""".lstrip(),
+                )
+                write(
+                    root / "workspace/apps/android/bothy-app/src/main/Ui.kt",
+                    "\n".join(
+                        [
+                            "import cc.noharry.bothy.server.server.BothyServer",
+                            "import cc.noharry.bothy.server.TextBroadcastReceiver",
+                            "import cc.noharry.agent.appserver.protocol.ServerClient",
+                            "import cc.noharry.agent.spi.HookContext",
+                        ]
+                    )
+                    + "\n",
+                )
+                sys.argv = ["lint_deps.py", "--warn-on-unresolved"]
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = lint_deps.main()
+                output = buf.getvalue()
+            finally:
+                lint_deps.ROOT = old_root
+                sys.argv = old_argv
+
+        self.assertEqual(code, 1)
+        self.assertIn("cc.noharry.bothy.server.TextBroadcastReceiver", output)
+        self.assertNotIn("imports quarantined prefix: cc.noharry.bothy.server.server.BothyServer", output)
+        self.assertNotIn("cc.noharry.agent.appserver.protocol.ServerClient", output)
+        self.assertIn("cc.noharry.agent.spi.HookContext", output)
+
 
 if __name__ == "__main__":
     main()

@@ -49,8 +49,11 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().matching { 
 // Track external Flutter Android host files inspected by MobileReleaseHardeningTest so
 // Gradle never serves stale UP-TO-DATE results when those files change.
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
-    inputs.dir(file("../../flutter/android/app/src/main/kotlin"))
-        .withPropertyName("flutterAndroidKotlinSources")
+    inputs.files(
+        fileTree(file("../../flutter/android/app/src")) {
+            include("**/*.kt", "**/*.java")
+        },
+    ).withPropertyName("flutterAndroidHostSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(file("../../flutter/android/app/src/main/AndroidManifest.xml"))
         .withPropertyName("flutterAndroidManifest")
@@ -69,6 +72,9 @@ tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(file("../../flutter/android/app/build.gradle.kts"))
         .withPropertyName("flutterAndroidAppBuildGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../flutter/android/gradle/wrapper/gradle-wrapper.properties"))
+        .withPropertyName("flutterGradleWrapper")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(file("../build.gradle.kts"))
         .withPropertyName("androidRootBuildGradle")

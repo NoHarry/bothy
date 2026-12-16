@@ -20,7 +20,7 @@
   - `bothy-mobile-server` 严禁依赖 `bothy-protocol`、`bothy-server`、`bothy-voice`、`bothy-llm`、`bothy-playground`、`agent-exec-js`、`agent-a2a`、`agent-app-plans`、`agent-app-images`，且不在 `BuildConfig` 内嵌任何开发密钥；Flutter Android 宿主源码严禁引用 `cc.noharry.agent.*`、`cc.noharry.bothy.server.*`、`cc.noharry.bothy.protocol.*`、`cc.noharry.bothy.app.*`（`MobileReleaseHardeningTest`）。
   - `plugins/*` 保留 `cc.noharry.agent.*` 包名与 `api/*.api`（BCV `apiCheck`），只依赖运行时构件与彼此，绝不导入 `cc.noharry.bothy` 或其他插件包。
   - `bothy-voice`、`bothy-llm`、`bothy-playground` 不依赖运行时 SDK 或本仓其他模块。
-- **API 分级与状态词汇**：主源码仅 opt-in `ExperimentalAppServerApi` 与 `AppServerPluginApi`，`InternalAppServerApi` / `InternalAgentRuntimeApi` 严禁出现在任何 `src/main`（`ReleaseHardeningTest`）。宿主展示词汇留在 `bothy-protocol`；服务端只下发数据与 `Finding`，界面措辞在 `bothy-app` 中英文资源里（`FindingWordingUiTest`）。
+- **API 分级与状态词汇**：主源码仅 opt-in `ExperimentalAppServerApi`、`ExperimentalAgentRuntimeApi` 与 `AppServerPluginApi`，`InternalAppServerApi` / `InternalAgentRuntimeApi` 严禁出现在任何 `src/main`（`ReleaseHardeningTest`）。宿主展示词汇留在 `bothy-protocol`；服务端只下发数据与 `Finding`，界面措辞在 `bothy-app` 中英文资源里（`FindingWordingUiTest`）。
 - **日志单一来源**：对话/插件状态统一写入 Format 4 `log.db` + `PluginFacts`；`checkNoConversationFiles` 检查 `plugins`、`bothy-server`、`bothy-mobile-server`、`bothy-app`、`bothy-voice`、`bothy-llm`、`bothy-playground` 与 Flutter Android Kotlin 源码。
 
 ## L2 — 命名与结构规则

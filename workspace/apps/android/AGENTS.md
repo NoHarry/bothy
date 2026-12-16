@@ -49,7 +49,7 @@ node tools/bothy-protocol/bothy.mjs say "Call current_weather for latitude 52.52
 - **Release & secrets**: `bothy-app` release is intentionally unshrunk (`isMinifyEnabled = false`, verified by `ReleaseHardeningTest`; only Flutter `bothy_mobile` enables R8). Packaged `model-provider-profiles.json` carries no API keys; use `-PbothyEmbedLocalKeys=none` to omit `local.properties` dev keys. Demo MCP connector keys stay in no-backup storage, never in URLs.
 - **Playground artwork**: `SceneSpots.kt` overlay coordinates and `CabinParts.kt` door/tailgate cut-outs are measured against image assets; re-measure if pictures change.
 - **Optional voice**: `VoiceFeature` is optional (`required = false`); `-Dbothy.disableVoice=true` forwards to forked test JVMs with `ignoredPlugins = setOf("voice")`.
-- **Enforced gates** (details in root `CONSTRAINTS.md`): `checkPluginsStandAlone` (includes `checkModuleBoundaries`, `checkNoConversationFiles`, `testConversationFileRules`), `:agent-*:apiCheck`, `ReleaseHardeningTest` (`minSdk = 26`, zero desugaring, `providerConcurrency`, no `Internal*Api` in `src/main`, Android-safe regexes, empty asset keys), and `MobileReleaseHardeningTest`.
+- **Enforced gates** (details in root `CONSTRAINTS.md`): `checkPluginsStandAlone` (includes `checkModuleBoundaries`, `checkNoConversationFiles`, `testConversationFileRules`), `:agent-*:apiCheck`, `ReleaseHardeningTest` (`minSdk = 26`, zero desugaring, `providerConcurrency`, no `Internal*Api` in `src/main`, Android-safe regexes, empty asset keys), and `MobileReleaseHardeningTest`. Every file exception in `tools/check_conversation_files.py` must state its purpose and requires explicit human review before modification.
 
 ## Verify
 

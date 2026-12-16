@@ -369,6 +369,267 @@ def detect_python_functions(lines):
     return functions
 
 
+_DART_NON_FUNC_KEYWORDS = {
+    "if", "else", "for", "while", "do", "switch", "case", "default",
+    "try", "catch", "on", "finally", "return", "throw", "rethrow",
+    "await", "yield", "assert", "new", "const", "final", "var",
+    "class", "enum", "mixin", "extension", "typedef", "import", "export", "part",
+}
+
+
+def sanitize_c_style_code(text, suffix, keep_comment_markers=False):
+    """Replace string contents with spaces and comments with spaces or /* */, preserving newlines."""
+    out = []
+    i = 0
+    n = len(text)
+    is_dart = suffix == ".dart"
+    is_kotlin = suffix in {".kt", ".kts"}
+    nested_comments = suffix in {".kt", ".kts", ".swift", ".rs"}
+    interp_braces = []
+
+    def append_preserving_newlines(segment):
+        for ch in segment:
+            out.append("\n" if ch == "\n" else " ")
+
+    while i < n:
+        ch = text[i]
+        # Resume string after Kotlin ${...} interpolation closes
+        if interp_braces and ch == "{":
+            interp_braces[-1] = (interp_braces[-1][0], interp_braces[-1][1] + 1)
+            out.append(ch)
+            i += 1
+            continue
+        if interp_braces and ch == "}":
+            delim, depth = interp_braces[-1]
+            if depth > 0:
+                interp_braces[-1] = (delim, depth - 1)
+                out.append(ch)
+                i += 1
+                continue
+            interp_braces.pop()
+            out.append(" ")
+            i += 1
+            # Continue scanning the enclosing Kotlin string literal
+            while i < n:
+                if delim == '"""' and text[i : i + 3] == '"""':
+                    out.append('"""')
+                    i += 3
+                    break
+                if delim == '"' and text[i] == "\\" and i + 1 < n:
+                    append_preserving_newlines(text[i : i + 2])
+                    i += 2
+                    continue
+                if delim == '"' and text[i] == '"':
+                    out.append('"')
+                    i += 1
+                    break
+                if text[i : i + 2] == "${":
+                    interp_braces.append((delim, 0))
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+
+        # Line comment
+        if text[i : i + 2] == "//":
+            end = text.find("\n", i)
+            if end == -1:
+                end = n
+            if keep_comment_markers:
+                out.append("/* */")
+            else:
+                out.append(" " * (end - i))
+            i = end
+            continue
+
+        # Block comment (nested for Kotlin/Swift/Rust)
+        if text[i : i + 2] == "/*":
+            start = i
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if nested_comments and text[i : i + 2] == "/*":
+                    depth += 1
+                    i += 2
+                elif text[i : i + 2] == "*/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            segment = text[start:i]
+            if keep_comment_markers:
+                out.append("/*")
+                for c in segment[2:-2]:
+                    out.append("\n" if c == "\n" else " ")
+                out.append("*/")
+            else:
+                append_preserving_newlines(segment)
+            continue
+
+        # Dart raw string r"..." / r'...' / r"""...""" / r'''...'''
+        if is_dart and ch == "r" and i + 1 < n and text[i + 1] in {'"', "'"}:
+            quote = text[i + 1]
+            delim = quote * 3 if text[i + 1 : i + 4] == quote * 3 else quote
+            out.append(" ")
+            out.append(delim)
+            i += 1 + len(delim)
+            end = text.find(delim, i)
+            if end == -1:
+                append_preserving_newlines(text[i:])
+                break
+            append_preserving_newlines(text[i:end])
+            out.append(delim)
+            i = end + len(delim)
+            continue
+
+        # Triple-quoted string (Kotlin, Swift, Dart)
+        if text[i : i + 3] in {'"""', "'''"} and (text[i] == '"' or is_dart):
+            delim = text[i : i + 3]
+            out.append(delim)
+            i += 3
+            while i < n:
+                if text[i : i + 3] == delim:
+                    out.append(delim)
+                    i += 3
+                    break
+                if is_kotlin and text[i : i + 2] == "${":
+                    interp_braces.append((delim, 0))
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+
+        # Single- or double-quoted string/char literal
+        if ch in {'"', "'"}:
+            delim = ch
+            out.append(delim)
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    append_preserving_newlines(text[i : i + 2])
+                    i += 2
+                    continue
+                if text[i] == delim:
+                    out.append(delim)
+                    i += 1
+                    break
+                if is_kotlin and delim == '"' and text[i : i + 2] == "${":
+                    interp_braces.append((delim, 0))
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _find_brace_span(clean_lines, start_idx, open_line_idx):
+    """Return 1-based end line of a brace-delimited block starting on open_line_idx (0-based)."""
+    depth = clean_lines[open_line_idx].count("{") - clean_lines[open_line_idx].count("}")
+    end_idx = open_line_idx
+    while end_idx + 1 < len(clean_lines) and depth > 0:
+        end_idx += 1
+        depth += clean_lines[end_idx].count("{") - clean_lines[end_idx].count("}")
+    return end_idx + 1
+
+
+def _scan_to_body_brace(clean_lines, start_idx, open_paren_col):
+    """Scan balanced (...) starting at open_paren_col on start_idx; return line idx of opening '{' or None."""
+    p_depth = 0
+    started = False
+    for idx in range(start_idx, len(clean_lines)):
+        segment = clean_lines[idx][open_paren_col:] if idx == start_idx else clean_lines[idx]
+        for pos, ch in enumerate(segment):
+            if ch == "(":
+                p_depth += 1
+                started = True
+            elif ch == ")":
+                p_depth -= 1
+                if started and p_depth == 0:
+                    tail = segment[pos + 1 :]
+                    for probe_idx in range(idx, min(idx + 8, len(clean_lines))):
+                        check = tail if probe_idx == idx else clean_lines[probe_idx]
+                        for c in check:
+                            if c == "{":
+                                return probe_idx
+                            if c in {";", "="}:
+                                return None
+                    return None
+    return None
+
+
+def detect_swift_functions(clean_lines):
+    functions = []
+    swift_re = re.compile(
+        r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+        r"(?:(?:public|private|fileprivate|internal|open|static|class|override|mutating|nonmutating|final|nonisolated|convenience|required)\s+)*"
+        r"(?:func\s+([A-Za-z_][A-Za-z0-9_]*)|(init))\s*(?:<[^>]*>)?\s*\("
+    )
+    for idx, line in enumerate(clean_lines):
+        match = swift_re.match(line)
+        if not match:
+            continue
+        name = match.group(1) or match.group(2)
+        paren_col = line.find("(", match.start())
+        open_idx = _scan_to_body_brace(clean_lines, idx, paren_col)
+        if open_idx is None:
+            continue
+        functions.append((name, idx + 1, _find_brace_span(clean_lines, idx, open_idx)))
+    return functions
+
+
+def detect_dart_functions(clean_lines):
+    functions = []
+    dart_re = re.compile(
+        r"^\s*(?:(?:external|static|factory|const|covariant)\s+)*"
+        r"(?:(?:[A-Za-z_][\w$.<>,?\s]*?)\s+)?"
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\("
+    )
+    brace_depth = 0
+    for idx, line in enumerate(clean_lines):
+        if brace_depth <= 1:
+            match = dart_re.match(line)
+            if match:
+                name = match.group(1)
+                if name not in _DART_NON_FUNC_KEYWORDS:
+                    paren_col = line.find("(", match.start(1))
+                    open_idx = _scan_to_body_brace(clean_lines, idx, paren_col)
+                    if open_idx is not None:
+                        functions.append(
+                            (name, idx + 1, _find_brace_span(clean_lines, idx, open_idx))
+                        )
+        brace_depth = max(0, brace_depth + line.count("{") - line.count("}"))
+    return functions
+
+
+def detect_kotlin_functions(clean_lines):
+    functions = []
+    kotlin_re = re.compile(
+        r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+        r"(?:(?:public|private|internal|protected|override|inline|suspend|operator|infix|tailrec|open|final|actual|expect|external|synchronized)\s+)*"
+        r"fun\s+(?:<[^>]+>\s*)?(?:[\w.<>?]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\("
+    )
+    for idx, line in enumerate(clean_lines):
+        match = kotlin_re.match(line)
+        if not match:
+            continue
+        name = match.group(1)
+        paren_col = line.find("(", match.start(1))
+        open_idx = _scan_to_body_brace(clean_lines, idx, paren_col)
+        if open_idx is None:
+            continue
+        functions.append((name, idx + 1, _find_brace_span(clean_lines, idx, open_idx)))
+    return functions
+
+
 def detect_brace_functions(lines, suffix):
     patterns = []
     if suffix in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
@@ -392,15 +653,6 @@ def detect_brace_functions(lines, suffix):
     elif suffix == ".go":
         patterns = [
             re.compile(r"^\s*func\s+(?:\([^)]+\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(")
-        ]
-    elif suffix in {".kt", ".kts"}:
-        patterns = [
-            re.compile(
-                r"^\s*(?:public|private|protected|internal|open|abstract|final|sealed|companion|\s)*fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("
-            ),
-            re.compile(
-                r"^\s*(?:public|private|protected|internal|open|abstract|final|sealed|companion|\s)*[A-Za-z_][A-Za-z0-9_<>\[\],\s?]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*\{"
-            ),
         ]
     elif suffix == ".rs":
         patterns = [
@@ -435,6 +687,13 @@ def detect_functions(text, suffix):
     lines = text.splitlines()
     if suffix == ".py":
         return detect_python_functions(lines)
+    if suffix in {".kt", ".kts", ".dart", ".swift"}:
+        clean_lines = sanitize_c_style_code(text, suffix, keep_comment_markers=False).splitlines()
+        if suffix in {".kt", ".kts"}:
+            return detect_kotlin_functions(clean_lines)
+        if suffix == ".dart":
+            return detect_dart_functions(clean_lines)
+        return detect_swift_functions(clean_lines)
     return detect_brace_functions(lines, suffix)
 
 
@@ -525,6 +784,11 @@ def collect_violations(config, quality):
                 )
 
         if isinstance(forbidden_patterns, list):
+            sanitized_text = (
+                sanitize_c_style_code(text, suffix, keep_comment_markers=True)
+                if suffix != ".py"
+                else text
+            )
             for rule in forbidden_patterns:
                 if (
                     not isinstance(rule, dict)
@@ -535,11 +799,11 @@ def collect_violations(config, quality):
                     continue
                 pattern = str(rule.get("pattern"))
                 message = str(rule.get("message") or f"Pattern {pattern} is forbidden.")
-                for match in re.finditer(pattern, text, flags=re.MULTILINE):
+                for match in re.finditer(pattern, sanitized_text, flags=re.MULTILINE):
                     violations.append(
                         {
                             "file": rel_str,
-                            "line": line_number(text, match.start()),
+                            "line": line_number(sanitized_text, match.start()),
                             "rule": "forbidden_pattern",
                             "message": message,
                         }

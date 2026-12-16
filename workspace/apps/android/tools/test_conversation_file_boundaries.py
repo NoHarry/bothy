@@ -62,24 +62,28 @@ class ConversationFileBoundaryTest(unittest.TestCase):
         mobile_server = nested_android_root / 'bothy-mobile-server/src/main/kotlin/ReturnedStore.kt'
         mobile_server.parent.mkdir(parents=True)
         mobile_server.write_text('target.writeText(json)')
-        flutter_host = (
-            Path(self.tmp.name)
-            / 'apps'
-            / 'flutter'
-            / 'android'
-            / 'app'
-            / 'src'
-            / 'main'
-            / 'kotlin'
-            / 'ReturnedStore.kt'
+        flutter_main = (
+            Path(self.tmp.name) / 'apps' / 'flutter' / 'android' / 'app' / 'src' / 'main' / 'kotlin' / 'ReturnedStore.kt'
         )
-        flutter_host.parent.mkdir(parents=True)
-        flutter_host.write_text('context.openFileOutput("transcript", 0)')
+        flutter_main.parent.mkdir(parents=True)
+        flutter_main.write_text('context.openFileOutput("transcript", 0)')
+        flutter_release_java = (
+            Path(self.tmp.name) / 'apps' / 'flutter' / 'android' / 'app' / 'src' / 'release' / 'java' / 'Leak.java'
+        )
+        flutter_release_java.parent.mkdir(parents=True)
+        flutter_release_java.write_text('new FileWriter(target);')
+        flutter_test = (
+            Path(self.tmp.name) / 'apps' / 'flutter' / 'android' / 'app' / 'src' / 'test' / 'kotlin' / 'AllowedTest.kt'
+        )
+        flutter_test.parent.mkdir(parents=True)
+        flutter_test.write_text('target.writeText(json)')
         with contextlib.redirect_stdout(io.StringIO()) as output:
             result = checker.main()
         self.assertNotEqual(0, result)
         self.assertIn('bothy-mobile-server/', output.getvalue())
         self.assertIn('../flutter/android/app/src/main/kotlin/', output.getvalue())
+        self.assertIn('../flutter/android/app/src/release/java/', output.getvalue())
+        self.assertNotIn('AllowedTest.kt', output.getvalue())
 
     def test_an_unscoped_cache_helper_cannot_restore_a_conversation_writer_in_another_file(self):
         self.assertTrue(checker.problems(self.source(), 'cacheDrawnPage(File(root, "new-conversation-state.json"), json)'))

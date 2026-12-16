@@ -57,13 +57,15 @@ def run_git(*args: str) -> str:
 
 
 def staged_paths() -> list[str]:
-    output = run_git("diff", "--cached", "--name-only", "--diff-filter=ACMR")
-    return [line.strip() for line in output.splitlines() if line.strip()]
+    output = run_git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR")
+    return [path for path in output.split("\0") if path]
 
 
 def staged_added_lines() -> list[tuple[str, int, str]]:
     """Return (path, line_number, text) for every staged added line."""
-    output = run_git("diff", "--cached", "--unified=0", "--diff-filter=ACMR")
+    output = run_git(
+        "-c", "core.quotePath=false", "diff", "--cached", "--unified=0", "--diff-filter=ACMR"
+    )
     entries: list[tuple[str, int, str]] = []
     path = ""
     line_no = 0

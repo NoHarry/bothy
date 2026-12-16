@@ -90,7 +90,7 @@ git_hooks:
       - "python scripts/lint_goal_contract.py"
       - "python scripts/lint_prd_review_signoff.py"
       - "python scripts/validate_workflow.py"
-      - "python scripts/validate_harness_sync.py"
+      - "python scripts/validate_harness_sync.py --staged"
       - "python scripts/lint_memory.py"
       - "python scripts/lint_deps.py --warn-on-unresolved"
       - "python scripts/lint_quality.py"
@@ -109,6 +109,8 @@ architecture:
       path: "workspace/apps/android/bothy-app/src/main"
       level: 0
       import_prefix: "cc.noharry.bothy.app"
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver.protocol."
     # Standalone Flutter Mobile Phone Edition Android host: imports only bothy-mobile-server, never runtime SDK directly.
     - name: "bothy_mobile"
       path: "workspace/apps/flutter/android/app/src/main"
@@ -120,20 +122,51 @@ architecture:
       path: "workspace/apps/android/bothy-server/src/main"
       level: 1
       import_prefix: "cc.noharry.bothy.server"
+      external_import_prefixes:
+        - "cc.noharry.agent.AgentRuntime"
+        - "cc.noharry.agent.ApprovalPolicy"
+        - "cc.noharry.agent.ThreadEvent"
+        - "cc.noharry.agent.ThreadOptions"
+        - "cc.noharry.agent.ToolCatalogEntry"
+        - "cc.noharry.agent.a2a."
+        - "cc.noharry.agent.androiduse."
+        - "cc.noharry.agent.appserver."
+        - "cc.noharry.agent.device."
+        - "cc.noharry.agent.mcp."
+        - "cc.noharry.agent.model."
+        - "cc.noharry.agent.runtime."
+        - "cc.noharry.agent.spi."
+        - "cc.noharry.agent.transport."
+        - "cc.noharry.bothy.voice."
+        - "cc.noharry.bothy.llm."
     # Standalone server for Bothy Mobile (Flutter Phone Edition): wraps agent-app-server, models, android-use,
     # device capabilities, cards, pages, and memory without automotive, voice, or local-LLM baggage.
     - name: "bothy_mobile_server"
       path: "workspace/apps/android/bothy-mobile-server/src/main"
       level: 1
       import_prefix: "cc.noharry.bothy.mobile.server"
+      external_import_prefixes:
+        - "cc.noharry.agent.androiduse."
+        - "cc.noharry.agent.appserver.a2ui."
+        - "cc.noharry.agent.appserver.memory."
+        - "cc.noharry.agent.appserver.models."
+        - "cc.noharry.agent.appserver.pages."
+        - "cc.noharry.agent.appserver.protocol."
+        - "cc.noharry.agent.appserver.runtime."
+        - "cc.noharry.agent.appserver.server."
+        - "cc.noharry.agent.appserver.tools."
+        - "cc.noharry.agent.device."
+        - "cc.noharry.agent.spi."
     # Bothy's part of the protocol (voice, checks, on-device model, connectors), on the app server's protocol:
     # imports neither side.
     - name: "bothy_protocol"
       path: "workspace/apps/android/bothy-protocol/src/main"
       level: 3
       import_prefix: "cc.noharry.bothy.protocol"
-  # External libraries, platform SDKs, and non-layered runtime/helper prefixes allowed during layer resolution.
-  # Specific runtime/plugin/helper boundaries are enforced strictly by architecture.isolation below.
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver.protocol."
+  # Standard platform/third-party external prefixes allowed across all layers.
+  # Runtime SDK prefixes are scoped per-layer above so unlisted cc.noharry.agent.* namespaces are never silently allowed in UI/protocol layers.
   external_import_prefixes:
     - "android."
     - "androidx."
@@ -153,9 +186,6 @@ architecture:
     - "okhttp3."
     - "okio."
     - "dalvik."
-    - "cc.noharry.agent."
-    - "cc.noharry.bothy.voice."
-    - "cc.noharry.bothy.llm."
   # The app server and its protocol are the runtime's (its repository checks their layering). The first-party plugins
   # are source modules here (workspace/apps/android/plugins/), which name nothing of Bothy and depend on no Bothy module
   # (checkPluginsStandAlone), so the directory can be a repository of its own. bothy-voice, bothy-llm and
@@ -169,8 +199,11 @@ architecture:
     - import_prefix: "cc.noharry.bothy.server"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
+      allowed_facade_paths:
         - "workspace/apps/android/bothy-app/**"
-      note: "Only bothy-server and bothy-app (via BothyServer facade) may import cc.noharry.bothy.server; mobile modules never do."
+      allowed_facade_references:
+        - "cc.noharry.bothy.server.server.BothyServer"
+      note: "Only bothy-server may import its internals; bothy-app may import only the BothyServer facade."
     - import_prefix: "cc.noharry.bothy.mobile.server"
       allowed_paths:
         - "workspace/apps/android/bothy-mobile-server/**"
@@ -197,12 +230,46 @@ architecture:
         - "workspace/apps/android/plugins/**"
         - "workspace/apps/android/bothy-app/src/androidTest/**"
       note: "bothy-app/src/main and Flutter host never import agent runtime internals directly."
+    - import_prefix: "cc.noharry.agent.spi"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/android/plugins/**"
+        - "workspace/apps/android/bothy-app/src/androidTest/**"
+      note: "bothy-app/src/main, bothy-protocol, and Flutter host never import runtime SPI directly."
+    - import_prefix: "cc.noharry.agent.mcp"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/plugins/**"
+      note: "Only bothy-server and plugins import runtime MCP internals."
+    - import_prefix: "cc.noharry.agent.model"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/plugins/**"
+      note: "Only bothy-server and plugins import runtime model clients directly."
+    - import_prefix: "cc.noharry.agent.transport"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/plugins/**"
+      note: "Only bothy-server and plugins import runtime transport internals."
     - import_prefix: "cc.noharry.agent.appserver.server"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
         - "workspace/apps/android/bothy-mobile-server/**"
         - "workspace/apps/android/plugins/**"
       note: "UI hosts talk to app servers through the protocol only, never importing appserver.server."
+    - import_prefix: "cc.noharry.agent.appserver.runtime"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/android/plugins/**"
+      note: "UI hosts never import appserver.runtime."
+    - import_prefix: "cc.noharry.agent.appserver.tools"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/android/plugins/**"
+      note: "UI hosts never import appserver.tools."
     # A plugin is known only to itself and to the exact server hosts that list it: no plugin names another's package,
     # bothy-app never imports plugin packages, and bothy-mobile-server excludes plans, images, and A2A.
     - import_prefix: "cc.noharry.agent.appserver.models"
@@ -293,7 +360,7 @@ architecture:
 quality:
   max_file_lines: 1000
   max_function_lines: 50
-  baseline_mode: "off"
+  baseline_mode: "drift_gate"
   exclude_paths:
     - "**/build/**"
     - "**/.gradle/**"
@@ -309,12 +376,12 @@ quality:
     - "**/ephemeral/**"
     - "**/Pods/**"
   forbidden_patterns:
-    - pattern: "System\\.out\\.println"
+    - pattern: 'System\.out\.println'
       message: "Use a structured logger or trace event instead of stdout."
       languages:
         - "kotlin"
         - "java"
-    - pattern: "(?<![.\\w])println\\s*\\("
+    - pattern: '(?<![.\w])println\s*\('
       message: "Use a structured logger or trace event instead of println() in production code."
       languages:
         - "kotlin"
@@ -322,7 +389,7 @@ quality:
         - "**/src/schema/**"
         - "**/src/test/**"
         - "**/src/androidTest/**"
-    - pattern: "^\\s*\\}?\\s*catch\\s*\\([^)]*\\)\\s*\\{\\s*\\}"
+    - pattern: '\bcatch\s*\([^)]*\)\s*\{\s*\}'
       message: "Empty catch blocks hide failures; handle, log, or comment why the exception is ignored."
       languages:
         - "kotlin"

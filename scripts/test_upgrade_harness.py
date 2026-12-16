@@ -2,6 +2,7 @@
 """Regression checks for harness-upgrade source provenance."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,12 +12,27 @@ from unittest import TestCase, main
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
 UPGRADE = SCRIPT_DIR / "upgrade_harness.py"
+GIT_REPO_ENV_VARS = {
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_SUPER_PREFIX",
+}
+
+
+def sanitized_env():
+    return {k: v for k, v in os.environ.items() if k not in GIT_REPO_ENV_VARS}
 
 
 def run(command, cwd, check=True):
     result = subprocess.run(
         command,
         cwd=cwd,
+        env=sanitized_env(),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -213,6 +229,21 @@ class HarnessUpgradeProvenanceTests(TestCase):
             self.assertTrue((target / payload["report_json"]).exists())
             sidecar = json.loads((target / payload["report_json"]).read_text(encoding="utf-8"))
             self.assertEqual(sidecar["source_identity"]["resolved_commit"], commit)
+
+    def test_subprocess_env_strips_caller_git_repo_variables(self):
+        original = {k: os.environ.get(k) for k in GIT_REPO_ENV_VARS}
+        try:
+            for key in GIT_REPO_ENV_VARS:
+                os.environ[key] = "/tmp/fake-caller-repo"
+            cleaned = sanitized_env()
+            for key in GIT_REPO_ENV_VARS:
+                self.assertNotIn(key, cleaned)
+        finally:
+            for key, value in original.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
 
 if __name__ == "__main__":
