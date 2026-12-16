@@ -1,853 +1,1357 @@
 {
-  "version": "1.0",
-  "generated_at": "2026-12-15T23:55:14Z",
+  "version": "1.1",
+  "generated_at": "2026-12-16T00:21:33Z",
   "project": "bothy",
   "violations": [
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/a2a/A2aClientPane.kt",
       "line": 83,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "A2aClientPane",
+      "length": 72,
       "message": "Function A2aClientPane spans 72 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/a2a/A2aProfilesPane.kt",
       "line": 135,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "A2aProfileListContent",
+      "length": 66,
       "message": "Function A2aProfileListContent spans 66 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/a2a/A2aProfilesPane.kt",
       "line": 289,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "A2aProfileAddForm",
+      "length": 53,
       "message": "Function A2aProfileAddForm spans 53 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleAdaptiveLayout.kt",
       "line": 92,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "DestinationBar",
+      "length": 62,
       "message": "Function DestinationBar spans 62 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleAdaptiveLayout.kt",
       "line": 156,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "DestinationRail",
+      "length": 60,
       "message": "Function DestinationRail spans 60 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationTimeline.kt",
-      "line": 114,
-      "rule": "max_function_lines",
-      "message": "Function MessageRow spans 95 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationTimeline.kt",
-      "line": 256,
-      "rule": "max_function_lines",
-      "message": "Function ToolRow spans 79 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationPane.kt",
-      "line": 126,
-      "rule": "max_function_lines",
-      "message": "Function RegularConversationPane spans 90 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/FilesPane.kt",
-      "line": 50,
-      "rule": "max_function_lines",
-      "message": "Function FilesPane spans 101 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationRenderItems.kt",
-      "line": 102,
-      "rule": "max_function_lines",
-      "message": "Function toRenderItems spans 88 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/SettingsPane.kt",
-      "line": 288,
-      "rule": "max_function_lines",
-      "message": "Function ProviderSettingsContent spans 53 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/SettingsPane.kt",
-      "line": 343,
-      "rule": "max_function_lines",
-      "message": "Function ProviderListPane spans 52 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleScreen.kt",
       "line": 71,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "ConsoleScreen",
+      "length": 189,
       "message": "Function ConsoleScreen spans 189 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleScreen.kt",
       "line": 475,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "CompactLayout",
+      "length": 53,
       "message": "Function CompactLayout spans 53 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleScreen.kt",
       "line": 581,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "MediumLayout",
+      "length": 62,
       "message": "Function MediumLayout spans 62 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleScreen.kt",
       "line": 656,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "ExpandedLayout",
+      "length": 80,
       "message": "Function ExpandedLayout spans 80 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/session/SessionPane.kt",
-      "line": 63,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationPane.kt",
+      "line": 126,
       "rule": "max_function_lines",
-      "message": "Function SessionPane spans 77 lines, above the limit of 50."
+      "owner": "",
+      "function": "RegularConversationPane",
+      "length": 90,
+      "message": "Function RegularConversationPane spans 90 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/session/SessionPane.kt",
-      "line": 195,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationRenderItems.kt",
+      "line": 102,
       "rule": "max_function_lines",
-      "message": "Function SessionRow spans 70 lines, above the limit of 50."
+      "owner": "List<ConversationItem>",
+      "function": "toRenderItems",
+      "length": 88,
+      "message": "Function toRenderItems spans 88 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryTimeline.kt",
-      "line": 52,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationTimeline.kt",
+      "line": 114,
       "rule": "max_function_lines",
-      "message": "Function TrajectoryTimeline spans 58 lines, above the limit of 50."
+      "owner": "",
+      "function": "MessageRow",
+      "length": 95,
+      "message": "Function MessageRow spans 95 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryTimeline.kt",
-      "line": 112,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationTimeline.kt",
+      "line": 256,
       "rule": "max_function_lines",
-      "message": "Function TimelineLaneRow spans 66 lines, above the limit of 50."
+      "owner": "",
+      "function": "ToolRow",
+      "length": 79,
+      "message": "Function ToolRow spans 79 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryScreen.kt",
-      "line": 95,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/FilesPane.kt",
+      "line": 50,
       "rule": "max_function_lines",
-      "message": "Function TrajectoryScreen spans 198 lines, above the limit of 50."
+      "owner": "",
+      "function": "FilesPane",
+      "length": 101,
+      "message": "Function FilesPane spans 101 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
-      "line": 54,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/SettingsPane.kt",
+      "line": 288,
       "rule": "max_function_lines",
-      "message": "Function TrajectoryLedger spans 72 lines, above the limit of 50."
+      "owner": "",
+      "function": "ProviderSettingsContent",
+      "length": 53,
+      "message": "Function ProviderSettingsContent spans 53 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
-      "line": 128,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/SettingsPane.kt",
+      "line": 343,
       "rule": "max_function_lines",
-      "message": "Function TrajectoryRunHeader spans 63 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
-      "line": 193,
-      "rule": "max_function_lines",
-      "message": "Function TrajectoryRecordRow spans 71 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryToolbar.kt",
-      "line": 48,
-      "rule": "max_function_lines",
-      "message": "Function TrajectoryToolbar spans 122 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryInspector.kt",
-      "line": 58,
-      "rule": "max_function_lines",
-      "message": "Function TrajectoryInspector spans 100 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpProvidersPane.kt",
-      "line": 117,
-      "rule": "max_function_lines",
-      "message": "Function McpProviderList spans 52 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
-      "line": 203,
-      "rule": "max_function_lines",
-      "message": "Function ConnectorsDialog spans 53 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
-      "line": 259,
-      "rule": "max_function_lines",
-      "message": "Function ConnectorMarket spans 60 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
-      "line": 472,
-      "rule": "max_function_lines",
-      "message": "Function ConnectorDetail spans 61 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
-      "line": 719,
-      "rule": "max_function_lines",
-      "message": "Function AccountPanel spans 79 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpConnectorDetail.kt",
-      "line": 73,
-      "rule": "max_function_lines",
-      "message": "Function McpConnectorDetail spans 77 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpConnectorDetail.kt",
-      "line": 173,
-      "rule": "max_function_lines",
-      "message": "Function ConnectedPanel spans 54 lines, above the limit of 50."
+      "owner": "",
+      "function": "ProviderListPane",
+      "length": 52,
+      "message": "Function ProviderListPane spans 52 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ui/HtmlViewerDialog.kt",
       "line": 54,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "HtmlViewerDialog",
+      "length": 79,
       "message": "Function HtmlViewerDialog spans 79 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ui/PopupMenu.kt",
       "line": 96,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "PopupMenuItem",
+      "length": 62,
       "message": "Function PopupMenuItem spans 62 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ui/PopupMenu.kt",
       "line": 186,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "SelectableOptionRow",
+      "length": 70,
       "message": "Function SelectableOptionRow spans 70 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-server/src/main/java/cc/noharry/bothy/server/voice/VoiceConfig.kt",
-      "line": 148,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
+      "line": 203,
       "rule": "max_function_lines",
-      "message": "Function saveVoiceConfig spans 52 lines, above the limit of 50."
+      "owner": "",
+      "function": "ConnectorsDialog",
+      "length": 53,
+      "message": "Function ConnectorsDialog spans 53 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-server/src/main/java/cc/noharry/bothy/server/voice/tts/TtsAnnouncer.kt",
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
+      "line": 259,
+      "rule": "max_function_lines",
+      "owner": "ColumnScope",
+      "function": "ConnectorMarket",
+      "length": 60,
+      "message": "Function ConnectorMarket spans 60 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
+      "line": 472,
+      "rule": "max_function_lines",
+      "owner": "ColumnScope",
+      "function": "ConnectorDetail",
+      "length": 61,
+      "message": "Function ConnectorDetail spans 61 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
+      "line": 719,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "AccountPanel",
+      "length": 79,
+      "message": "Function AccountPanel spans 79 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpConnectorDetail.kt",
+      "line": 73,
+      "rule": "max_function_lines",
+      "owner": "ColumnScope",
+      "function": "McpConnectorDetail",
+      "length": 77,
+      "message": "Function McpConnectorDetail spans 77 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpConnectorDetail.kt",
+      "line": 173,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "ConnectedPanel",
+      "length": 54,
+      "message": "Function ConnectedPanel spans 54 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpProvidersPane.kt",
+      "line": 117,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "McpProviderList",
+      "length": 52,
+      "message": "Function McpProviderList spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/session/SessionPane.kt",
       "line": 63,
       "rule": "max_function_lines",
-      "message": "Function observe spans 57 lines, above the limit of 50."
+      "owner": "",
+      "function": "SessionPane",
+      "length": 77,
+      "message": "Function SessionPane spans 77 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-server/src/main/java/cc/noharry/bothy/server/voice/tts/TtsAnnouncer.kt",
-      "line": 372,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/session/SessionPane.kt",
+      "line": 195,
       "rule": "max_function_lines",
-      "message": "Function stop spans 199 lines, above the limit of 50."
+      "owner": "",
+      "function": "SessionRow",
+      "length": 70,
+      "message": "Function SessionRow spans 70 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-protocol/src/main/kotlin/cc/noharry/bothy/protocol/view/OverlayHud.kt",
-      "line": 82,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryInspector.kt",
+      "line": 58,
       "rule": "max_function_lines",
-      "message": "Function overlayHud spans 75 lines, above the limit of 50."
+      "owner": "",
+      "function": "TrajectoryInspector",
+      "length": 100,
+      "message": "Function TrajectoryInspector spans 100 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-protocol/src/main/kotlin/cc/noharry/bothy/protocol/view/A2aClientHud.kt",
-      "line": 19,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
+      "line": 54,
       "rule": "max_function_lines",
-      "message": "Function overlayHud spans 92 lines, above the limit of 50."
+      "owner": "",
+      "function": "TrajectoryLedger",
+      "length": 72,
+      "message": "Function TrajectoryLedger spans 72 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-mobile-server/src/test/kotlin/cc/noharry/bothy/mobile/server/MobileReleaseHardeningTest.kt",
-      "line": 72,
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
+      "line": 128,
       "rule": "max_function_lines",
-      "message": "Function flutterAndAndroidBuildsAlignVersionsAndSdk spans 119 lines, above the limit of 50."
+      "owner": "",
+      "function": "TrajectoryRunHeader",
+      "length": 63,
+      "message": "Function TrajectoryRunHeader spans 63 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
+      "line": 193,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryRecordRow",
+      "length": 71,
+      "message": "Function TrajectoryRecordRow spans 71 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryScreen.kt",
+      "line": 95,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryScreen",
+      "length": 198,
+      "message": "Function TrajectoryScreen spans 198 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryTimeline.kt",
+      "line": 52,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryTimeline",
+      "length": 58,
+      "message": "Function TrajectoryTimeline spans 58 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryTimeline.kt",
+      "line": 112,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TimelineLaneRow",
+      "length": 66,
+      "message": "Function TimelineLaneRow spans 66 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryToolbar.kt",
+      "line": 48,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryToolbar",
+      "length": 122,
+      "message": "Function TrajectoryToolbar spans 122 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-playground/src/main/java/cc/noharry/bothy/playground/headunit/HeadUnit.kt",
       "line": 122,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "SimulatedHeadUnit",
+      "length": 65,
       "message": "Function SimulatedHeadUnit spans 65 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-playground/src/main/java/cc/noharry/bothy/playground/headunit/HeadUnitLayouts.kt",
       "line": 117,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "MapHeadUnit",
+      "length": 58,
       "message": "Function MapHeadUnit spans 58 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/plugins/agent-device-capabilities/src/main/kotlin/cc/noharry/agent/device/DeviceMediaGateway.kt",
-      "line": 79,
+      "file": "workspace/apps/android/bothy-protocol/src/main/kotlin/cc/noharry/bothy/protocol/view/A2aClientHud.kt",
+      "line": 19,
       "rule": "max_function_lines",
-      "message": "Function setVolume spans 110 lines, above the limit of 50."
+      "owner": "A2aClientState",
+      "function": "overlayHud",
+      "length": 92,
+      "message": "Function overlayHud spans 92 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/plugins/agent-device-capabilities/src/main/kotlin/cc/noharry/agent/device/DeviceCalendarMcpProvider.kt",
-      "line": 51,
+      "file": "workspace/apps/android/bothy-protocol/src/main/kotlin/cc/noharry/bothy/protocol/view/OverlayHud.kt",
+      "line": 82,
       "rule": "max_function_lines",
-      "message": "Function createEvent spans 145 lines, above the limit of 50."
+      "owner": "ServerState",
+      "function": "overlayHud",
+      "length": 75,
+      "message": "Function overlayHud spans 75 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/main/java/cc/noharry/bothy/server/voice/VoiceConfig.kt",
+      "line": 148,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "saveVoiceConfig",
+      "length": 52,
+      "message": "Function saveVoiceConfig spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/main/java/cc/noharry/bothy/server/voice/tts/TtsAnnouncer.kt",
+      "line": 63,
+      "rule": "max_function_lines",
+      "owner": "TtsAnnouncer",
+      "function": "observe",
+      "length": 57,
+      "message": "Function observe spans 57 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/VoiceDetachmentParityTest.kt",
       "line": 315,
       "rule": "max_function_lines",
+      "owner": "VoiceDetachmentParityTest",
+      "function": "runTextTurn",
+      "length": 57,
       "message": "Function runTextTurn spans 57 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/realtime/DoubaoRealtimeTest.kt",
-      "line": 182,
-      "rule": "max_function_lines",
-      "message": "Function onMessage spans 91 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/realtime/RealtimePrivacyTest.kt",
       "line": 70,
       "rule": "max_function_lines",
+      "owner": "RealtimePrivacyTest",
+      "function": "realAgentPathExcludesBystanderDoubaoSmallTalkAndRecentAsrFromLogDbAndModel",
+      "length": 129,
       "message": "Function realAgentPathExcludesBystanderDoubaoSmallTalkAndRecentAsrFromLogDbAndModel spans 129 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/realtime/RealtimePrivacyTest.kt",
       "line": 200,
       "rule": "max_function_lines",
+      "owner": "RealtimePrivacyTest",
+      "function": "explicitAskXiaoboIsRecordedVerbatimAndDropConditionsSurfaceVisibleNotices",
+      "length": 72,
       "message": "Function explicitAskXiaoboIsRecordedVerbatimAndDropConditionsSurfaceVisibleNotices spans 72 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/realtime/RealtimePrivacyTest.kt",
-      "line": 341,
+      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/tts/TtsFollowUpTest.kt",
+      "line": 43,
       "rule": "max_function_lines",
-      "message": "Function started spans 69 lines, above the limit of 50."
+      "owner": "TtsFollowUpTest",
+      "function": "optionListsAreShownButOnlyTheRecommendingQuestionIsSpoken",
+      "length": 54,
+      "message": "Function optionListsAreShownButOnlyTheRecommendingQuestionIsSpoken spans 54 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/tts/TtsFollowUpTest.kt",
+      "line": 98,
+      "rule": "max_function_lines",
+      "owner": "TtsFollowUpTest",
+      "function": "longMultiIntentLeadKeepsEveryWholeSentenceThatFits",
+      "length": 65,
+      "message": "Function longMultiIntentLeadKeepsEveryWholeSentenceThatFits spans 65 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/android/bothy-voice/src/test/kotlin/cc/noharry/bothy/voice/DashScopeAsrEngineTest.kt",
       "line": 61,
       "rule": "max_function_lines",
+      "owner": "DashScopeAsrEngineTest",
+      "function": "withServer",
+      "length": 53,
       "message": "Function withServer spans 53 lines, above the limit of 50."
     },
     {
-      "file": "workspace/apps/flutter/test/hardening_widget_r6_cases.dart",
-      "line": 23,
+      "file": "workspace/apps/android/plugins/agent-app-pages/src/test/java/cc/noharry/agent/appserver/pages/PageLogRestoreTest.kt",
+      "line": 36,
       "rule": "max_function_lines",
-      "message": "Function registerHardeningWidgetR6Tests spans 545 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/widget_test.dart",
-      "line": 12,
-      "rule": "max_function_lines",
-      "message": "Function main spans 682 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r6_reconciliation_cases.dart",
-      "line": 33,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR6ReconciliationTests spans 864 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r6_provenance_cases.dart",
-      "line": 8,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR6ProvenanceTests spans 816 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r5_approvals_cases.dart",
-      "line": 9,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR5ApprovalTests spans 835 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r4_approvals_cases.dart",
-      "line": 23,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR4ApprovalTests spans 818 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r7_provenance_cases.dart",
-      "line": 34,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR7ProvenanceTests spans 688 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_widget_r3_cases.dart",
-      "line": 26,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningWidgetR3Tests spans 372 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r5_anchors_cases.dart",
-      "line": 23,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR5AnchorTests spans 605 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/fixture_transport.dart",
-      "line": 74,
-      "rule": "max_function_lines",
-      "message": "Function send spans 69 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r2_state_cases.dart",
-      "line": 98,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR2StateTests spans 779 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_widget_test.dart",
-      "line": 40,
-      "rule": "max_function_lines",
-      "message": "Function main spans 840 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_test.dart",
-      "line": 33,
-      "rule": "max_function_lines",
-      "message": "Function main spans 815 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r2_approvals_cases.dart",
-      "line": 17,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR2ApprovalTests spans 980 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r9_recovery_cases.dart",
-      "line": 190,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR9RecoveryTests spans 51 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_widget_r2_cases.dart",
-      "line": 38,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningWidgetR2Tests spans 926 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r4_runtime_cases.dart",
-      "line": 15,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR4RuntimeTests spans 303 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r8_tool_cases.dart",
-      "line": 33,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR8ToolTests spans 484 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r4_lifecycle_cases.dart",
-      "line": 10,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR4LifecycleTests spans 465 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r3_cases.dart",
-      "line": 15,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR3Tests spans 930 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r2_transport_paging_cases.dart",
-      "line": 3,
-      "rule": "max_function_lines",
-      "message": "Function _registerHardeningStoreR2TransportAndPagingTests spans 158 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/protocol_rpc_test.dart",
-      "line": 18,
-      "rule": "max_function_lines",
-      "message": "Function main spans 275 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r7_identity_cases.dart",
-      "line": 31,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR7IdentityTests spans 789 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r8_recovery_cases.dart",
-      "line": 31,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR8RecoveryTests spans 675 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_widget_r7_cases.dart",
-      "line": 26,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningWidgetR7Tests spans 469 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_store_r8_move_cases.dart",
-      "line": 33,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningStoreR8MoveTests spans 501 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_widget_r4_cases.dart",
-      "line": 23,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningWidgetR4Tests spans 365 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/hardening_widget_r5_cases.dart",
-      "line": 23,
-      "rule": "max_function_lines",
-      "message": "Function registerHardeningWidgetR5Tests spans 695 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/test/state_reducer_test.dart",
-      "line": 12,
-      "rule": "max_function_lines",
-      "message": "Function main spans 417 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_approval_reconciler.dart",
-      "line": 75,
-      "rule": "max_function_lines",
-      "message": "Function syncApprovalEvidenceForState spans 372 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_approval_reconciler.dart",
-      "line": 906,
-      "rule": "max_function_lines",
-      "message": "Function applyApprovalResolvedToState spans 58 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_store_settings.dart",
-      "line": 153,
-      "rule": "max_function_lines",
-      "message": "Function setStreamEnabled spans 92 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
-      "line": 148,
-      "rule": "max_function_lines",
-      "message": "Function applyNotificationToState spans 61 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
-      "line": 210,
-      "rule": "max_function_lines",
-      "message": "Function _applyThreadListChanged spans 107 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
-      "line": 318,
-      "rule": "max_function_lines",
-      "message": "Function _applyThreadDeleted spans 64 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
-      "line": 390,
-      "rule": "max_function_lines",
-      "message": "Function applyOlderPageToState spans 226 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
-      "line": 707,
-      "rule": "max_function_lines",
-      "message": "Function _applyItemNotification spans 244 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/approval_json.dart",
-      "line": 419,
-      "rule": "max_function_lines",
-      "message": "Function _parseString spans 54 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_store.dart",
-      "line": 259,
-      "rule": "max_function_lines",
-      "message": "Function _connectOnce spans 103 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_store.dart",
-      "line": 570,
-      "rule": "max_function_lines",
-      "message": "Function loadOlder spans 84 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_store.dart",
-      "line": 664,
-      "rule": "max_function_lines",
-      "message": "Function _onServerNotification spans 52 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_store_interactions.dart",
-      "line": 227,
-      "rule": "max_function_lines",
-      "message": "Function _onReverseApproval spans 177 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/bothy_store_interactions.dart",
-      "line": 584,
-      "rule": "max_function_lines",
-      "message": "Function _recoverStuckRespondingApproval spans 56 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/state/approval_contradictions.dart",
-      "line": 552,
-      "rule": "max_function_lines",
-      "message": "Function doesNotificationAffectApprovals spans 107 lines, above the limit of 50."
+      "owner": "PageLogRestoreTest",
+      "function": "aPrunedPageIsReadFromItsToolCallAfterTheStoreReopens",
+      "length": 51,
+      "message": "Function aPrunedPageIsReadFromItsToolCallAfterTheStoreReopens spans 51 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/design/bothy_theme.dart",
       "line": 180,
       "rule": "max_function_lines",
+      "owner": "",
+      "function": "buildBothyTheme",
+      "length": 160,
       "message": "Function buildBothyTheme spans 160 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/protocol/bothy_client.dart",
-      "line": 133,
-      "rule": "max_function_lines",
-      "message": "Function _handleLegacyApprovalRequest spans 53 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/protocol/rpc_peer.dart",
-      "line": 82,
-      "rule": "max_function_lines",
-      "message": "Function _deliver spans 60 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/protocol/rpc_peer.dart",
-      "line": 214,
-      "rule": "max_function_lines",
-      "message": "Function request spans 85 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/protocol/rpc_peer.dart",
-      "line": 418,
-      "rule": "max_function_lines",
-      "message": "Function _dispatchReverseRequest spans 93 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/transcript_item_widgets.dart",
-      "line": 137,
-      "rule": "max_function_lines",
-      "message": "Function build spans 72 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/transcript_item_widgets.dart",
-      "line": 225,
-      "rule": "max_function_lines",
-      "message": "Function build spans 56 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/transcript_item_widgets.dart",
-      "line": 403,
-      "rule": "max_function_lines",
-      "message": "Function build spans 62 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/drawn_page_card.dart",
-      "line": 86,
-      "rule": "max_function_lines",
-      "message": "Function build spans 98 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/drawn_page_card.dart",
-      "line": 185,
-      "rule": "max_function_lines",
-      "message": "Function _openFullViewer spans 77 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/saved_picture_card.dart",
-      "line": 87,
-      "rule": "max_function_lines",
-      "message": "Function build spans 106 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/markdown_message.dart",
-      "line": 49,
-      "rule": "max_function_lines",
-      "message": "Function _buildBlock spans 73 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/markdown_message.dart",
-      "line": 213,
-      "rule": "max_function_lines",
-      "message": "Function _inlineSpan spans 67 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/markdown_message.dart",
-      "line": 289,
-      "rule": "max_function_lines",
-      "message": "Function build spans 85 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/chat_composer.dart",
-      "line": 76,
-      "rule": "max_function_lines",
-      "message": "Function build spans 132 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/question_card_widget.dart",
-      "line": 79,
-      "rule": "max_function_lines",
-      "message": "Function build spans 94 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/offer_cards_widget.dart",
-      "line": 70,
-      "rule": "max_function_lines",
-      "message": "Function build spans 123 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/offer_cards_widget.dart",
-      "line": 194,
-      "rule": "max_function_lines",
-      "message": "Function _buildItems spans 121 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/chat/offer_cards_widget.dart",
-      "line": 533,
-      "rule": "max_function_lines",
-      "message": "Function _buildControl spans 102 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/chat/chat_banners.dart",
       "line": 25,
       "rule": "max_function_lines",
+      "owner": "ChatConnectionBanner",
+      "function": "build",
+      "length": 88,
       "message": "Function build spans 88 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/chat/chat_banners.dart",
       "line": 129,
       "rule": "max_function_lines",
+      "owner": "ChatPendingBanners",
+      "function": "build",
+      "length": 71,
       "message": "Function build spans 71 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/chat/chat_banners.dart",
       "line": 214,
       "rule": "max_function_lines",
+      "owner": "ChatWelcomeView",
+      "function": "build",
+      "length": 73,
       "message": "Function build spans 73 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/chat_banners.dart",
+      "line": 290,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "showQuickModelSwitcher",
+      "length": 82,
+      "message": "Function showQuickModelSwitcher spans 82 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/chat_composer.dart",
+      "line": 76,
+      "rule": "max_function_lines",
+      "owner": "_ChatComposerState",
+      "function": "build",
+      "length": 132,
+      "message": "Function build spans 132 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/chat/chat_screen.dart",
       "line": 142,
       "rule": "max_function_lines",
+      "owner": "_ChatScreenState",
+      "function": "_onStoreChanged",
+      "length": 70,
       "message": "Function _onStoreChanged spans 70 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/chat/chat_screen.dart",
       "line": 426,
       "rule": "max_function_lines",
+      "owner": "_ChatScreenState",
+      "function": "build",
+      "length": 109,
       "message": "Function build spans 109 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/chat/chat_screen.dart",
       "line": 536,
       "rule": "max_function_lines",
+      "owner": "_ChatScreenState",
+      "function": "_buildTranscript",
+      "length": 102,
       "message": "Function _buildTranscript spans 102 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/drawn_page_card.dart",
+      "line": 86,
+      "rule": "max_function_lines",
+      "owner": "_DrawnPageCardState",
+      "function": "build",
+      "length": 98,
+      "message": "Function build spans 98 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/drawn_page_card.dart",
+      "line": 185,
+      "rule": "max_function_lines",
+      "owner": "_DrawnPageCardState",
+      "function": "_openFullViewer",
+      "length": 77,
+      "message": "Function _openFullViewer spans 77 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/markdown_message.dart",
+      "line": 49,
+      "rule": "max_function_lines",
+      "owner": "MarkdownMessage",
+      "function": "_buildBlock",
+      "length": 73,
+      "message": "Function _buildBlock spans 73 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/markdown_message.dart",
+      "line": 213,
+      "rule": "max_function_lines",
+      "owner": "MarkdownMessage",
+      "function": "_inlineSpan",
+      "length": 67,
+      "message": "Function _inlineSpan spans 67 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/markdown_message.dart",
+      "line": 289,
+      "rule": "max_function_lines",
+      "owner": "_CodeBlockView",
+      "function": "build",
+      "length": 85,
+      "message": "Function build spans 85 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/offer_cards_widget.dart",
+      "line": 70,
+      "rule": "max_function_lines",
+      "owner": "_WidgetCardView",
+      "function": "build",
+      "length": 123,
+      "message": "Function build spans 123 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/offer_cards_widget.dart",
+      "line": 194,
+      "rule": "max_function_lines",
+      "owner": "_WidgetCardView",
+      "function": "_buildItems",
+      "length": 121,
+      "message": "Function _buildItems spans 121 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/offer_cards_widget.dart",
+      "line": 533,
+      "rule": "max_function_lines",
+      "owner": "_ControlPanelCardState",
+      "function": "_buildControl",
+      "length": 102,
+      "message": "Function _buildControl spans 102 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/question_card_widget.dart",
+      "line": 79,
+      "rule": "max_function_lines",
+      "owner": "_SingleQuestionCardState",
+      "function": "build",
+      "length": 94,
+      "message": "Function build spans 94 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/saved_picture_card.dart",
+      "line": 87,
+      "rule": "max_function_lines",
+      "owner": "_SavedPictureCardState",
+      "function": "build",
+      "length": 106,
+      "message": "Function build spans 106 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/transcript_item_widgets.dart",
+      "line": 137,
+      "rule": "max_function_lines",
+      "owner": "_MessageRow",
+      "function": "build",
+      "length": 72,
+      "message": "Function build spans 72 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/transcript_item_widgets.dart",
+      "line": 225,
+      "rule": "max_function_lines",
+      "owner": "_ToolCallRow",
+      "function": "build",
+      "length": 56,
+      "message": "Function build spans 56 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/chat/transcript_item_widgets.dart",
+      "line": 403,
+      "rule": "max_function_lines",
+      "owner": "_CollapsiblePill",
+      "function": "build",
+      "length": 62,
+      "message": "Function build spans 62 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/interactions/approval_sheet.dart",
+      "line": 121,
+      "rule": "max_function_lines",
+      "owner": "_ApprovalSheetState",
+      "function": "build",
+      "length": 231,
+      "message": "Function build spans 231 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/interactions/elicitation_sheet.dart",
       "line": 161,
       "rule": "max_function_lines",
+      "owner": "_ElicitationSheetState",
+      "function": "build",
+      "length": 100,
       "message": "Function build spans 100 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/interactions/elicitation_sheet.dart",
       "line": 309,
       "rule": "max_function_lines",
+      "owner": "_ElicitationSheetState",
+      "function": "_buildField",
+      "length": 65,
       "message": "Function _buildField spans 65 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/interactions/approval_sheet.dart",
-      "line": 121,
-      "rule": "max_function_lines",
-      "message": "Function build spans 231 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/usage_data_screen.dart",
-      "line": 46,
-      "rule": "max_function_lines",
-      "message": "Function build spans 216 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
-      "line": 36,
-      "rule": "max_function_lines",
-      "message": "Function build spans 179 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
-      "line": 233,
-      "rule": "max_function_lines",
-      "message": "Function _inspectTools spans 67 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
-      "line": 395,
-      "rule": "max_function_lines",
-      "message": "Function _save spans 55 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
-      "line": 452,
-      "rule": "max_function_lines",
-      "message": "Function build spans 101 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
-      "line": 575,
-      "rule": "max_function_lines",
-      "message": "Function build spans 61 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/model_settings_screen.dart",
-      "line": 32,
-      "rule": "max_function_lines",
-      "message": "Function build spans 234 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/settings/appearance_language_screen.dart",
       "line": 49,
       "rule": "max_function_lines",
+      "owner": "_AppearanceLanguageScreenState",
+      "function": "build",
+      "length": 150,
       "message": "Function build spans 150 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/provider_editor_dialog.dart",
-      "line": 153,
-      "rule": "max_function_lines",
-      "message": "Function _save spans 62 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/provider_editor_dialog.dart",
-      "line": 217,
-      "rule": "max_function_lines",
-      "message": "Function build spans 158 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/provider_editor_dialog.dart",
-      "line": 446,
-      "rule": "max_function_lines",
-      "message": "Function _save spans 51 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/flutter/lib/features/settings/provider_editor_dialog.dart",
-      "line": 499,
-      "rule": "max_function_lines",
-      "message": "Function build spans 91 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/settings/device_control_screen.dart",
       "line": 31,
       "rule": "max_function_lines",
+      "owner": "_DeviceControlScreenState",
+      "function": "build",
+      "length": 242,
       "message": "Function build spans 242 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/settings/memory_screen.dart",
       "line": 18,
       "rule": "max_function_lines",
+      "owner": "MemoryScreen",
+      "function": "build",
+      "length": 128,
       "message": "Function build spans 128 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/settings/memory_screen.dart",
       "line": 261,
       "rule": "max_function_lines",
+      "owner": "_MemoryEditorDialogState",
+      "function": "build",
+      "length": 67,
       "message": "Function build spans 67 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/model_settings_screen.dart",
+      "line": 32,
+      "rule": "max_function_lines",
+      "owner": "_ModelSettingsScreenState",
+      "function": "build",
+      "length": 234,
+      "message": "Function build spans 234 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/provider_editor_dialog.dart",
+      "line": 153,
+      "rule": "max_function_lines",
+      "owner": "_ProviderEditorDialogState",
+      "function": "_save",
+      "length": 62,
+      "message": "Function _save spans 62 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/provider_editor_dialog.dart",
+      "line": 217,
+      "rule": "max_function_lines",
+      "owner": "_ProviderEditorDialogState",
+      "function": "build",
+      "length": 158,
+      "message": "Function build spans 158 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/provider_editor_dialog.dart",
+      "line": 446,
+      "rule": "max_function_lines",
+      "owner": "_ModelParametersSheetState",
+      "function": "_save",
+      "length": 51,
+      "message": "Function _save spans 51 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/provider_editor_dialog.dart",
+      "line": 499,
+      "rule": "max_function_lines",
+      "owner": "_ModelParametersSheetState",
+      "function": "build",
+      "length": 91,
+      "message": "Function build spans 91 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/settings/settings_home_screen.dart",
       "line": 27,
       "rule": "max_function_lines",
+      "owner": "SettingsHomeScreen",
+      "function": "build",
+      "length": 114,
       "message": "Function build spans 114 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
+      "line": 36,
+      "rule": "max_function_lines",
+      "owner": "_ToolsMcpSkillsScreenState",
+      "function": "build",
+      "length": 179,
+      "message": "Function build spans 179 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
+      "line": 233,
+      "rule": "max_function_lines",
+      "owner": "_ToolsMcpSkillsScreenState",
+      "function": "_inspectTools",
+      "length": 67,
+      "message": "Function _inspectTools spans 67 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
+      "line": 395,
+      "rule": "max_function_lines",
+      "owner": "_McpServerEditorDialogState",
+      "function": "_save",
+      "length": 55,
+      "message": "Function _save spans 55 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
+      "line": 452,
+      "rule": "max_function_lines",
+      "owner": "_McpServerEditorDialogState",
+      "function": "build",
+      "length": 101,
+      "message": "Function build spans 101 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/tools_mcp_skills_screen.dart",
+      "line": 575,
+      "rule": "max_function_lines",
+      "owner": "_McpProviderTile",
+      "function": "build",
+      "length": 61,
+      "message": "Function build spans 61 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/features/settings/usage_data_screen.dart",
+      "line": 46,
+      "rule": "max_function_lines",
+      "owner": "_UsageDataScreenState",
+      "function": "build",
+      "length": 216,
+      "message": "Function build spans 216 lines, above the limit of 50."
     },
     {
       "file": "workspace/apps/flutter/lib/features/threads/thread_drawer.dart",
       "line": 28,
       "rule": "max_function_lines",
+      "owner": "ThreadDrawer",
+      "function": "build",
+      "length": 111,
       "message": "Function build spans 111 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/protocol/bothy_client.dart",
+      "line": 133,
+      "rule": "max_function_lines",
+      "owner": "BothyClient",
+      "function": "_handleLegacyApprovalRequest",
+      "length": 53,
+      "message": "Function _handleLegacyApprovalRequest spans 53 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/protocol/rpc_peer.dart",
+      "line": 82,
+      "rule": "max_function_lines",
+      "owner": "ReverseRpcResponder",
+      "function": "_deliver",
+      "length": 60,
+      "message": "Function _deliver spans 60 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/protocol/rpc_peer.dart",
+      "line": 214,
+      "rule": "max_function_lines",
+      "owner": "RpcPeer",
+      "function": "request",
+      "length": 85,
+      "message": "Function request spans 85 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/protocol/rpc_peer.dart",
+      "line": 418,
+      "rule": "max_function_lines",
+      "owner": "RpcPeer",
+      "function": "_dispatchReverseRequest",
+      "length": 93,
+      "message": "Function _dispatchReverseRequest spans 93 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/approval_context.dart",
+      "line": 14,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "findApprovalAnchorIndex",
+      "length": 93,
+      "message": "Function findApprovalAnchorIndex spans 93 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/approval_context.dart",
+      "line": 244,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "resolveApprovalContext",
+      "length": 327,
+      "message": "Function resolveApprovalContext spans 327 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/approval_context.dart",
+      "line": 577,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "correlatePrecedingToolCall",
+      "length": 55,
+      "message": "Function correlatePrecedingToolCall spans 55 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/approval_contradictions.dart",
+      "line": 82,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "collectSuspendedApprovalIdsOnRemoval",
+      "length": 61,
+      "message": "Function collectSuspendedApprovalIdsOnRemoval spans 61 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/approval_contradictions.dart",
+      "line": 391,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "reconcileTargetedRecoverySnapshot",
+      "length": 157,
+      "message": "Function reconcileTargetedRecoverySnapshot spans 157 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/approval_contradictions.dart",
+      "line": 552,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "doesNotificationAffectApprovals",
+      "length": 107,
+      "message": "Function doesNotificationAffectApprovals spans 107 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/approval_evidence.dart",
+      "line": 218,
+      "rule": "max_function_lines",
+      "owner": "ApprovalEvidence",
+      "function": "copyWith",
+      "length": 99,
+      "message": "Function copyWith spans 99 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/approval_json.dart",
+      "line": 419,
+      "rule": "max_function_lines",
+      "owner": "_LosslessJsonParser",
+      "function": "_parseString",
+      "length": 54,
+      "message": "Function _parseString spans 54 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_approval_reconciler.dart",
+      "line": 75,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "syncApprovalEvidenceForState",
+      "length": 372,
+      "message": "Function syncApprovalEvidenceForState spans 372 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_approval_reconciler.dart",
+      "line": 466,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "applyThreadSelectedToState",
+      "length": 249,
+      "message": "Function applyThreadSelectedToState spans 249 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_approval_reconciler.dart",
+      "line": 717,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "reconcileSnapshotApprovalsForState",
+      "length": 187,
+      "message": "Function reconcileSnapshotApprovalsForState spans 187 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_approval_reconciler.dart",
+      "line": 906,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "applyApprovalResolvedToState",
+      "length": 58,
+      "message": "Function applyApprovalResolvedToState spans 58 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
+      "line": 148,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "applyNotificationToState",
+      "length": 61,
+      "message": "Function applyNotificationToState spans 61 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
+      "line": 210,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "_applyThreadListChanged",
+      "length": 107,
+      "message": "Function _applyThreadListChanged spans 107 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
+      "line": 318,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "_applyThreadDeleted",
+      "length": 64,
+      "message": "Function _applyThreadDeleted spans 64 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
+      "line": 390,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "applyOlderPageToState",
+      "length": 226,
+      "message": "Function applyOlderPageToState spans 226 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_reducer.dart",
+      "line": 707,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "_applyItemNotification",
+      "length": 244,
+      "message": "Function _applyItemNotification spans 244 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_store.dart",
+      "line": 259,
+      "rule": "max_function_lines",
+      "owner": "BothyStore",
+      "function": "_connectOnce",
+      "length": 103,
+      "message": "Function _connectOnce spans 103 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_store.dart",
+      "line": 570,
+      "rule": "max_function_lines",
+      "owner": "BothyStore",
+      "function": "loadOlder",
+      "length": 84,
+      "message": "Function loadOlder spans 84 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_store.dart",
+      "line": 664,
+      "rule": "max_function_lines",
+      "owner": "BothyStore",
+      "function": "_onServerNotification",
+      "length": 52,
+      "message": "Function _onServerNotification spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_store_interactions.dart",
+      "line": 77,
+      "rule": "max_function_lines",
+      "owner": "BothyStoreInteractions",
+      "function": "decideApproval",
+      "length": 100,
+      "message": "Function decideApproval spans 100 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_store_interactions.dart",
+      "line": 227,
+      "rule": "max_function_lines",
+      "owner": "BothyStoreInteractions",
+      "function": "_onReverseApproval",
+      "length": 177,
+      "message": "Function _onReverseApproval spans 177 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_store_interactions.dart",
+      "line": 584,
+      "rule": "max_function_lines",
+      "owner": "BothyStoreInteractions",
+      "function": "_recoverStuckRespondingApproval",
+      "length": 56,
+      "message": "Function _recoverStuckRespondingApproval spans 56 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/state/bothy_store_settings.dart",
+      "line": 153,
+      "rule": "max_function_lines",
+      "owner": "BothyStoreSettings",
+      "function": "setStreamEnabled",
+      "length": 92,
+      "message": "Function setStreamEnabled spans 92 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/lib/transport/platform_channel_transport.dart",
+      "line": 51,
+      "rule": "max_function_lines",
+      "owner": "PlatformChannelTransport",
+      "function": "open",
+      "length": 67,
+      "message": "Function open spans 67 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/fixture_transport.dart",
+      "line": 74,
+      "rule": "max_function_lines",
+      "owner": "FixtureTransport",
+      "function": "send",
+      "length": 69,
+      "message": "Function send spans 69 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r2_approvals_cases.dart",
+      "line": 17,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR2ApprovalTests",
+      "length": 980,
+      "message": "Function registerHardeningStoreR2ApprovalTests spans 980 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r2_state_cases.dart",
+      "line": 98,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR2StateTests",
+      "length": 779,
+      "message": "Function registerHardeningStoreR2StateTests spans 779 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r2_transport_paging_cases.dart",
+      "line": 3,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "_registerHardeningStoreR2TransportAndPagingTests",
+      "length": 158,
+      "message": "Function _registerHardeningStoreR2TransportAndPagingTests spans 158 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r3_cases.dart",
+      "line": 15,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR3Tests",
+      "length": 930,
+      "message": "Function registerHardeningStoreR3Tests spans 930 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r4_approvals_cases.dart",
+      "line": 23,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR4ApprovalTests",
+      "length": 818,
+      "message": "Function registerHardeningStoreR4ApprovalTests spans 818 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r4_lifecycle_cases.dart",
+      "line": 10,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR4LifecycleTests",
+      "length": 465,
+      "message": "Function registerHardeningStoreR4LifecycleTests spans 465 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r4_runtime_cases.dart",
+      "line": 15,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR4RuntimeTests",
+      "length": 303,
+      "message": "Function registerHardeningStoreR4RuntimeTests spans 303 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r5_anchors_cases.dart",
+      "line": 23,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR5AnchorTests",
+      "length": 605,
+      "message": "Function registerHardeningStoreR5AnchorTests spans 605 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r5_approvals_cases.dart",
+      "line": 9,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR5ApprovalTests",
+      "length": 835,
+      "message": "Function registerHardeningStoreR5ApprovalTests spans 835 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r6_provenance_cases.dart",
+      "line": 8,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR6ProvenanceTests",
+      "length": 816,
+      "message": "Function registerHardeningStoreR6ProvenanceTests spans 816 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r6_reconciliation_cases.dart",
+      "line": 33,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR6ReconciliationTests",
+      "length": 864,
+      "message": "Function registerHardeningStoreR6ReconciliationTests spans 864 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r7_identity_cases.dart",
+      "line": 31,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR7IdentityTests",
+      "length": 789,
+      "message": "Function registerHardeningStoreR7IdentityTests spans 789 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r7_provenance_cases.dart",
+      "line": 34,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR7ProvenanceTests",
+      "length": 688,
+      "message": "Function registerHardeningStoreR7ProvenanceTests spans 688 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r8_move_cases.dart",
+      "line": 33,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR8MoveTests",
+      "length": 501,
+      "message": "Function registerHardeningStoreR8MoveTests spans 501 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r8_recovery_cases.dart",
+      "line": 31,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR8RecoveryTests",
+      "length": 675,
+      "message": "Function registerHardeningStoreR8RecoveryTests spans 675 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r8_tool_cases.dart",
+      "line": 33,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR8ToolTests",
+      "length": 484,
+      "message": "Function registerHardeningStoreR8ToolTests spans 484 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_r9_recovery_cases.dart",
+      "line": 190,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningStoreR9RecoveryTests",
+      "length": 51,
+      "message": "Function registerHardeningStoreR9RecoveryTests spans 51 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_store_test.dart",
+      "line": 33,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "main",
+      "length": 815,
+      "message": "Function main spans 815 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_widget_r2_cases.dart",
+      "line": 38,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningWidgetR2Tests",
+      "length": 926,
+      "message": "Function registerHardeningWidgetR2Tests spans 926 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_widget_r3_cases.dart",
+      "line": 26,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningWidgetR3Tests",
+      "length": 372,
+      "message": "Function registerHardeningWidgetR3Tests spans 372 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_widget_r4_cases.dart",
+      "line": 23,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningWidgetR4Tests",
+      "length": 365,
+      "message": "Function registerHardeningWidgetR4Tests spans 365 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_widget_r5_cases.dart",
+      "line": 23,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningWidgetR5Tests",
+      "length": 695,
+      "message": "Function registerHardeningWidgetR5Tests spans 695 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_widget_r6_cases.dart",
+      "line": 23,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningWidgetR6Tests",
+      "length": 545,
+      "message": "Function registerHardeningWidgetR6Tests spans 545 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_widget_r7_cases.dart",
+      "line": 26,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "registerHardeningWidgetR7Tests",
+      "length": 469,
+      "message": "Function registerHardeningWidgetR7Tests spans 469 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/hardening_widget_test.dart",
+      "line": 40,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "main",
+      "length": 840,
+      "message": "Function main spans 840 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/protocol_rpc_test.dart",
+      "line": 18,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "main",
+      "length": 275,
+      "message": "Function main spans 275 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/state_reducer_test.dart",
+      "line": 12,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "main",
+      "length": 417,
+      "message": "Function main spans 417 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/widget_test.dart",
+      "line": 12,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "main",
+      "length": 682,
+      "message": "Function main spans 682 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/flutter/test/widget_test.dart",
+      "line": 20,
+      "rule": "max_function_lines",
+      "owner": "main",
+      "function": "buildRichTransport",
+      "length": 168,
+      "message": "Function buildRichTransport spans 168 lines, above the limit of 50."
     }
   ]
 }

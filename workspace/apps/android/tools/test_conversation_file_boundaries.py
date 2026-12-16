@@ -52,6 +52,13 @@ class ConversationFileBoundaryTest(unittest.TestCase):
         self.assertTrue(checker.problems(self.source(), 'target.outputStream().use { it.write(bytes) }'))
         self.assertTrue(checker.problems(self.source(), 'FileWriter(target).use { it.write(json) }'))
 
+    def test_only_reserved_android_test_prefixes_are_exempt(self):
+        for name in ('betaTest', 'testing', 'androidTester'):
+            self.assertTrue(checker.problems(self.source(name), 'target.writeText(json)'), name)
+        for prefix in ('test', 'androidTest', 'screenshotTest', 'testFixtures', 'unitTest'):
+            for name in (prefix, prefix + 'Debug'):
+                self.assertFalse(checker.is_production(self.source(name)), name)
+
     def test_wildcard_nio_import_does_not_hide_the_writer(self):
         self.assertTrue(checker.problems(self.source(), 'import java.nio.file.*\nFiles.write(target, bytes)'))
 

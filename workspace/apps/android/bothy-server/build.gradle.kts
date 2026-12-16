@@ -94,6 +94,7 @@ val providerLocalOverridesText = loadProviderLocalOverrides(rootProject.projectD
 
 android {
     namespace = "cc.noharry.bothy.server"
+    sourceSets { getByName("test").kotlin.directories.add("../tools/hardening") }
     compileSdk {
         version = release(37) {
             minorApiLevel = 1
@@ -174,15 +175,14 @@ listOf("Debug", "Release").forEach { variant ->
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
     inputs.files(
         fileTree(rootProject.projectDir) {
-            include("build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/wrapper/gradle-wrapper.properties")
-            include("*/build.gradle.kts", "plugins/*/build.gradle.kts")
+            include("**/*.gradle.kts", "gradle.properties", "gradle/wrapper/gradle-wrapper.properties")
             include("*/src/**/*.kt", "*/src/**/*.java", "plugins/*/src/**/*.kt", "plugins/*/src/**/*.java")
             include("*/src/*/assets/model-provider-profiles.json", "*/src/*/AndroidManifest.xml")
             exclude("**/build/**", "**/.gradle/**")
         },
         fileTree(file("../../flutter/android")) {
-            include("build.gradle.kts", "settings.gradle.kts", "gradle/wrapper/gradle-wrapper.properties")
-            include("app/build.gradle.kts", "app/src/**/*.kt", "app/src/**/*.java")
+            include("**/*.gradle.kts", "gradle/wrapper/gradle-wrapper.properties")
+            include("app/src/**/*.kt", "app/src/**/*.java")
             exclude("**/build/**", "**/.gradle/**")
         },
     ).withPropertyName("releaseHardeningCrossModuleInputs")

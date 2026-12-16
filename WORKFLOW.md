@@ -117,6 +117,7 @@ When working in this repository:
     instrumented tests. Connected-device execution is separate and must name the device serial in its evidence.
 16. Treat `WORKFLOW.md` as a repository execution contract, not as a replacement for `AGENTS.md`, feature `goal-contract.md`, `CONSTRAINTS.md`, or `harness.yaml`.
 17. Do not bypass validation, local hooks, project review rules, or owner-required human gates.
+    A failed `git diff --cached` blocks the harness sync check. Resolve the Git error and rerun the check.
 18. If required information is missing, produce a Human Action Required note instead of guessing project policy.
 
 `WORKFLOW.md` may describe repository-level execution preferences. It must not define platform runtime settings, credentials, branch protection overrides, or review bypasses.

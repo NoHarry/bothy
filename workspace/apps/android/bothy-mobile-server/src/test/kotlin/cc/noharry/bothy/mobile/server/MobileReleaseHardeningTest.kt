@@ -1,6 +1,9 @@
 package cc.noharry.bothy.mobile.server
 
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
+import cc.noharry.bothy.hardening.hasMinSdk26
+import cc.noharry.bothy.hardening.isProductionSourceSet
+import cc.noharry.bothy.hardening.stripKotlinComments
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,7 +14,7 @@ import org.junit.Test
 class MobileReleaseHardeningTest {
     @Test
     fun buildFileExcludesCarVoiceLlmAndEmbeddedKeys() {
-        val buildText = stripGradleComments(File("build.gradle.kts").readText())
+        val buildText = stripKotlinComments(File("build.gradle.kts").readText())
         FORBIDDEN_DEPS.forEach { dep ->
             assertFalse("bothy-mobile-server must not depend on $dep", buildText.contains(dep))
         }
@@ -59,7 +62,7 @@ class MobileReleaseHardeningTest {
         assertTrue("Expected at least one Flutter Android production source file", prodFiles.isNotEmpty())
 
         for (file in prodFiles) {
-            val code = stripGradleComments(file.readText())
+            val code = stripKotlinComments(file.readText())
             FORBIDDEN_FLUTTER_IMPORTS.forEach { prefix ->
                 assertFalse(
                     "${file.path} must not import or reference $prefix",
@@ -71,10 +74,10 @@ class MobileReleaseHardeningTest {
 
     @Test
     fun flutterAndAndroidBuildsAlignVersionsAndSdk() {
-        val androidRootBuild = stripGradleComments(File("../build.gradle.kts").readText())
-        val mobileServerBuild = stripGradleComments(File("build.gradle.kts").readText())
-        val flutterSettings = stripGradleComments(File("../../flutter/android/settings.gradle.kts").readText())
-        val flutterAppBuild = stripGradleComments(File("../../flutter/android/app/build.gradle.kts").readText())
+        val androidRootBuild = stripKotlinComments(File("../build.gradle.kts").readText())
+        val mobileServerBuild = stripKotlinComments(File("build.gradle.kts").readText())
+        val flutterSettings = stripKotlinComments(File("../../flutter/android/settings.gradle.kts").readText())
+        val flutterAppBuild = stripKotlinComments(File("../../flutter/android/app/build.gradle.kts").readText())
 
         assertEquals(
             "AGP version must match between android and flutter/android",
@@ -86,10 +89,8 @@ class MobileReleaseHardeningTest {
             extractVersion(androidRootBuild, """id\("org\.jetbrains\.kotlin\.jvm"\)\s+version\s+"([^"]+)""""),
             extractVersion(flutterSettings, """id\("org\.jetbrains\.kotlin\.android"\)\s+version\s+"([^"]+)""""),
         )
-        val serverMins = extractAll(mobileServerBuild, """\bminSdk\s*=\s*(\d+)""")
-        val flutterMins = extractAll(flutterAppBuild, """\bminSdk\s*=\s*(\d+)""")
-        assertTrue("bothy-mobile-server must declare active minSdk >= 26", serverMins.isNotEmpty() && serverMins.all { it.toInt() >= 26 })
-        assertEquals("minSdk assignments must align between bothy-mobile-server and flutter/android/app", serverMins.toSet(), flutterMins.toSet())
+        assertTrue("bothy-mobile-server must declare minSdk = 26", hasMinSdk26(mobileServerBuild))
+        assertTrue("flutter/android/app must declare minSdk = 26", hasMinSdk26(flutterAppBuild))
         assertEquals(
             "compileSdk release must match",
             extractVersion(mobileServerBuild, """version\s*=\s*release\((\d+)\)"""),
@@ -129,55 +130,16 @@ class MobileReleaseHardeningTest {
     fun flutterGradleMirrorsAndroidRuntimeRepositoryPolicy() {
         val flutterBuild = File("../../flutter/android/build.gradle.kts")
         assertTrue("Expected Flutter Gradle build at ${flutterBuild.path}", flutterBuild.isFile)
-        val text = stripGradleComments(flutterBuild.readText())
+        val text = stripKotlinComments(flutterBuild.readText())
         assertTrue(text.contains("agentRuntimeRepo"))
         assertTrue(text.contains("agentRuntimeVersion"))
         assertTrue(text.contains("""endsWith("-SNAPSHOT")"""))
         assertTrue(text.contains("mavenLocal()"))
     }
 
-    private fun isProductionSourceSet(name: String): Boolean =
-        name != "test" && !name.endsWith("Test") && !(name.startsWith("test") && name.length > 4 && name[4].isUpperCase())
-
     private fun extractVersion(text: String, pattern: String): String =
         Regex(pattern).find(text)?.groupValues?.get(1)
             ?: error("Could not match /$pattern/ in Gradle build file")
-
-    private fun extractAll(text: String, pattern: String): List<String> =
-        Regex(pattern).findAll(text).map { it.groupValues[1] }.toList()
-
-    private fun stripGradleComments(source: String): String {
-        val out = StringBuilder(source.length)
-        var i = 0
-        while (i < source.length) {
-            if (source.startsWith("//", i)) {
-                val nl = source.indexOf('\n', i)
-                if (nl < 0) break
-                out.append('\n')
-                i = nl + 1
-            } else if (source.startsWith("/*", i)) {
-                var depth = 1
-                i += 2
-                while (i < source.length && depth > 0) {
-                    if (source.startsWith("/*", i)) { depth++; i += 2 }
-                    else if (source.startsWith("*/", i)) { depth--; i += 2 }
-                    else { if (source[i] == '\n') out.append('\n'); i++ }
-                }
-                out.append(' ')
-            } else if (source[i] == '"') {
-                out.append(source[i++])
-                while (i < source.length) {
-                    val ch = source[i++]
-                    out.append(ch)
-                    if (ch == '\\' && i < source.length) out.append(source[i++])
-                    else if (ch == '"') break
-                }
-            } else {
-                out.append(source[i++])
-            }
-        }
-        return out.toString()
-    }
 
     private fun assertBackupDomainsExcluded(xml: String, requireCloudAndTransfer: Boolean) {
         val sections = if (requireCloudAndTransfer) {

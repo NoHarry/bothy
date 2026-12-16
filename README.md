@@ -322,6 +322,8 @@ from `workspace/apps/android`. This test covers public cold-read restoration. Th
 device suites are separate; their results must name the suite and device actually used.
 `python scripts/validate.py` includes release assembly, Android lint and instrumented-test compilation;
 it does not run connected-device tests.
+The quality check limits functions to 50 lines. Existing longer functions in `harness/baseline.json`
+can move within the same file and owner, but any increase in their recorded length fails validation.
 
 ## Requirements
 

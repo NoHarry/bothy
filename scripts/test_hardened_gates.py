@@ -9,6 +9,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -19,20 +20,9 @@ import lint_public_hygiene
 import lint_quality
 import validate_harness_sync
 
-GIT_REPO_ENV_VARS = {
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_PREFIX",
-    "GIT_SUPER_PREFIX",
-}
-
 
 def clean_git_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in GIT_REPO_ENV_VARS}
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
 def run_git(cwd: Path, *args: str) -> None:
@@ -54,6 +44,32 @@ def write(path: Path, text: str) -> None:
 
 
 class HardenedGateTests(TestCase):
+    def test_fixture_config_writes_stay_in_temporary_repo(self):
+        with TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            config = repo / "caller.config"
+            write(config, "# caller config\n")
+            with patch.dict(os.environ, GIT_CONFIG=str(config), GIT_CONFIG_GLOBAL=str(config),
+                            GIT_CONFIG_SYSTEM=str(config), GIT_CONFIG_COUNT="1"):
+                self.assertFalse(any(key.startswith("GIT_") for key in clean_git_env()))
+                run_git(repo, "init")
+                run_git(repo, "config", "user.name", "Fixture")
+            self.assertEqual(config.read_text(), "# caller config\n")
+            self.assertIn("Fixture", (repo / ".git/config").read_text())
+
+    def test_harness_sync_blocks_failed_cached_diff(self):
+        with TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            run_git(repo, "init")
+            write(repo / ".git/index", "invalid index")
+            with patch.object(validate_harness_sync, "ROOT", repo), patch.dict(os.environ, clean_git_env(), clear=True):
+                for args in (["--staged"], []):
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        self.assertNotEqual(0, validate_harness_sync.main(args))
+                    self.assertIn("[FAIL] git diff --cached", buf.getvalue())
+                    self.assertNotIn("[OK]", buf.getvalue())
+
     def test_public_hygiene_blocks_commit_log_and_root_code_dirs(self):
         errors: list[str] = []
         lint_public_hygiene.check_paths(
@@ -85,20 +101,10 @@ class HardenedGateTests(TestCase):
             write(repo / "src" / "中.kt", "class A\n")
             write(repo / "docs" / "中" / "commit_log.csv", "a,b\n")
             run_git(repo, "add", "src/中.kt", "docs/中/commit_log.csv")
-            old_root = lint_public_hygiene.ROOT
-            old_env = {k: os.environ.get(k) for k in GIT_REPO_ENV_VARS}
-            lint_public_hygiene.ROOT = repo
-            for k in GIT_REPO_ENV_VARS:
-                os.environ.pop(k, None)
-            try:
+            with patch.object(lint_public_hygiene, "ROOT", repo), patch.dict(os.environ, clean_git_env(), clear=True):
                 paths = lint_public_hygiene.staged_paths()
                 errors: list[str] = []
                 lint_public_hygiene.check_paths(paths, errors)
-            finally:
-                lint_public_hygiene.ROOT = old_root
-                for k, v in old_env.items():
-                    if v is not None:
-                        os.environ[k] = v
 
         self.assertIn("src/中.kt", paths)
         self.assertIn("docs/中/commit_log.csv", paths)
@@ -135,12 +141,7 @@ class HardenedGateTests(TestCase):
             write(repo / "workspace/apps/android/Foo.kt", "class Foo\n")
             run_git(repo, "add", "workspace/apps/android/Foo.kt")
 
-            old_root = validate_harness_sync.ROOT
-            old_env = {k: os.environ.get(k) for k in GIT_REPO_ENV_VARS}
-            validate_harness_sync.ROOT = repo
-            for k in GIT_REPO_ENV_VARS:
-                os.environ.pop(k, None)
-            try:
+            with patch.object(validate_harness_sync, "ROOT", repo), patch.dict(os.environ, clean_git_env(), clear=True):
                 buf_fail = io.StringIO()
                 with redirect_stdout(buf_fail):
                     code_fail = validate_harness_sync.main(["--staged"])
@@ -149,11 +150,6 @@ class HardenedGateTests(TestCase):
                 buf_ok = io.StringIO()
                 with redirect_stdout(buf_ok):
                     code_ok = validate_harness_sync.main(["--staged"])
-            finally:
-                validate_harness_sync.ROOT = old_root
-                for k, v in old_env.items():
-                    if v is not None:
-                        os.environ[k] = v
 
         self.assertEqual(code_fail, 1)
         self.assertEqual(code_ok, 0)
@@ -173,6 +169,52 @@ class HardenedGateTests(TestCase):
                 lint_agent_entrypoints.ROOT = old_root
         self.assertEqual(code, 1)
         self.assertIn("<= 120 lines", buf.getvalue())
+
+    def test_dart_body_starts_after_named_parameters(self):
+        source = "void work({\n  required int n,\n}) {\n  if (n > 0) {}\n}\n"
+        self.assertEqual(lint_quality.detect_functions(source, ".dart"), [("work", 1, 5)])
+
+    def test_kotlin_expression_body_has_its_own_brace_span(self):
+        source = (
+            "fun tiny() = 1\n"
+            "fun work() = runBlocking {\n" + "    pause()\n" * 51 + "}\n"
+            "fun next(): Unit =\n    withContext(Dispatchers.IO) {\n    }\n"
+        )
+        self.assertEqual(lint_quality.detect_functions(source, ".kt"), [("work", 2, 54), ("next", 55, 57)])
+
+    def test_kotlin_raw_quote_runs_do_not_hide_following_code(self):
+        for content in ('"session.create', '${call("}")}'):
+            for count in (4, 5):
+                source = 'fun f() {\n    val s = """' + content + '"' * count + '\n}\nprintln(1)\n'
+                self.assertEqual(lint_quality.detect_functions(source, ".kt"), [("f", 1, 3)])
+                self.assertIn("println(1)", lint_quality.sanitize_c_style_code(source, ".kt", True))
+
+    def test_drift_tracks_function_owner_and_length_across_line_moves(self):
+        with TemporaryDirectory() as temp_dir, patch.object(lint_quality, "ROOT", Path(temp_dir)):
+            path = Path(temp_dir) / "Test.kt"
+            source = (
+                "class First(val callback: () -> Unit = {}) {\n"
+                "    fun work() = runBlocking {\n        pause()\n        pause()\n    }\n}\n"
+            )
+
+            def measure(text):
+                write(path, text)
+                return lint_quality.collect_violations({}, {"max_function_lines": 2})
+
+            baseline = {"violations": measure(source)}
+            self.assertEqual(baseline["violations"][0]["owner"], "First")
+            moved = measure("// unrelated\n" * 4 + source)
+            shorter = measure(source.replace("        pause()\n", "", 1))
+            longer = measure(source.replace("        pause()", "        pause()\n        pause()", 1))
+            renamed = measure(source.replace("work", "other"))
+            other_owner = measure(source.replace("First", "Second"))
+            for current in (moved, shorter):
+                self.assertFalse(lint_quality.should_emit_violation(current[0], "drift_gate", baseline))
+            for current in (longer, renamed, other_owner):
+                self.assertTrue(lint_quality.should_emit_violation(current[0], "drift_gate", baseline))
+            for current in (moved, shorter, longer):
+                self.assertEqual(lint_quality.fixed_baseline_items(baseline, current), [])
+            self.assertEqual(lint_quality.fixed_baseline_items(baseline, renamed), baseline["violations"])
 
     def test_lint_quality_detects_dart_swift_kotlin_long_functions_and_sanitizes_patterns(self):
         with TemporaryDirectory() as temp_dir:

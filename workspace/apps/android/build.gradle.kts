@@ -121,6 +121,16 @@ fun resolvedBoundaryIds(classpath: Configuration): List<String> =
         }
     }
 
+// AGP supplies production variants here, including any flavors, without test components.
+val appClasspaths = mutableListOf<Pair<Configuration, Configuration>>()
+project(":bothy-app") {
+    plugins.withId("com.android.application") {
+        extensions.getByType<com.android.build.api.variant.ApplicationAndroidComponentsExtension>().onVariants {
+            appClasspaths += it.compileConfiguration to it.runtimeConfiguration
+        }
+    }
+}
+
 fun collectBoundaryViolations(): List<String> {
     val violations = mutableListOf<String>()
     val standaloneModules = listOf(":bothy-playground", ":bothy-voice", ":bothy-llm")
@@ -150,24 +160,26 @@ fun collectBoundaryViolations(): List<String> {
             .distinct().forEach { violations += ":bothy-mobile-server (${cfg.name}) -> $it" }
     }
 
-    val appMainCompileAllowedProjects = setOf(":bothy-app", ":bothy-server", ":bothy-protocol")
+    val appAllowedProjects = setOf(":bothy-app", ":bothy-server", ":bothy-protocol")
     val appMainCompileForbidden = setOf(
         "cc.noharry:agent-runtime", "cc.noharry:agent-app-server", "cc.noharry:agent-app-models",
         "cc.noharry:agent-android-use", "cc.noharry:agent-exec-js", "cc.noharry:agent-a2a",
     )
-    project(":bothy-app").configurations.filter {
-        it.isCanBeResolved && it.name in setOf("debugCompileClasspath", "releaseCompileClasspath")
-    }.forEach { cfg ->
-        resolvedBoundaryIds(cfg).filter { id ->
-            (id.startsWith(":") && id !in appMainCompileAllowedProjects) || id in appMainCompileForbidden
-        }.distinct().forEach { violations += ":bothy-app (${cfg.name}) -> $it" }
+    appClasspaths.forEach { (compile, runtime) ->
+        resolvedBoundaryIds(compile).filter { id ->
+            (id.startsWith(":") && id !in appAllowedProjects) || id in appMainCompileForbidden
+        }.distinct().forEach { violations += ":bothy-app (${compile.name}) -> $it" }
+        // Include inherited declarations (implementation, runtimeOnly, etc.) without traversing the server's graph.
+        runtime.allDependencies.withType(ProjectDependency::class.java)
+            .map { it.path }.filterNot { it in appAllowedProjects }
+            .forEach { violations += ":bothy-app (${runtime.name}) -> $it" }
     }
     return violations.distinct()
 }
 
 val checkModuleBoundaries = tasks.register("checkModuleBoundaries") {
     group = "verification"
-    description = "Verify standalone module isolation, bothy-mobile-server exclusions, and bothy-app main compile boundaries."
+    description = "Verify standalone modules, mobile server exclusions and app compile and direct runtime dependencies."
     val boundaryViolations = provider { collectBoundaryViolations() }
     inputs.property("boundaryViolations", boundaryViolations)
     doLast {

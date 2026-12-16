@@ -360,6 +360,7 @@ architecture:
 quality:
   max_file_lines: 1000
   max_function_lines: 50
+  # Compare over-limit functions by file, owner and name. Moving a function within its owner is safe, growing it fails.
   baseline_mode: "drift_gate"
   exclude_paths:
     - "**/build/**"

@@ -91,7 +91,8 @@ def run_git(args, check=False):
         stderr=subprocess.PIPE,
     )
     if check and result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"git {' '.join(args)} exited with {result.returncode}: {detail}")
     return result
 
 
@@ -116,16 +117,13 @@ def changed_files(staged_only=False):
         print("[WARN] Not inside a git repository; harness sync check skipped.")
         return set()
 
-    files = set()
+    staged = run_git(["diff", "--cached", "--name-only", "-z"], check=True)
+    files = {normalize(item) for item in staged.stdout.split("\0") if item}
     if staged_only:
-        result = run_git(["diff", "--cached", "--name-only", "-z"])
-        if result.returncode == 0:
-            files.update(normalize(item) for item in result.stdout.split("\0") if item)
         return files
 
     commands = [
         ["diff", "--name-only", "-z"],
-        ["diff", "--cached", "--name-only", "-z"],
         ["ls-files", "--others", "--exclude-standard", "-z"],
     ]
     upstream = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
@@ -162,7 +160,11 @@ def is_sync_artifact(path_text):
 
 def main(argv=None):
     args = parse_args(argv)
-    files = changed_files(staged_only=args.staged)
+    try:
+        files = changed_files(staged_only=args.staged)
+    except (RuntimeError, OSError) as error:
+        print(f"[FAIL] {error}")
+        return 1
     if not files:
         print("[OK] No changed files to check for harness sync.")
         return 0

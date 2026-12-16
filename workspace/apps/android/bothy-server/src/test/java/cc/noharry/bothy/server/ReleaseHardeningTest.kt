@@ -1,5 +1,11 @@
 package cc.noharry.bothy.server
 
+import cc.noharry.bothy.hardening.hasMinSdk26
+import cc.noharry.bothy.hardening.isProductionSourceSet
+import cc.noharry.bothy.hardening.literalEnd
+import cc.noharry.bothy.hardening.skipInterpolation
+import cc.noharry.bothy.hardening.stripCommentsAndStrings
+import cc.noharry.bothy.hardening.stripKotlinComments
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -109,12 +115,12 @@ class ReleaseHardeningTest {
             File("../../flutter/android/app/build.gradle.kts"),
         ) + pluginModuleDirs().map { File(it, "build.gradle.kts") }.filter { it.isFile }
         for (file in runtimeBuildFiles) {
-            val mins = activeMinSdkValues(file.readText())
-            assertTrue("${file.path} must declare active minSdk >= 26 (found $mins)", mins.isNotEmpty() && mins.all { it >= 26 })
+            assertTrue("${file.path} must declare minSdk = 26", hasMinSdk26(file.readText()))
         }
-        val allGradleFiles = (File("..").walkTopDown() + File("../../flutter/android").walkTopDown())
-            .filter { it.isFile && it.name.endsWith(".gradle.kts") && "/build/" !in it.path.replace('\\', '/') }
-            .toList()
+        val allGradleFiles = listOf(File(".."), File("../../flutter/android")).flatMap { root ->
+            root.walkTopDown().onEnter { it.name != "build" && it.name != ".gradle" }
+                .filter { it.isFile && it.name.endsWith(".gradle.kts") }
+        }
         val desugaringHits = allGradleFiles.filter { hasActiveDesugaring(it.readText()) }.map { it.path }
         assertEquals("1.0.0 modules (minSdk 26) must not use coreLibraryDesugaring", emptyList<String>(), desugaringHits)
     }
@@ -128,7 +134,54 @@ class ReleaseHardeningTest {
         assertEquals(listOf("Bad"), findProvidersMissingConcurrency(masked))
     }
 
+    @Test
+    fun providersCanDeclareConcurrencyInThePrimaryConstructor() {
+        val source = "class C(override val providerConcurrency: Int) : ModelClient"
+        assertEquals(emptyList<String>(), findProvidersMissingConcurrency(source))
+    }
+
+    @Test
+    fun nestedTypesCannotSupplyConcurrencyForTheOuterProvider() {
+        val source = """
+            object Outer : ToolProvider {
+                class Child(override val providerConcurrency: Int) : ToolProvider
+                object Other : ModelClient { override val providerConcurrency = 1 }
+            }
+        """.trimIndent()
+        assertEquals(listOf("Outer"), findProvidersMissingConcurrency(source))
+    }
+
+    @Test
+    fun delegatedProvidersCannotBorrowTheFollowingDeclarationBody() {
+        val source = """
+            class X(d: ToolProvider) : ToolProvider by d
+            class Y : ToolProvider { override val providerConcurrency = 1 }
+            class Z(d: ToolProvider) : ToolProvider by d
+        """.trimIndent()
+        assertEquals(listOf("X", "Z"), findProvidersMissingConcurrency(source))
+    }
+
+    @Test
+    fun productionSourcesExcludeOnlyReservedTestPrefixes() {
+        listOf("betaTest", "testing", "androidTester").forEach { assertTrue(it, isProductionSourceSet(it)) }
+        listOf("test", "androidTest", "screenshotTest", "testFixtures", "unitTest").forEach {
+            assertFalse(it, isProductionSourceSet(it))
+            assertFalse(it, isProductionSourceSet(it + "Debug"))
+        }
+    }
+
+    @Test
+    fun rawClosingQuoteRunsLeaveFollowingCodeVisible() {
+        val source = "val text = \"\"\"\"session.create\"\"\"\"\nInternalAgentRuntimeApi"
+        assertTrue(stripCommentsAndStrings(source).contains("InternalAgentRuntimeApi"))
+    }
+
     private fun assertRegexDetectorEdgeCases() {
+        val pattern = """${'$'}{Regex.escape(key ?: "")}}"""
+        assertEquals(listOf(pattern), findBareClosingBraceRegexes("""Regex(pattern = "$pattern")"""))
+        assertEquals(listOf(pattern), findBareClosingBraceRegexes("\"$pattern\".toRegex()"))
+        val nested = """${'$'}{run { Regex.escape(key ?: "}") }}"""
+        assertEquals(emptyList<String>(), findBareClosingBraceRegexes("""Regex("$nested")"""))
         assertEquals(listOf("foo}"), findBareClosingBraceRegexes("""val r = Regex(pattern = "foo}")"""))
         assertEquals(emptyList<String>(), findBareClosingBraceRegexes("""val r = Regex("${'$'}{Regex.escape(value)}")"""))
         assertEquals(emptyList<String>(), findBareClosingBraceRegexes("""val r = Regex("[a[b]}]")"""))
@@ -136,8 +189,11 @@ class ReleaseHardeningTest {
     }
 
     private fun assertMinSdkAndDesugaringEdgeCases() {
-        val maskedMin = "// minSdk = 26\nminSdk = 21\n"
-        assertEquals(listOf(21), activeMinSdkValues(maskedMin))
+        assertTrue(hasMinSdk26("// minSdk = 21\nandroid { minSdk = 26 /* API */ }"))
+        assertFalse(hasMinSdk26("val example = \"minSdk = 26\""))
+        for (invalid in listOf("21", "27", "(21)", "26 - 2", "26.plus(1)", "26\n.minus(2)", "platformVersion")) {
+            assertFalse(invalid, hasMinSdk26("minSdk = 26; minSdk = $invalid"))
+        }
         assertFalse(hasActiveDesugaring("// no coreLibraryDesugaring here\nminSdk = 26\n"))
         assertTrue(hasActiveDesugaring("coreLibraryDesugaring(\"com.android.tools:desugar_jdk_libs:2.0.4\")\n"))
     }
@@ -169,12 +225,6 @@ class ReleaseHardeningTest {
         return modules.flatMap { productionSourceFiles(it) }
     }
 
-    private fun isProductionSourceSet(name: String): Boolean =
-        name != "test" && !name.endsWith("Test") && !(name.startsWith("test") && name.length > 4 && name[4].isUpperCase())
-
-    private fun activeMinSdkValues(gradleText: String): List<Int> =
-        MIN_SDK_RE.findAll(stripKotlinComments(gradleText)).map { it.groupValues[1].toInt() }.toList()
-
     private fun hasActiveDesugaring(gradleText: String): Boolean =
         stripKotlinComments(gradleText).contains("coreLibraryDesugaring")
 
@@ -185,13 +235,15 @@ class ReleaseHardeningTest {
             val modifiers = match.groupValues[1]
             if (Regex("""\babstract\b""").containsMatchIn(modifiers)) continue
             val name = match.groupValues[3].ifEmpty { "<anonymous>" }
-            val colonIdx = skipPrimaryCtorToColon(code, match.range.last + 1) ?: continue
-            val bodyStart = findHeaderOpenBrace(code, colonIdx) ?: continue
+            val start = match.range.last + 1
+            val colonIdx = skipPrimaryCtorToColon(code, start) ?: continue
+            val bodyStart = headerEnd(code, colonIdx)
             val supertypes = code.substring(colonIdx + 1, bodyStart)
             if (PROVIDER_INTERFACES.none { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(supertypes) }) continue
-            val bodyEnd = findMatchingBrace(code, bodyStart)
-            val body = code.substring(bodyStart, bodyEnd + 1)
-            if (!OVERRIDE_CONCURRENCY_RE.containsMatchIn(body)) missing += name
+            if (hasDirectOverride(code, start, colonIdx, targetDepth = 1)) continue
+            if (code.getOrNull(bodyStart) != '{' ||
+                !hasDirectOverride(code, bodyStart + 1, code.length, targetDepth = 0)
+            ) missing += name
         }
         return missing
     }
@@ -207,38 +259,40 @@ class ReleaseHardeningTest {
                 '<' -> if (paren == 0) angle++
                 '>' -> if (paren == 0 && angle > 0) angle--
                 ':' -> if (paren == 0 && angle == 0) return i
-                '{', ';', '=' -> if (paren == 0 && angle == 0) return null
+                '{', '}', ';', '=' -> if (paren == 0 && angle == 0) return null
+                '\n' -> if (paren == 0 && angle == 0 && NEXT_DECLARATION.matchesAt(code, i)) return null
             }
             i++
         }
         return null
     }
 
-    private fun findHeaderOpenBrace(code: String, start: Int): Int? {
+    private fun headerEnd(code: String, start: Int): Int {
         var i = start
         var paren = 0
         while (i < code.length) {
             when (code[i]) {
                 '(' -> paren++
-                ')' -> if (paren > 0) paren--
+                ')' -> if (paren > 0) paren-- else return i
                 '{' -> if (paren == 0) return i
-                ';' -> if (paren == 0) return null
+                ';', '}' -> if (paren == 0) return i
+                '\n' -> if (paren == 0 && NEXT_DECLARATION.matchesAt(code, i)) return i
             }
             i++
         }
-        return null
+        return code.length
     }
 
-    private fun findMatchingBrace(code: String, openIdx: Int): Int {
+    private fun hasDirectOverride(code: String, start: Int, end: Int, targetDepth: Int): Boolean {
         var depth = 0
-        for (i in openIdx until code.length) {
-            if (code[i] == '{') depth++
-            else if (code[i] == '}') {
-                depth--
-                if (depth == 0) return i
+        for (i in start until end) {
+            when (code[i]) {
+                '(', '{' -> depth++
+                ')', '}' -> if (--depth < 0) return false
+                'o' -> if (depth == targetDepth && OVERRIDE_CONCURRENCY_RE.matchesAt(code, i)) return true
             }
         }
-        return code.length - 1
+        return false
     }
 
     private fun findBareClosingBraceRegexes(source: String): List<String> {
@@ -249,13 +303,18 @@ class ReleaseHardeningTest {
             val literal = readStringLiteralAt(code, argStart) ?: continue
             if (hasUnescapedBareClosingBrace(literal)) patterns += literal
         }
-        var searchFrom = 0
-        while (true) {
-            val idx = code.indexOf(".toRegex(", searchFrom)
-            if (idx < 0) break
-            searchFrom = idx + 9
-            val literal = readPrecedingStringLiteral(code, idx) ?: continue
-            if (hasUnescapedBareClosingBrace(literal)) patterns += literal
+        var i = 0
+        while (i < code.length) {
+            if (code[i] == '"' || code[i] == '\'') {
+                val end = literalEnd(code, i)
+                if (code[i] == '"' && TO_REGEX_RE.matchesAt(code, end)) {
+                    val literal = readStringLiteralAt(code, i)
+                    if (literal != null && hasUnescapedBareClosingBrace(literal)) patterns += literal
+                }
+                i = end
+            } else {
+                i++
+            }
         }
         return patterns
     }
@@ -272,8 +331,8 @@ class ReleaseHardeningTest {
         while (i < source.length && source[i].isWhitespace()) i++
         if (i >= source.length || source[i] != '"') return null
         if (source.startsWith("\"\"\"", i)) {
-            val end = source.indexOf("\"\"\"", i + 3)
-            return if (end >= 0) source.substring(i + 3, end) else null
+            val end = literalEnd(source, i) - 3
+            return if (end >= i + 3) source.substring(i + 3, end) else null
         }
         val out = StringBuilder()
         i++
@@ -285,30 +344,15 @@ class ReleaseHardeningTest {
                 i += 2
                 continue
             }
+            if (source.startsWith("\${", i)) {
+                val end = skipInterpolation(source, i + 2)
+                out.append(source, i, end)
+                i = end
+                continue
+            }
             if (ch == '"') return out.toString()
             out.append(ch)
             i++
-        }
-        return null
-    }
-
-    private fun readPrecedingStringLiteral(source: String, dotIndex: Int): String? {
-        var end = dotIndex - 1
-        while (end >= 0 && source[end].isWhitespace()) end--
-        if (end < 0 || source[end] != '"') return null
-        if (end >= 2 && source.substring(end - 2, end + 1) == "\"\"\"") {
-            val start = source.lastIndexOf("\"\"\"", end - 3)
-            return if (start >= 0) source.substring(start + 3, end - 2) else null
-        }
-        var i = end - 1
-        while (i >= 0) {
-            if (source[i] == '"') {
-                var slashes = 0
-                var k = i - 1
-                while (k >= 0 && source[k] == '\\') { slashes++; k-- }
-                if (slashes % 2 == 0) return readStringLiteralAt(source, i)
-            }
-            i--
         }
         return null
     }
@@ -361,99 +405,14 @@ class ReleaseHardeningTest {
         }
         return slashIdx + 2
     }
-
-    private fun skipInterpolation(pattern: String, start: Int): Int {
-        var depth = 1
-        var i = start
-        while (i < pattern.length && depth > 0) {
-            if (pattern[i] == '{') depth++ else if (pattern[i] == '}') depth--
-            i++
-        }
-        return i
-    }
-
-    private fun stripKotlinComments(source: String): String =
-        sanitizeKotlin(source, stripStrings = false)
-
-    private fun stripCommentsAndStrings(source: String): String =
-        sanitizeKotlin(source, stripStrings = true)
-
-    private fun sanitizeKotlin(source: String, stripStrings: Boolean): String {
-        val out = StringBuilder(source.length)
-        var i = 0
-        while (i < source.length) {
-            if (source.startsWith("//", i)) {
-                val nl = source.indexOf('\n', i)
-                if (nl < 0) break
-                out.append('\n')
-                i = nl + 1
-            } else if (source.startsWith("/*", i)) {
-                i = skipNestedBlockComment(source, i, out)
-            } else if (source.startsWith("\"\"\"", i)) {
-                i = copyOrBlankTripleString(source, i, stripStrings, out)
-            } else if (source[i] == '"' || source[i] == '\'') {
-                i = copyOrBlankQuoted(source, i, stripStrings, out)
-            } else {
-                out.append(source[i++])
-            }
-        }
-        return out.toString()
-    }
-
-    private fun skipNestedBlockComment(source: String, start: Int, out: StringBuilder): Int {
-        var depth = 1
-        var i = start + 2
-        while (i < source.length && depth > 0) {
-            if (source.startsWith("/*", i)) { depth++; i += 2 }
-            else if (source.startsWith("*/", i)) { depth--; i += 2 }
-            else { if (source[i] == '\n') out.append('\n'); i++ }
-        }
-        out.append(' ')
-        return i
-    }
-
-    private fun copyOrBlankTripleString(source: String, start: Int, blank: Boolean, out: StringBuilder): Int {
-        val end = source.indexOf("\"\"\"", start + 3)
-        val stop = if (end >= 0) end + 3 else source.length
-        if (!blank) {
-            out.append(source, start, stop)
-        } else {
-            out.append("\"\"\"")
-            for (k in (start + 3) until (stop - 3).coerceAtLeast(start + 3)) {
-                out.append(if (source[k] == '\n') '\n' else ' ')
-            }
-            if (end >= 0) out.append("\"\"\"")
-        }
-        return stop
-    }
-
-    private fun copyOrBlankQuoted(source: String, start: Int, blank: Boolean, out: StringBuilder): Int {
-        val quote = source[start]
-        out.append(quote)
-        var i = start + 1
-        while (i < source.length) {
-            val ch = source[i]
-            if (ch == '\\' && i + 1 < source.length) {
-                if (!blank) out.append(ch).append(source[i + 1]) else out.append("  ")
-                i += 2
-                continue
-            }
-            if (ch == quote) {
-                out.append(quote)
-                return i + 1
-            }
-            out.append(if (blank && ch != '\n') ' ' else ch)
-            i++
-        }
-        return i
-    }
 }
 
 private val PLAN_COMPAT_TOKENS = listOf("execute_plan", "COMPAT_PLAN", "PlanExecutor", "PendingPlan")
 private val PROVIDER_INTERFACES = listOf("ModelClient", "ToolProvider", "ExecEngine", "McpClientProvider")
 private val INTERNAL_SDK_APIS = listOf("InternalAppServerApi", "InternalAgentRuntimeApi")
-private val TYPE_DECL_RE = Regex("""((?:(?:public|private|internal|protected|open|final|abstract|sealed|data|inner|value|enum)\s+)*)(class|object)(?:\s+(\w+))?""")
+private val TYPE_DECL_RE = Regex("""(?<!:)\b((?:(?:public|private|internal|protected|open|final|abstract|sealed|data|inner|value|enum)\s+)*)(class|object)\b(?:\s+(\w+))?""")
+private val NEXT_DECLARATION = Regex("""\s*(?:@|(?:\w+\s+)*(?:class|object|interface|fun|val|var|typealias)\b)""")
 private val OVERRIDE_CONCURRENCY_RE = Regex("""\boverride\s+val\s+providerConcurrency\b""")
-private val MIN_SDK_RE = Regex("""\bminSdk\s*=\s*(\d+)""")
 private val REGEX_CALL_START_RE = Regex("""(?:Regex|Pattern\.compile)\s*\(""")
+private val TO_REGEX_RE = Regex("""\s*\.toRegex\(""")
 private val QUANTIFIER_RE = Regex("""\{\d+(?:,\d*)?\}""")

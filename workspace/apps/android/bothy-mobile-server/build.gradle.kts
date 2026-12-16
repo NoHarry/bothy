@@ -11,6 +11,7 @@ group = "cc.noharry.bothy"
  * Never embeds developer API keys from local.properties into BuildConfig.
  */
 android {
+    sourceSets { getByName("test").kotlin.directories.add("../tools/hardening") }
     namespace = "cc.noharry.bothy.mobile.server"
     compileSdk {
         version = release(37) {

@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, main
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -22,6 +23,35 @@ def write(path, text):
 
 
 class IsolationLintTests(TestCase):
+    def test_actual_server_dependencies_include_all_source_plugins(self):
+        graph = lint_deps.scan_gradle_modules(SCRIPT_DIR.parent / "workspace/apps/android")
+        self.assertEqual(graph["bothy-server"], {
+            "bothy-protocol", "bothy-voice", "bothy-llm", "agent-device-capabilities",
+            "agent-app-cards", "agent-app-pages", "agent-app-memory",
+            "agent-app-images", "agent-app-plans", "agent-app-a2a",
+        })
+
+    def test_gradle_comment_markers_in_literals_do_not_mask_dependencies(self):
+        source = '''include("plugins/*/build.gradle.kts", '/*')
+            val text = """raw
+                /* // """
+            /* outer /* nested */ implementation(project(":hidden")) */
+            implementation(project(":visible")) // trailing'''
+        self.assertEqual(lint_deps._scan_gradle_build_deps(source), {"visible"})
+
+    def test_unlisted_sdk_import_fails_with_or_without_warning_flag(self):
+        config = lint_deps.load_config()
+        with TemporaryDirectory() as temp_dir, patch.object(lint_deps, "ROOT", Path(temp_dir)), \
+                patch.object(lint_deps, "load_config", return_value=config):
+            write(Path(temp_dir) / "workspace/apps/android/bothy-app/src/main/Ui.kt",
+                  "import cc.noharry.agent.ThreadOptions\n")
+            for flags in ([], ["--warn-on-unresolved"]):
+                buf = io.StringIO()
+                with patch.object(sys, "argv", ["lint_deps.py", *flags]), redirect_stdout(buf):
+                    self.assertEqual(lint_deps.main(), 1)
+                self.assertIn("[VIOLATION]", buf.getvalue())
+                self.assertIn("cc.noharry.agent.ThreadOptions", buf.getvalue())
+
     def test_isolation_import_prefix_only_allowed_in_bridge_path(self):
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -399,6 +429,16 @@ dependencies {
         java_source = "import cc.noharry.agent.runtime.Four; // trailing\n/* import cc.noharry.agent.runtime.Five; */\n"
         java_imports = [ref for _, ref in lint_deps.extract_imports(java_source, ".java")]
         self.assertEqual(java_imports, ["cc.noharry.agent.runtime.Four"])
+
+        java_source = (
+            "package ui;\nimport cc.noharry.bothy.server.AgentRuntimeSmokeActivity; "
+            "/* import hidden.One; */ import java.util.List; import static java.util.Map.*;\n"
+            'class C { String s = "; import hidden.Two;"; }'
+        )
+        self.assertEqual(lint_deps.extract_imports(java_source, ".java"), [
+            (2, "cc.noharry.bothy.server.AgentRuntimeSmokeActivity"),
+            (2, "java.util.List"), (2, "java.util.Map.*"),
+        ])
 
     def test_facade_isolation_and_per_layer_external_sdk_prefixes(self):
         with TemporaryDirectory() as temp_dir:

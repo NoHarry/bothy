@@ -542,8 +542,7 @@ def is_production(path: Path) -> bool:
     if not found:
         return False
     source = found[1]
-    test_source = source == "test" or source.endswith("Test") or (source.startswith("test") and source[4:5].isupper())
-    return not test_source
+    return not re.match(r"(?:test|androidTest|screenshotTest|testFixtures|unitTest)(?:$|[A-Z])", source)
 
 
 def main() -> int:

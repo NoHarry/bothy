@@ -8,24 +8,15 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
 UPGRADE = SCRIPT_DIR / "upgrade_harness.py"
-GIT_REPO_ENV_VARS = {
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_PREFIX",
-    "GIT_SUPER_PREFIX",
-}
 
 
 def sanitized_env():
-    return {k: v for k, v in os.environ.items() if k not in GIT_REPO_ENV_VARS}
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
 def run(command, cwd, check=True):
@@ -231,19 +222,16 @@ class HarnessUpgradeProvenanceTests(TestCase):
             self.assertEqual(sidecar["source_identity"]["resolved_commit"], commit)
 
     def test_subprocess_env_strips_caller_git_repo_variables(self):
-        original = {k: os.environ.get(k) for k in GIT_REPO_ENV_VARS}
-        try:
-            for key in GIT_REPO_ENV_VARS:
-                os.environ[key] = "/tmp/fake-caller-repo"
-            cleaned = sanitized_env()
-            for key in GIT_REPO_ENV_VARS:
-                self.assertNotIn(key, cleaned)
-        finally:
-            for key, value in original.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
+        with TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            config = repo / "caller.config"
+            write(config, "# caller config\n")
+            with patch.dict(os.environ, GIT_CONFIG=str(config), GIT_CONFIG_COUNT="1", GIT_DIR="caller"):
+                self.assertFalse(any(key.startswith("GIT_") for key in sanitized_env()))
+                run(["git", "init"], repo)
+                run(["git", "config", "user.name", "Fixture"], repo)
+            self.assertEqual(config.read_text(), "# caller config\n")
+            self.assertIn("Fixture", (repo / ".git/config").read_text())
 
 
 if __name__ == "__main__":

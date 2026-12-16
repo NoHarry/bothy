@@ -15,7 +15,7 @@
   - 独立手机端：`bothy-mobile`（L0，`cc.noharry.bothy.mobile`）→ `bothy-mobile-server`（L1，`cc.noharry.bothy.mobile.server`）→ `agent-app-server` → `agent-app-protocol`。
 - **运行时构件与版本**：`agent-app-protocol`、`agent-app-server`、`agent-app-models`、`agent-android-use` 等由运行时仓发布（`workspace/apps/android/gradle.properties` 的 `agentRuntimeVersion=1.0.0-SNAPSHOT`，`agent-bom` 对齐，`-SNAPSHOT` 默认走 `mavenLocal()`；可传 `-PagentRuntimeDir` / `-PagentRuntimeRepo` 覆盖）。1.0.0 依赖模块使用 `minSdk = 26` 且零 `coreLibraryDesugaring`（`ReleaseHardeningTest` + `MobileReleaseHardeningTest`）。
 - **隔离边界**（`harness.yaml` `architecture.isolation` + Gradle `checkModuleBoundaries` / `checkPluginsStandAlone`）：
-  - `bothy-app/src/main` 只使用 `cc.noharry.agent.appserver.protocol.*`、`bothy-protocol` 与 `BothyServer`（`install`/`connect`），不得导入 `cc.noharry.agent.runtime`、`appserver.server`、`androiduse`、`device` 或任何插件包。
+  - `bothy-app/src/main` 只使用 `cc.noharry.agent.appserver.protocol.*`、`bothy-protocol` 与 `BothyServer`（`install`/`connect`）。未获分层许可的 `cc.noharry.agent.*` 导入会阻断检查。各生产变体只能直接依赖 `bothy-server` 和 `bothy-protocol` 两个其他工程，含 `runtimeOnly`。服务端传递的运行时依赖不受此限制。
   - `bothy-server` 不导入 `cc.noharry.bothy.app` 与 Compose，除 `BothyServer` 外实现一律 `internal`。
   - `bothy-mobile-server` 严禁依赖 `bothy-protocol`、`bothy-server`、`bothy-voice`、`bothy-llm`、`bothy-playground`、`agent-exec-js`、`agent-a2a`、`agent-app-plans`、`agent-app-images`，且不在 `BuildConfig` 内嵌任何开发密钥；Flutter Android 宿主源码严禁引用 `cc.noharry.agent.*`、`cc.noharry.bothy.server.*`、`cc.noharry.bothy.protocol.*`、`cc.noharry.bothy.app.*`（`MobileReleaseHardeningTest`）。
   - `plugins/*` 保留 `cc.noharry.agent.*` 包名与 `api/*.api`（BCV `apiCheck`），只依赖运行时构件与彼此，绝不导入 `cc.noharry.bothy` 或其他插件包。
@@ -31,7 +31,7 @@
 
 ## L3 — 代码质量规则
 - 最大文件长度：`1000` 行（覆盖 Kotlin/Java/Python/JS/TS/Dart/Swift，`scripts/lint_quality.py`）
-- 最大函数长度：`50` 行（`scripts/lint_quality.py`）
+- 最大函数长度：`50` 行（`scripts/lint_quality.py`）。`drift_gate` 按文件、所属类型或外层函数、函数名比对已有超限项，起始行可移动，长度不得超过基线。
 - 禁止空 `catch` 块（`scripts/lint_quality.py` + Flutter `empty_catches`；确需吞异常须写明原因注释）
 - 生产代码禁止 `System.out.println`、裸 `println(` 与 Dart `print`（`scripts/lint_quality.py` + Flutter `avoid_print`）
 - 所有 `ModelClient`/`ToolProvider`/`ExecEngine`/`McpClientProvider` 实现显式声明 `override val providerConcurrency`；Android `src/main` 正则字面量必须转义 `}`（`ReleaseHardeningTest`）

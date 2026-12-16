@@ -506,31 +506,34 @@ def normalize_reference(reference, source_path):
         return text
 
 
-def _strip_c_style_comments(line, block_depth):
-    """Strip // and (nested) /* ... */ comments from a single line, returning (code, new_depth)."""
+_C_STYLE_TOKEN = re.compile(
+    r'''""".*?"""+|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|//[^\n]*|/\*''', re.DOTALL
+)
+_BLOCK_DELIMITER = re.compile(r"/\*|\*/")
+
+
+def _strip_c_style_comments(text, *, mask_strings=False):
+    """Keep line numbers, skipping quoted literals before looking for comment delimiters."""
     out = []
     i = 0
-    n = len(line)
-    while i < n:
-        if block_depth > 0:
-            if line[i : i + 2] == "/*":
-                block_depth += 1
-                i += 2
-            elif line[i : i + 2] == "*/":
-                block_depth -= 1
-                i += 2
+    while match := _C_STYLE_TOKEN.search(text, i):
+        out.append(text[i:match.start()])
+        i = match.end()
+        if match[0] == "/*":
+            depth = 1
+            for delimiter in _BLOCK_DELIMITER.finditer(text, i):
+                depth += 1 if delimiter[0] == "/*" else -1
+                if not depth:
+                    i = delimiter.end()
+                    break
             else:
-                i += 1
+                i = len(text)
+        elif not match[0].startswith("//") and not mask_strings:
+            out.append(match[0])
             continue
-        if line[i : i + 2] == "//":
-            break
-        if line[i : i + 2] == "/*":
-            block_depth += 1
-            i += 2
-            continue
-        out.append(line[i])
-        i += 1
-    return "".join(out), block_depth
+        out.append(" " + "\n" * text.count("\n", match.start(), i))
+    out.append(text[i:])
+    return "".join(out)
 
 
 # ----------------------------------------------------------------------
@@ -539,7 +542,13 @@ def _strip_c_style_comments(line, block_depth):
 def extract_imports(text, suffix):
     imports = []
     go_block = False
-    block_depth = 0
+    if suffix in {".kt", ".kts", ".java"}:
+        text = _strip_c_style_comments(text, mask_strings=True)
+    if suffix == ".java":
+        for match in re.finditer(r"\bimport\s+(?:static\s+)?([\w$]+(?:\s*\.\s*[\w$*]+)*)\s*;", text):
+            reference = re.sub(r"\s+", "", match[1])
+            imports.append((text.count("\n", 0, match.start()) + 1, reference))
+        return imports
     for line_number, line in enumerate(text.splitlines(), start=1):
         if suffix == ".py":
             match = re.match(r"^\s*from\s+([A-Za-z0-9_\.]+)\s+import\s+", line)
@@ -558,15 +567,6 @@ def extract_imports(text, suffix):
             for match in re.finditer(r"require\(\s*['\"]([^'\"]+)['\"]\s*\)", line):
                 imports.append((line_number, match.group(1)))
             continue
-        if suffix == ".java":
-            clean_line, block_depth = _strip_c_style_comments(line, block_depth)
-            match = re.match(
-                r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_\.\*]+)\s*;\s*$",
-                clean_line,
-            )
-            if match:
-                imports.append((line_number, match.group(1)))
-            continue
         if suffix == ".go":
             if re.match(r"^\s*import\s*\(\s*$", line):
                 go_block = True
@@ -583,14 +583,13 @@ def extract_imports(text, suffix):
             continue
         # Kotlin (.kt, .kts)
         if suffix in {".kt", ".kts"}:
-            clean_line, block_depth = _strip_c_style_comments(line, block_depth)
             match = re.match(
                 r"^\s*import\s+([A-Za-z0-9_\.]+)(?:\s*\.\*)?(?:\s+as\s+[A-Za-z0-9_`]+)?\s*;?\s*$",
-                clean_line,
+                line,
             )
             if match:
                 raw = match.group(1).rstrip(".")
-                if ".*" in clean_line:
+                if ".*" in line:
                     imports.append((line_number, raw + ".*"))
                 else:
                     imports.append((line_number, raw))
@@ -659,12 +658,7 @@ def gradle_roots(config):
 
 
 def _strip_gradle_comments(text):
-    lines = []
-    block_depth = 0
-    for line in text.splitlines():
-        clean, block_depth = _strip_c_style_comments(line, block_depth)
-        lines.append(clean)
-    return "\n".join(lines)
+    return _strip_c_style_comments(text)
 
 
 def _body_projects_var(body, var_name):
@@ -745,7 +739,7 @@ def scan_gradle_modules(root):
     if not settings_path:
         return graph
 
-    settings_text = settings_path.read_text(encoding="utf-8", errors="ignore")
+    settings_text = _strip_gradle_comments(settings_path.read_text(encoding="utf-8", errors="ignore"))
 
     # Collect all module names and explicit projectDir overrides from settings file
     module_names = set()
@@ -984,8 +978,11 @@ def main():
                 ]
                 if is_external_import(normalized_reference, allowed_external):
                     continue
-                # Unresolved import (not mapped to any layer or external allowlist)
-                if warn_on_unresolved:
+                if reference_matches_prefix(normalized_reference, "cc.noharry.agent"):
+                    violations += 1
+                    print(f"[VIOLATION] {relative.as_posix()}:{line_number}")
+                    print(f'  Layer "{source_layer["name"]}" cannot import unlisted SDK API: {normalized_reference}')
+                elif warn_on_unresolved:
                     warn(
                         f"{relative.as_posix()}:{line_number}",
                         f"Could not resolve import '{normalized_reference}' to any architecture layer.",
