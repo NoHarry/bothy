@@ -21,6 +21,7 @@ from bothy_bench.metrics import (
 )
 from bothy_bench.solvers.bothy_device import BOTHY_PACKAGE, bothy_device_solver
 from bothy_bench.solvers.jvm_runtime import jvm_runtime_solver
+from bothy_bench.tasks._external import read_external_tasks
 
 
 def _filler_turn(index: int) -> str:
@@ -81,10 +82,7 @@ def _builtin_samples(suite: str, protocol: str) -> list[Sample]:
 
 
 def _load_external_compact(path: Path) -> list[Sample]:
-    raw_lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    items = [json.loads(line) for line in raw_lines] if path.suffix == ".jsonl" else json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(items, dict) and "tasks" in items:
-        items = items["tasks"]
+    items = read_external_tasks(path)
     return [
         Sample(
             id=str(item["id"]),
@@ -95,7 +93,7 @@ def _load_external_compact(path: Path) -> list[Sample]:
                 "must_contain": item.get("must_contain") or [],
                 "must_not_contain": item.get("must_not_contain") or [],
                 "regex_match": item.get("regex_match"),
-                "context_window_tokens": item.get("context_window_tokens"),
+                **({"context_window_tokens": item["context_window_tokens"]} if item.get("context_window_tokens") is not None else {}),
             },
         )
         for item in items
@@ -122,26 +120,31 @@ def compact_bench_scorer() -> Scorer:
         passed = True
 
         for needle in meta.get("must_contain") or []:
+            if not str(needle).strip():
+                continue
             ok = str(needle).lower() in lowered
             checks.append({"must_contain": needle, "ok": ok})
             passed = passed and ok
 
         for forbidden in meta.get("must_not_contain") or []:
+            if not str(forbidden).strip():
+                continue
             ok = str(forbidden).lower() not in lowered
             checks.append({"must_not_contain": forbidden, "ok": ok})
             passed = passed and ok
 
         pattern = meta.get("regex_match")
-        if pattern:
+        if pattern and str(pattern).strip():
             ok = re.search(str(pattern), answer, re.IGNORECASE) is not None
             checks.append({"regex_match": pattern, "ok": ok})
             passed = passed and ok
 
-        if not checks and target.text:
+        if not checks and target.text.strip():
             ok = target.text.lower() in lowered
             checks.append({"target_contains": target.text, "ok": ok})
             passed = passed and ok
 
+        passed = passed and bool(checks)
         score_meta["checks"] = checks
         return Score(
             value=CORRECT if passed else INCORRECT,
@@ -165,9 +168,11 @@ def compact_bench(
     protocol: str = "openai",
     model: str = "gpt-4o-mini",
     base_url: str | None = None,
-    api_key_env: str = "AGENT_API_KEY",
+    api_key_env: str | None = None,
     context_window_tokens: int | None = 4096,
     compaction_threshold_ratio: float = 0.8,
+    runner: str = "bench_jvm",
+    approval_policy: str | None = None,
     max_cost_cny: float | None = 40.0,
     ollama_port: int | None = None,
     artifacts_dir: str | None = None,
@@ -196,6 +201,8 @@ def compact_bench(
             api_key_env=api_key_env,
             context_window_tokens=context_window_tokens,
             compaction_threshold_ratio=compaction_threshold_ratio,
+            runner=runner,
+            approval_policy=approval_policy,
             artifacts_dir=artifacts_dir,
         )
     return Task(

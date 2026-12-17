@@ -9,7 +9,6 @@ import json
 import logging
 from pathlib import Path
 import re
-import sqlite3
 import subprocess
 import tempfile
 import time
@@ -18,13 +17,14 @@ from typing import Any
 from inspect_ai.model import ChatMessageAssistant, ModelOutput
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
+from ..paths import build_safe_sample_dir
 from ..budget import QuotaExhaustedError, RunBudgetGuard, detect_quota_error
 from ..environments.filesystem_mcp import make_filesystem_mcp_server
 from ..environments.mock_mcp import LocalMcpServer, make_crud_mcp_server
 from ..environments.playground import PlaygroundClient
 from ..experiment import record_effective_model
 from .device_turns import UserResponder, reconcile_status, run_turns
-from ..metrics import extract_log_metrics, pull_device_log_db
+from ..metrics import export_device_metrics
 
 BOTHY_PACKAGE = "cc.noharry.bothy"
 BOTHY_MAIN_ACTIVITY = f"{BOTHY_PACKAGE}/.MainActivity"
@@ -63,110 +63,6 @@ def sample_device_mem_kb(serial: str | None, package: str = BOTHY_PACKAGE) -> tu
 def sample_device_pss_kb(serial: str | None, package: str = BOTHY_PACKAGE) -> int | None:
     """Sample app TOTAL PSS memory in KiB via dumpsys meminfo."""
     return sample_device_mem_kb(serial, package)[0]
-
-
-def _dir_size_bytes(path: Path) -> int:
-    if not path.is_dir():
-        return 0
-    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-
-
-def _sha_hex(raw: Any) -> str | None:
-    if isinstance(raw, (bytes, bytearray, memoryview)):
-        return bytes(raw).hex().lower()
-    if isinstance(raw, str) and raw:
-        return raw.lower()
-    return None
-
-
-def _prune_cas_blobs_dir(blobs_dir: Path, keep_shas: set[str]) -> None:
-    if not blobs_dir.is_dir():
-        return
-    for entry in list(blobs_dir.rglob("*")):
-        if not entry.is_file():
-            continue
-        name = entry.name.lower()
-        rel = entry.relative_to(blobs_dir)
-        is_kept = len(rel.parts) == 2 and name in keep_shas and rel.parts[0].lower() == name[:2]
-        if not is_kept:
-            entry.unlink(missing_ok=True)
-    for directory in sorted((p for p in blobs_dir.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
-        try:
-            directory.rmdir()
-        except OSError:
-            pass
-
-
-def prune_sample_log_db(db_path: Path, thread_id: str) -> bool:
-    """Prune unrelated threads and unreferenced blobs (Format 4 CAS + legacy v1) from a pulled log.db copy."""
-    if not db_path.is_file():
-        return False
-    keep_shas: set[str] | None = None
-    conn = sqlite3.connect(str(db_path))
-    try:
-        row = conn.execute("SELECT log FROM logs WHERE thread = ? ORDER BY log DESC LIMIT 1", (thread_id,)).fetchone()
-        if row is None:
-            return False
-        keep_log = int(row[0])
-        lo = keep_log << 40
-        hi = (keep_log + 1) << 40
-        user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        conn.execute("PRAGMA journal_mode=DELETE")
-        conn.execute("DELETE FROM records WHERE id < ? OR id >= ?", (lo, hi))
-        conn.execute("DELETE FROM logs WHERE log != ?", (keep_log,))
-        if "snapshots" in tables:
-            conn.execute("DELETE FROM snapshots WHERE log != ?", (keep_log,))
-        if "indexes" in tables:
-            conn.execute("DELETE FROM indexes WHERE log != ?", (keep_log,))
-        if user_version >= 2:
-            if "blob_refs" in tables:
-                conn.execute("DELETE FROM blob_refs WHERE log != ?", (keep_log,))
-            if "blob_objects" in tables:
-                if "blob_refs" in tables:
-                    conn.execute("DELETE FROM blob_objects WHERE sha256 NOT IN (SELECT sha256 FROM blob_refs)")
-                else:
-                    conn.execute("DELETE FROM blob_objects")
-            if "blob_gc" in tables:
-                conn.execute("DELETE FROM blob_gc")
-            keep_shas = set()
-            if "blob_refs" in tables:
-                for (raw_sha,) in conn.execute("SELECT DISTINCT sha256 FROM blob_refs").fetchall():
-                    digest = _sha_hex(raw_sha)
-                    if digest:
-                        keep_shas.add(digest)
-        else:
-            if "blob_refs" in tables:
-                conn.execute("DELETE FROM blob_refs WHERE log != ?", (keep_log,))
-            if "blobs" in tables:
-                if "blob_refs" in tables:
-                    conn.execute("DELETE FROM blobs WHERE sha256 NOT IN (SELECT sha256 FROM blob_refs)")
-                else:
-                    conn.execute("DELETE FROM blobs")
-        conn.commit()
-        conn.execute("VACUUM")
-    finally:
-        conn.close()
-    for suffix in ("-wal", "-shm"):
-        p = db_path.with_name(db_path.name + suffix)
-        if p.exists():
-            p.unlink(missing_ok=True)
-    if keep_shas is not None:
-        _prune_cas_blobs_dir(db_path.parent / "blobs", keep_shas)
-    return True
-
-
-def _compact_pulled_log_db(db_path: Path, thread_id: str, *, min_bytes: int = 4 * 1024 * 1024) -> None:
-    """Prune unrelated threads and large unreferenced blobs from a per-sample pulled log.db copy."""
-    if not db_path.is_file():
-        return
-    total_bytes = db_path.stat().st_size + _dir_size_bytes(db_path.parent / "blobs")
-    if total_bytes < min_bytes:
-        return
-    try:
-        prune_sample_log_db(db_path, thread_id)
-    except Exception:
-        pass
 
 
 class BothyProtocolClient:
@@ -1105,7 +1001,7 @@ def bothy_device_solver(
     respond_on_completion: bool = False,
     defer_post_sample_restart: bool = False,
 ) -> Solver:
-    """Drive a live Bothy debug APK over JSON-RPC with strict device serialization, budget guard, and log.db pull."""
+    """Drive a live Bothy debug APK over canonical JSON-RPC with strict device serialization, budget guard, and session/exportMetrics."""
 
     if max_user_replies < 0:
         raise ValueError("max_user_replies must be nonnegative")
@@ -1118,11 +1014,9 @@ def bothy_device_solver(
 
     async def _solve_serialized(state: TaskState) -> TaskState:
         meta = dict(state.metadata or {})
+        sample_dir = build_safe_sample_dir(base_out, state.sample_id, getattr(state, "epoch", 1))
         budget.check_before_sample(str(state.sample_id))
-        sample_dir = base_out / f"sample_{state.sample_id}"
-        sample_dir.mkdir(parents=True, exist_ok=True)
-        if (sample_dir / "log.db").exists():
-            sample_dir = Path(tempfile.mkdtemp(prefix="retry-", dir=sample_dir))
+        sample_dir.mkdir(mode=0o700, parents=True)
         state.metadata["scorer_status"] = "NOT_SCORED"
 
         playground: PlaygroundClient | None = None
@@ -1141,16 +1035,22 @@ def bothy_device_solver(
         def handle_server_request(method: str, params: dict[str, Any]) -> dict[str, Any] | None:
             if method != "approval/request":
                 return None
-            tool = str(params.get("toolName") or params.get("domain") or "")
-            decision = "deny" if any(d in tool for d in deny_tools) else "approve"
+            tool = str(params.get("tool") or params.get("toolName") or params.get("domain") or "")
+            decision = "DENY" if any(d in tool for d in deny_tools) else "APPROVE_ONCE"
             approval_events.append({"tool": tool, "decision": decision, "params": params})
-            return {"decision": decision}
+            return {
+                "sessionId": params.get("sessionId"),
+                "approvalId": params.get("approvalId"),
+                "decision": decision,
+            }
 
         client: Any = None
         turns = meta.get("turns") if isinstance(meta.get("turns"), list) and meta.get("turns") else [state.input_text]
         restore_memory = False
         execution_error: Exception | None = None
-        thread_id: str | None = None
+        session_id: str | None = None
+        metrics: dict[str, Any] = {}
+        metrics_export_path: Path | None = None
 
         try:
             if ollama_port:
@@ -1300,13 +1200,15 @@ def bothy_device_solver(
                 await client.request("model/select", select_params)
                 editor = {**editor, **select_params}
 
-            started = await client.request("thread/start", {})
-            thread_id = str(started["threadId"])
-            await client.request("thread/subscribe", {"threadId": thread_id})
+            started = await client.request("session/create", {})
+            session_id = str(started.get("sessionId") or (started.get("session") or {}).get("sessionId") or "")
+            if not session_id:
+                raise RuntimeError(f"session/create returned no sessionId: {started!r}")
+            await client.request("session/subscribe", {"sessionId": session_id, "focus": True})
 
             started_at = time.monotonic()
             try:
-                await run_turns(client, thread_id, turns, state, turn_timeout_seconds, user_responder,
+                await run_turns(client, session_id, turns, state, turn_timeout_seconds, user_responder,
                                 max_user_replies, respond_on_completion)
             except Exception as error:
                 # Earlier model calls still cost money if a later turn or the simulator fails.
@@ -1317,6 +1219,8 @@ def bothy_device_solver(
             final_text = state.metadata.get("final_answer", "")
             turn_outcomes = state.metadata["turn_outcomes"]
             state.metadata["bothy_server_info"] = init_res.get("serverInfo")
+            if pull_log and session_id:
+                metrics_export_path, metrics = await export_device_metrics(client, session_id, sample_dir)
         finally:
             try:
                 if client is not None and (restore_memory or temp_mcp_registrations):
@@ -1371,7 +1275,7 @@ def bothy_device_solver(
 
         state.messages.append(ChatMessageAssistant(content=final_text))
         state.output = ModelOutput.from_content(model=model_name or profile_id or "bothy-device", content=final_text)
-        state.metadata["thread_id"] = thread_id
+        state.metadata["session_id"] = session_id
         state.metadata["turn_outcomes"] = turn_outcomes
         state.metadata["approval_events"] = approval_events
         pss_kb, java_heap_kb = sample_device_mem_kb(serial, package)
@@ -1382,18 +1286,11 @@ def bothy_device_solver(
         if playground is not None:
             state.metadata["playground_state"] = playground.read_state()
 
-        metrics = {}
-        if pull_log and thread_id:
-            db_path, pulled_thread = pull_device_log_db(serial, package, sample_dir, thread_id=thread_id)
-            state.metadata["db_path"] = str(db_path)
-            metrics = extract_log_metrics(
-                db_path,
-                pulled_thread,
-                display_tool_prefixes=("mcp__app_ui__",),
-            )
+        if pull_log and session_id and metrics:
+            if metrics_export_path is not None:
+                state.metadata["metrics_export_path"] = str(metrics_export_path)
             reconcile_status(state.metadata, metrics)
             metrics.setdefault("latency", {})["task_wall_seconds"] = state.metadata["task_wall_seconds"]
-            _compact_pulled_log_db(db_path, pulled_thread)
             sample_cny, total_cny = budget.record_sample(str(state.sample_id), metrics)
             metrics["estimated_cost_cny"] = sample_cny
             state.metadata["estimated_cost_cny"] = sample_cny

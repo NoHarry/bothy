@@ -132,7 +132,7 @@ def test_legacy_dashboard_keeps_unverified_headers_and_timeout_separate(tmp_path
         "lifecycle": {"last_status": "INTERRUPTED"},
     }
     meta = {"turn_outcomes": [{"outcome": "timeout"}], "device_pss_kb": 2048, "harness_metrics": raw,
-            "thread_id": "test", "db_path": "missing.db"}
+            "session_id": "test", "metrics_export_path": "missing.json"}
     sample = SimpleNamespace(metadata=meta)
     score = SimpleNamespace(metadata={}, answer="")
     hm = sample_metrics(sample, {}, tmp_path)

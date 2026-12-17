@@ -42,6 +42,10 @@ platforms:
     path: "workspace/apps/flutter"
     build: "./scripts/verify.sh --apk-only"
     test: "./scripts/verify.sh --skip-apk"
+  desktop:
+    path: "workspace/apps/desktop"
+    build: "./gradlew :bothy-desktop-server:installDist :bothy-tui:installDist"
+    test: "./gradlew test checkDesktopBoundaries"
 
 doc:
   path: "doc"
@@ -76,7 +80,7 @@ validation:
   test:
     enabled: true
   verify:
-    command: "python scripts/lint_public_hygiene.py && python scripts/validate_workflow.py && python scripts/validate_harness_sync.py && python scripts/lint_harness_config.py && python scripts/lint_goal_contract.py && python scripts/lint_prd_review_signoff.py && python scripts/lint_memory.py && python scripts/lint_quality.py && python -m unittest discover -s scripts -p 'test_*.py' && node --test workspace/apps/android/tools/agent-relay/relay.test.cjs && node --test workspace/apps/android/tools/bothy-protocol/bothy.test.mjs"
+    command: "python3 scripts/lint_public_hygiene.py && python3 scripts/validate_workflow.py && python3 scripts/validate_harness_sync.py && python3 scripts/lint_harness_config.py && python3 scripts/lint_goal_contract.py && python3 scripts/lint_prd_review_signoff.py && python3 scripts/lint_memory.py && python3 scripts/lint_quality.py && python3 -m unittest discover -s scripts -p 'test_*.py' && node --test workspace/apps/android/tools/agent-relay/relay.test.cjs && node --test workspace/apps/android/tools/bothy-protocol/bothy.test.mjs && (cd workspace/apps/desktop && ./gradlew :bothy-desktop-server:installDist :bothy-tui:installDist) && cd workspace/bench && uv run --extra dev python -m pytest -q tests/test_desktop_host_solver.py"
     enabled: true
 
 git_hooks:
@@ -116,6 +120,71 @@ architecture:
       path: "workspace/apps/flutter/android/app/src/main"
       level: 0
       import_prefix: "cc.noharry.bothy.mobile"
+    # Desktop TUI & headless CLI frontend: talks to bothy-desktop-server over JSON-RPC 2.0 protocol (in-process, UDS, or stdio).
+    - name: "bothy_tui"
+      path: "workspace/apps/desktop/bothy-tui/src/main"
+      level: 0
+      import_prefix: "cc.noharry.bothy.tui"
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver.protocol."
+        - "org.jline."
+        - "com.github.ajalt."
+    # Codex-style decoupled JVM desktop app-server: wraps canonical KMP AppServer, FlogSessionStore, agent-models, and agent-kit.
+    - name: "bothy_desktop_server"
+      path: "workspace/apps/desktop/bothy-desktop-server/src/main"
+      level: 1
+      import_prefix: "cc.noharry.bothy.desktop.server"
+      external_import_prefixes:
+        - "cc.noharry.agent.AgentRuntime"
+        - "cc.noharry.agent.Approval"
+        - "cc.noharry.agent.ApprovalPolicy"
+        - "cc.noharry.agent.ApprovalScope"
+        - "cc.noharry.agent.ApprovalState"
+        - "cc.noharry.agent.InputOrigin"
+        - "cc.noharry.agent.InputPart"
+        - "cc.noharry.agent.MessagePhase"
+        - "cc.noharry.agent.Question"
+        - "cc.noharry.agent.SteerOptions"
+        - "cc.noharry.agent.TurnInput"
+        - "cc.noharry.agent.TurnOptions"
+        - "cc.noharry.agent.TurnStatus"
+        - "cc.noharry.agent.Usage"
+        - "cc.noharry.agent.appserver."
+        - "cc.noharry.agent.kit."
+        - "cc.noharry.agent.mcp."
+        - "cc.noharry.agent.model."
+        - "cc.noharry.agent.models."
+        - "cc.noharry.agent.runtime."
+        - "cc.noharry.agent.session."
+        - "cc.noharry.agent.spi."
+        - "cc.noharry.agent.store."
+        - "cc.noharry.agent.transport."
+        - "cc.noharry.agent.vfs."
+    - name: "bothy_desktop_process"
+      path: "workspace/apps/desktop/bothy-desktop-process/src/main"
+      level: 3
+      import_prefix: "cc.noharry.bothy.desktop.process"
+      external_import_prefixes:
+        - "com.sun.jna."
+    # Pure desktop JSON-RPC 2.0 wire protocol extensions and transports (in-process/stdio/UDS) over agent-app-protocol: zero runtime/tools dependency.
+    - name: "bothy_desktop_protocol"
+      path: "workspace/apps/desktop/bothy-desktop-protocol/src/main"
+      level: 2
+      import_prefix: "cc.noharry.bothy.desktop.protocol"
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver.protocol."
+        - "com.sun.jna."
+    # Host-owned desktop coding/process/stdio-MCP tools: zero dependency on desktop server, protocol, or TUI.
+    - name: "bothy_desktop_tools"
+      path: "workspace/apps/desktop/bothy-desktop-tools/src/main"
+      level: 2
+      import_prefix: "cc.noharry.bothy.desktop.tools"
+      external_import_prefixes:
+        - "com.sun.jna."
+        - "cc.noharry.agent.kit."
+        - "cc.noharry.agent.mcp."
+        - "cc.noharry.agent.spi."
+        - "cc.noharry.agent.vfs."
     # Bothy's server uses cc.noharry:agent-app-server and agent-app-protocol at agentRuntimeVersion (1.0.0-SNAPSHOT via mavenLocal()).
     # It adds voice, the on-device model, checks, Playground and settings, and imports nothing from the front ends.
     - name: "bothy_server"
@@ -195,7 +264,45 @@ architecture:
       allowed_paths:
         - "workspace/apps/android/bothy-*/**"
         - "workspace/apps/flutter/android/**"
+        - "workspace/apps/desktop/bothy-*/**"
       note: "Only Bothy's own modules name Bothy's packages; the plugins in plugins/ never do."
+    - import_prefix: "cc.noharry.bothy.desktop.process"
+      allowed_paths:
+        - "workspace/apps/desktop/bothy-desktop-process/**"
+        - "workspace/apps/desktop/bothy-desktop-tools/**"
+        - "workspace/apps/desktop/bothy-desktop-protocol/**"
+      note: "Only transport and tool supervisors use native process groups."
+    - import_prefix: "cc.noharry.bothy.desktop.tools"
+      allowed_paths:
+        - "workspace/apps/desktop/bothy-desktop-tools/**"
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      note: "Only desktop-tools and desktop-server may import cc.noharry.bothy.desktop.tools; protocol and bothy-tui never bypass desktop-server."
+    - import_prefix: "cc.noharry.bothy.desktop.protocol"
+      allowed_paths:
+        - "workspace/apps/desktop/bothy-desktop-protocol/**"
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+        - "workspace/apps/desktop/bothy-tui/**"
+      note: "Desktop JSON-RPC 2.0 protocol contracts are shared only by desktop protocol, server, and TUI."
+    - import_prefix: "cc.noharry.bothy.desktop.server"
+      allowed_paths:
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      allowed_facade_paths:
+        - "workspace/apps/desktop/bothy-tui/**"
+      allowed_facade_references:
+        - "cc.noharry.bothy.desktop.server.DesktopLauncher"
+      note: "The TUI accesses server code only through DesktopLauncher."
+    - import_prefix: "cc.noharry.bothy.tui"
+      allowed_paths:
+        - "workspace/apps/desktop/bothy-tui/**"
+      note: "bothy-tui is a leaf frontend module and never imported by lower layers."
+    - import_prefix: "cc.noharry.bothy.protocol"
+      allowed_paths:
+        - "workspace/apps/android/bothy-*/**"
+      note: "Android/automotive protocol is never imported by desktop or Flutter modules."
+    - import_prefix: "cc.noharry.bothy.app"
+      allowed_paths:
+        - "workspace/apps/android/bothy-app/**"
+      note: "Android UI app code is never imported by desktop or server modules."
     - import_prefix: "cc.noharry.bothy.server"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
@@ -223,35 +330,69 @@ architecture:
       allowed_paths:
         - "workspace/apps/android/bothy-playground/**"
       note: "bothy-playground is standalone and never imported by other modules."
+    - import_prefix: "cc.noharry.agent"
+      allowed_paths:
+        - "workspace/apps/android/**"
+        - "workspace/apps/flutter/**"
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+        - "workspace/apps/desktop/bothy-desktop-tools/**"
+        - "workspace/apps/desktop/bothy-desktop-protocol/**"
+        - "workspace/apps/desktop/bothy-tui/**"
+      note: "Desktop SDK imports are bounded per-layer: TUI and desktop-protocol import only cc.noharry.agent.appserver.protocol.*."
+    - import_prefix: "cc.noharry.agent.store"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      note: "SessionStore/.flog storage internals belong only to server hosts."
+    - import_prefix: "cc.noharry.agent.appserver.core"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      note: "UI hosts and protocol layers never import AppServer core internals."
     - import_prefix: "cc.noharry.agent.runtime"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
         - "workspace/apps/android/bothy-mobile-server/**"
         - "workspace/apps/android/plugins/**"
         - "workspace/apps/android/bothy-app/src/androidTest/**"
-      note: "bothy-app/src/main and Flutter host never import agent runtime internals directly."
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      note: "UI hosts (bothy-app/src/main, Flutter host, bothy-tui) and desktop protocol never import agent runtime internals directly."
     - import_prefix: "cc.noharry.agent.spi"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
         - "workspace/apps/android/bothy-mobile-server/**"
         - "workspace/apps/android/plugins/**"
         - "workspace/apps/android/bothy-app/src/androidTest/**"
-      note: "bothy-app/src/main, bothy-protocol, and Flutter host never import runtime SPI directly."
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+        - "workspace/apps/desktop/bothy-desktop-tools/**"
+      note: "UI hosts, desktop protocol, and bothy-protocol never import runtime SPI directly."
     - import_prefix: "cc.noharry.agent.mcp"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
         - "workspace/apps/android/plugins/**"
-      note: "Only bothy-server and plugins import runtime MCP internals."
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+        - "workspace/apps/desktop/bothy-desktop-tools/**"
+      note: "Only server/desktop servers, desktop tools, and plugins import runtime MCP internals."
     - import_prefix: "cc.noharry.agent.model"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
         - "workspace/apps/android/plugins/**"
-      note: "Only bothy-server and plugins import runtime model clients directly."
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      note: "Only server/desktop hosts and plugins import runtime model clients directly."
+    - import_prefix: "cc.noharry.agent.models"
+      allowed_paths:
+        - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      note: "Standalone KMP agent-models registry is consumed only by server/desktop host backends."
     - import_prefix: "cc.noharry.agent.transport"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
         - "workspace/apps/android/plugins/**"
-      note: "Only bothy-server and plugins import runtime transport internals."
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      note: "Only server/desktop hosts and plugins import runtime transport internals."
     - import_prefix: "cc.noharry.agent.appserver.server"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
@@ -276,7 +417,8 @@ architecture:
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
         - "workspace/apps/android/bothy-mobile-server/**"
-      note: "The model services come with the runtime's agent-app-models (ModelsPlugin, loaded from its manifest)."
+        - "workspace/apps/desktop/bothy-desktop-server/**"
+      note: "Server hosts consume CoreModelsPlugin / ModelsPlugin from agent-app-server."
     - import_prefix: "cc.noharry.agent.appserver.a2ui"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-cards/**"

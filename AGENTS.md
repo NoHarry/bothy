@@ -15,6 +15,7 @@
 |------|------|----------|
 | `workspace/apps/android/` | 车机/平板版 Android workspace、`bothy-mobile-server`、`plugins/` | `workspace/apps/android/AGENTS.md` |
 | `workspace/apps/flutter/` | Bothy Mobile 独立手机版（Flutter Android + iOS） | `workspace/apps/flutter/AGENTS.md` |
+| `workspace/apps/desktop/` | JVM 桌面端，`BOTHY_HOME` 默认 `~/.bothy`，协议层独立于 SDK，TUI 仅经协议和 `DesktopLauncher` 访问服务 | `workspace/apps/desktop/README.md` |
 | `workspace/bench/` | Inspect AI 离线/真机评测套件 | `workspace/bench/README.md` |
 | `.agent-harness/` | skill 唯一源与 registry（`.agents/` `.claude/` `.opencode/` 为投影，勿手改） | `.agent-harness/AGENTS.md` |
 | `docs/design/` | 长期架构与迁移设计文档 | — |

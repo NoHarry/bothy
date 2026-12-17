@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
 from typing import Any
 
 from inspect_ai import Task, task
@@ -22,6 +21,7 @@ from bothy_bench.metrics import (
     weighted_cost_tau_total,
 )
 from bothy_bench.solvers.bothy_device import BOTHY_PACKAGE, bothy_device_solver
+from bothy_bench.tasks._external import read_external_tasks
 
 
 def _builtin_gui_samples(suite: str) -> list[Sample]:
@@ -43,10 +43,7 @@ def _builtin_gui_samples(suite: str) -> list[Sample]:
 
 
 def _load_external_mobile(path: Path) -> list[Sample]:
-    raw_lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    items = [json.loads(line) for line in raw_lines] if path.suffix == ".jsonl" else json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(items, dict) and "tasks" in items:
-        items = items["tasks"]
+    items = read_external_tasks(path)
     return [
         Sample(
             id=str(item["id"]),
@@ -55,7 +52,6 @@ def _load_external_mobile(path: Path) -> list[Sample]:
             metadata={
                 "use_playground": bool(item.get("use_playground", False)),
                 "android_use": True,
-                "verify_cmd": item.get("verify_cmd"),
                 "world_assertions": item.get("world_assertions") or [],
             },
         )
@@ -91,18 +87,15 @@ def mobile_world_scorer() -> Scorer:
             checks.extend(details)
             passed = passed and ok
 
-        verify_cmd = meta.get("verify_cmd")
-        if verify_cmd:
-            proc = subprocess.run(verify_cmd, shell=True, capture_output=True, text=True, check=False)
-            ok = proc.returncode == 0
-            checks.append({"verify_cmd": verify_cmd, "rc": proc.returncode, "stdout": proc.stdout[-400:], "ok": ok})
-            passed = passed and ok
+        if "verify_cmd" in meta:
+            raise ValueError("Raw verify_cmd is unsupported")
 
-        if not assertions and not verify_cmd and target.text:
+        if not assertions and target.text.strip():
             ok = target.text.lower() in (state.output.completion or "").lower()
             checks.append({"target_contains": target.text, "ok": ok})
             passed = passed and ok
 
+        passed = passed and bool(checks)
         score_meta["checks"] = checks
         record_score(meta, score_meta, passed)
         return Score(

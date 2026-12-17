@@ -1,0 +1,17 @@
+plugins {
+    id("org.jetbrains.kotlin.jvm")
+    id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+val agentRuntimeVersion = rootProject.providers.gradleProperty("agentRuntimeVersion").get()
+
+dependencies {
+    implementation(project(":bothy-desktop-process"))
+    api(platform("cc.noharry:agent-bom:$agentRuntimeVersion"))
+    api("cc.noharry:agent-app-protocol")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+}

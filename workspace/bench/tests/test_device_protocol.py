@@ -30,7 +30,17 @@ class Client:
 
     async def request(self, method, params, **kwargs):
         self.calls.append((method, params))
-        return {"threadId": "t"}
+        if method == "session/exportMetrics":
+            return {
+                "sessionId": params.get("sessionId", "s-1"),
+                "schemaVersion": "metrics-export.v1",
+                "metricsJson": json.dumps({
+                    "schemaVersion": "metrics-export.v1",
+                    "sessionId": params.get("sessionId", "s-1"),
+                    "lifecycle": {"lastStatus": "COMPLETED"},
+                }),
+            }
+        return {"sessionId": "t"}
 
     async def next_notification(self, timeout):
         return next(self.events)
@@ -44,17 +54,17 @@ class Client:
 
 def test_item_deltas_retries_and_replacement_snapshots():
     events = [
-        ("turn/started", {"threadId": "t", "requestId": "r"}),
+        ("turn/started", {"sessionId": "t", "turnId": "r"}),
         item(0, "thinking", "THINKING"),
         item(1, ""),
         ("item/delta", {"itemId": 1, "delta": '{"Q1":"first"}'}),
         ("item/delta", {"itemId": 0, "delta": "private"}),
         ("item/delta", {"itemId": 2, "delta": '{"Q1":'}),
-        ("item/delta", {"threadId": "other", "itemId": 2, "delta": "garbage"}),
-        ("turn/completed", {"threadId": "t", "requestId": "old"}),
+        ("item/delta", {"sessionId": "other", "itemId": 2, "delta": "garbage"}),
+        ("turn/completed", {"sessionId": "t", "turnId": "old"}),
         ("item/delta", {"itemId": 2, "delta": '"new"}'}),
         ("item/updated", {**item(2, '{"Q1":"new"}', final=True)[1]}),
-        ("turn/completed", {"requestId": "r", "result": {"status": "FAILED", "outcome": "failed"}}),
+        ("turn/completed", {"turnId": "r", "result": {"status": "FAILED", "outcome": "failed"}}),
     ]
     turn = asyncio.run(device_turns.collect_turn(Client(events), "t", "test", 1))
     assert turn["runtime_status"] == "FAILED"
@@ -124,8 +134,6 @@ def test_aw_episode_delivers_final_answer_and_restores_memory(monkeypatch, tmp_p
     monkeypatch.setattr(bothy_device, "_adb", lambda *args, **kwargs: "")
     monkeypatch.setattr(bothy_device, "ensure_bothy_socket", socket)
     monkeypatch.setattr(bothy_device, "sample_device_mem_kb", lambda *args: (1024, 512))
-    monkeypatch.setattr(bothy_device, "pull_device_log_db", lambda *a, **kw: (tmp_path / "log.db", "t"))
-    monkeypatch.setattr(bothy_device, "extract_log_metrics", lambda *a, **kw: {"lifecycle": {"last_status": "COMPLETED"}})
     state = SimpleNamespace(sample_id="qa", messages=[], metadata={"aw_task_name": "lookup", "isolate_user_memory": True})
     asyncio.run(aw.run_android_world_episode(artifacts_dir=str(tmp_path))(state, None))
     result = asyncio.run(aw.android_world_scorer()(state, None))
@@ -432,7 +440,13 @@ def test_mcp_save_deduplicated_response_id_is_deleted_on_cleanup(monkeypatch, tm
             if method == "mcp/delete":
                 self.mcp_providers = [p for p in self.mcp_providers if p.get("id") != params.get("id")]
                 return {}
-            return {"threadId": "t"}
+            if method == "session/exportMetrics":
+                return {
+                    "sessionId": params.get("sessionId", "t"),
+                    "schemaVersion": "metrics-export.v1",
+                    "metricsJson": json.dumps({"schemaVersion": "metrics-export.v1", "lifecycle": {"lastStatus": "COMPLETED"}}),
+                }
+            return {"sessionId": "t"}
 
     async def fake_socket(*args, **kwargs):
         return None
@@ -557,21 +571,21 @@ def test_mcp_save_deduplicated_id_resolved_from_live_state_changed_notification(
                             "method": "state/changed",
                             "params": {"section": {"type": "mcp", "mcpProviders": list(providers)}},
                         })
-                    elif method == "thread/start":
-                        await send({"id": req_id, "result": {"threadId": "t-live"}})
+                    elif method == "session/create":
+                        await send({"id": req_id, "result": {"sessionId": "t-live"}})
                     elif method == "turn/start":
                         await send({"id": req_id, "result": {}})
-                        await send({"method": "turn/started", "params": {"threadId": "t-live", "requestId": "r1"}})
+                        await send({"method": "turn/started", "params": {"sessionId": "t-live", "turnId": "r1"}})
                         await send({
                             "method": "item/started",
                             "params": {
-                                "threadId": "t-live",
+                                "sessionId": "t-live",
                                 "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "done", "final": True},
                             },
                         })
                         await send({
                             "method": "turn/completed",
-                            "params": {"threadId": "t-live", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
+                            "params": {"sessionId": "t-live", "turnId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
                         })
                     elif method == "mcp/delete":
                         deleted_ids.append(params["id"])
@@ -704,28 +718,28 @@ def _run_live_mcp_protocol_scenario(
                         keep_open = await on_mcp_save(req_id, params, providers, send)
                         if keep_open is False:
                             break
-                    elif method == "thread/start":
+                    elif method == "session/create":
                         if on_thread_start is not None:
                             keep_open = await on_thread_start(req_id, params, providers, send, initialize_count)
                             if keep_open is False:
                                 break
                         else:
-                            await send({"id": req_id, "result": {"threadId": "t-live"}})
+                            await send({"id": req_id, "result": {"sessionId": "t-live"}})
                     elif method == "turn/start":
                         if on_turn_start is not None:
                             await on_turn_start(providers, send)
                         await send({"id": req_id, "result": {}})
-                        await send({"method": "turn/started", "params": {"threadId": "t-live", "requestId": "r1"}})
+                        await send({"method": "turn/started", "params": {"sessionId": "t-live", "turnId": "r1"}})
                         await send({
                             "method": "item/started",
                             "params": {
-                                "threadId": "t-live",
+                                "sessionId": "t-live",
                                 "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "done", "final": True},
                             },
                         })
                         await send({
                             "method": "turn/completed",
-                            "params": {"threadId": "t-live", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
+                            "params": {"sessionId": "t-live", "turnId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
                         })
                     elif method == "mcp/delete":
                         if on_mcp_delete is not None:
@@ -1093,21 +1107,21 @@ def test_protocol_client_close_and_android_use_recovery_survive_connection_reset
                     },
                 },
             })
-        elif method == "thread/start":
-            feed_json(reader, {"id": req_id, "result": {"threadId": "t-recovered"}})
+        elif method == "session/create":
+            feed_json(reader, {"id": req_id, "result": {"sessionId": "t-recovered"}})
         elif method == "turn/start":
             feed_json(reader, {"id": req_id, "result": {}})
-            feed_json(reader, {"method": "turn/started", "params": {"threadId": "t-recovered", "requestId": "r1"}})
+            feed_json(reader, {"method": "turn/started", "params": {"sessionId": "t-recovered", "turnId": "r1"}})
             feed_json(reader, {
                 "method": "item/started",
                 "params": {
-                    "threadId": "t-recovered",
+                    "sessionId": "t-recovered",
                     "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "recovered-ok", "final": True},
                 },
             })
             feed_json(reader, {
                 "method": "turn/completed",
-                "params": {"threadId": "t-recovered", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
+                "params": {"sessionId": "t-recovered", "turnId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
             })
         else:
             feed_json(reader, {"id": req_id, "result": {}})
@@ -1574,21 +1588,21 @@ def test_protocol_client_truncated_eof_frame_closes_cleanly_and_recovers_android
                     },
                 },
             })
-        elif method == "thread/start":
-            feed_json(reader, {"id": req_id, "result": {"threadId": "t-recovered"}})
+        elif method == "session/create":
+            feed_json(reader, {"id": req_id, "result": {"sessionId": "t-recovered"}})
         elif method == "turn/start":
             feed_json(reader, {"id": req_id, "result": {}})
-            feed_json(reader, {"method": "turn/started", "params": {"threadId": "t-recovered", "requestId": "r1"}})
+            feed_json(reader, {"method": "turn/started", "params": {"sessionId": "t-recovered", "turnId": "r1"}})
             feed_json(reader, {
                 "method": "item/started",
                 "params": {
-                    "threadId": "t-recovered",
+                    "sessionId": "t-recovered",
                     "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "recovered-truncated", "final": True},
                 },
             })
             feed_json(reader, {
                 "method": "turn/completed",
-                "params": {"threadId": "t-recovered", "requestId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
+                "params": {"sessionId": "t-recovered", "turnId": "r1", "result": {"status": "COMPLETED", "outcome": "completed"}},
             })
         else:
             feed_json(reader, {"id": req_id, "result": {}})
@@ -1877,25 +1891,25 @@ def test_connect_preserves_state_changed_over_initialize_and_skips_stale_retry_d
                     },
                 )
             )
-        elif method == "thread/start":
-            reader.feed_data(encode_frames({"id": req_id, "result": {"threadId": "t-r8-01"}}))
+        elif method == "session/create":
+            reader.feed_data(encode_frames({"id": req_id, "result": {"sessionId": "t-r8-01"}}))
         elif method == "turn/start":
             reader.feed_data(
                 encode_frames(
                     {"id": req_id, "result": {}},
-                    {"method": "turn/started", "params": {"threadId": "t-r8-01", "requestId": "r1"}},
+                    {"method": "turn/started", "params": {"sessionId": "t-r8-01", "turnId": "r1"}},
                     {
                         "method": "item/started",
                         "params": {
-                            "threadId": "t-r8-01",
+                            "sessionId": "t-r8-01",
                             "item": {"type": "message", "id": 1, "role": "ASSISTANT", "content": "done", "final": True},
                         },
                     },
                     {
                         "method": "turn/completed",
                         "params": {
-                            "threadId": "t-r8-01",
-                            "requestId": "r1",
+                            "sessionId": "t-r8-01",
+                            "turnId": "r1",
                             "result": {"status": "COMPLETED", "outcome": "completed"},
                         },
                     },

@@ -1,0 +1,26 @@
+{
+  "name": "bothy",
+  "version": "0.1.0",
+  "description": "Bothy Desktop TUI and decoupled JSON-RPC app-server (powered by KMP agent-runtime)",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "bothy": "bin/bothy.js",
+    "bothy-tui": "bin/bothy.js",
+    "bothy-desktop-server": "bin/bothy-desktop-server.js"
+  },
+  "scripts": {
+    "postinstall": "node scripts/postinstall.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "scripts/",
+    "build-meta.json",
+    "AGENTS.md",
+    "config.example.json",
+    "README.md"
+  ]
+}

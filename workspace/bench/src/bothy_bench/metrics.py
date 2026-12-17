@@ -1,18 +1,20 @@
-"""Bridge between Inspect AI scoring/metrics and android-agent-runtime/tools/harness_metrics.py."""
+"""Canonical `metrics-export.v1.json` bridge for Inspect AI scoring, dashboard views, and A/B comparisons."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 import json
-import sqlite3
 from pathlib import Path
 import sys
 from typing import Any
 
 from inspect_ai.log import read_eval_log
-from inspect_ai.scorer import CORRECT, Metric, SampleScore, metric, value_to_float
+from inspect_ai.scorer import Metric, SampleScore, metric, value_to_float
 
 from .paths import runtime_tools_dir
+
+METRICS_EXPORT_FILENAME = "metrics-export.v1.json"
+METRICS_EXPORT_SCHEMA_VERSION = "metrics-export.v1"
 
 
 def _load_runtime_module():
@@ -23,34 +25,244 @@ def _load_runtime_module():
     return harness_metrics
 
 
-def extract_log_metrics(
-    db_path: str | Path,
-    thread_id: str | None = None,
-    *,
-    display_tool_prefixes: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    mod = _load_runtime_module()
-    return mod.extract_metrics(db_path, thread_id, display_tool_prefixes=display_tool_prefixes)
+def _first_present(mapping: dict[str, Any], *keys: str, default: Any = None) -> Any:
+    for key in keys:
+        if key in mapping and mapping[key] is not None:
+            return mapping[key]
+    return default
 
 
-def pull_device_log_db(
-    serial: str | None,
-    package: str,
+def _normalize_tokens(raw_tokens: dict[str, Any], totals: dict[str, Any]) -> dict[str, Any]:
+    inp = int(_first_present(raw_tokens, "input", default=totals.get("inputTokens") or 0))
+    cache_read = int(_first_present(raw_tokens, "cache_read", "cacheRead", default=totals.get("cacheReadTokens") or 0))
+    cache_write = int(_first_present(raw_tokens, "cache_write", "cacheWrite", default=totals.get("cacheWriteTokens") or 0))
+    uncached = int(
+        _first_present(
+            raw_tokens,
+            "uncached_input",
+            "uncachedInput",
+            default=totals.get("uncachedInputTokens", max(0, inp - cache_read)),
+        )
+    )
+    out = int(_first_present(raw_tokens, "output", default=totals.get("outputTokens") or 0))
+    reasoning = int(_first_present(raw_tokens, "reasoning", default=totals.get("reasoningTokens") or 0))
+    startup = int(_first_present(raw_tokens, "startup_overhead", "startupOverhead", default=0))
+    peak = int(_first_present(raw_tokens, "peak_input_tokens", "peakInputTokens", default=inp))
+    total = int(_first_present(raw_tokens, "total_tokens", "totalTokens", default=inp + out + reasoning))
+    return {
+        "input": inp,
+        "cache_read": cache_read,
+        "cache_write": cache_write,
+        "uncached_input": uncached,
+        "output": out,
+        "reasoning": reasoning,
+        "startup_overhead": startup,
+        "peak_input_tokens": peak,
+        "total_tokens": total,
+    }
+
+
+def _normalize_prefix(raw_prefix: dict[str, Any]) -> dict[str, Any]:
+    header_changed = int(_first_present(raw_prefix, "header_changed", "headerChanged", default=0))
+    deferred = int(_first_present(raw_prefix, "deferred_tools_added", "deferredToolsAdded", default=0))
+    rewritten = int(
+        _first_present(
+            raw_prefix,
+            "effective_prefix_rewritten",
+            "effectivePrefixRewritten",
+            default=header_changed,
+        )
+    )
+    diverged = int(_first_present(raw_prefix, "diverged_count", "divergedCount", default=header_changed))
+    result = {
+        "header_changed": header_changed,
+        "deferred_tools_added": deferred,
+        "effective_prefix_rewritten": rewritten,
+        "diverged_count": diverged,
+        "cache_hit_rounds": int(_first_present(raw_prefix, "cache_hit_rounds", "cacheHitRounds", default=0)),
+        "cache_miss_rounds": int(_first_present(raw_prefix, "cache_miss_rounds", "cacheMissRounds", default=0)),
+        "compaction_resets": int(_first_present(raw_prefix, "compaction_resets", "compactionResets", default=0)),
+    }
+    pointer = _first_present(raw_prefix, "first_divergence_pointer", "firstDivergencePointer")
+    if pointer is not None:
+        result["first_divergence_pointer"] = pointer
+    return result
+
+
+def _normalize_latency(raw_latency: dict[str, Any]) -> dict[str, Any]:
+    mapping = (
+        ("wall_seconds", "wallSeconds"),
+        ("span_wall_seconds", "spanWallSeconds"),
+        ("task_wall_seconds", "taskWallSeconds"),
+        ("model_wall_seconds", "modelWallSeconds"),
+        ("model_duration_ms_total", "modelDurationMsTotal"),
+        ("decode_ms_total", "decodeMsTotal"),
+        ("tool_union_ms", "toolUnionMs"),
+        ("ttft_ms_p50", "ttftMsP50"),
+        ("ttft_ms_p95", "ttftMsP95"),
+        ("model_window_ms_p50", "modelWindowMsP50"),
+        ("model_window_ms_p95", "modelWindowMsP95"),
+        ("agent_wall_tps", "agentWallTps"),
+        ("model_e2e_tps", "modelE2eTps"),
+        ("decode_tps", "decodeTps"),
+    )
+    out: dict[str, Any] = {}
+    for snake, camel in mapping:
+        val = _first_present(raw_latency, snake, camel)
+        if val is not None:
+            out[snake] = val
+    if "model_e2e_tps" not in out and raw_latency.get("e2e_tps") is not None:
+        out["model_e2e_tps"] = raw_latency["e2e_tps"]
+    if "span_wall_seconds" not in out and "wall_seconds" in out:
+        out["span_wall_seconds"] = out["wall_seconds"]
+    return out
+
+
+def _normalize_tools(raw_tools: dict[str, Any], totals: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "total_calls": int(_first_present(raw_tools, "total_calls", "totalCalls", default=totals.get("toolCallCount") or 0)),
+        "failed_calls": int(_first_present(raw_tools, "failed_calls", "failedCalls", default=totals.get("failedToolCallCount") or 0)),
+        "search_tools_calls": int(_first_present(raw_tools, "search_tools_calls", "searchToolsCalls", default=0)),
+        "business_calls": int(_first_present(raw_tools, "business_calls", "businessCalls", default=0)),
+        "early_yields": int(_first_present(raw_tools, "early_yields", "earlyYields", default=0)),
+        "poll_calls": int(_first_present(raw_tools, "poll_calls", "pollCalls", default=0)),
+        "unpolled_running": int(_first_present(raw_tools, "unpolled_running", "unpolledRunning", default=0)),
+        "schema_errors": int(_first_present(raw_tools, "schema_errors", "schemaErrors", default=0)),
+        "phantom_paths": int(_first_present(raw_tools, "phantom_paths", "phantomPaths", default=0)),
+        "redundant_cd": int(_first_present(raw_tools, "redundant_cd", "redundantCd", default=0)),
+        "by_name": dict(_first_present(raw_tools, "by_name", "byName", default={}) or {}),
+        "error_classes": dict(_first_present(raw_tools, "error_classes", "errorClasses", default={}) or {}),
+    }
+
+
+def _normalize_lifecycle(raw_lifecycle: dict[str, Any], turns: list[dict[str, Any]]) -> dict[str, Any]:
+    turn_statuses = dict(_first_present(raw_lifecycle, "turn_statuses", "turnStatuses", default={}) or {})
+    run_statuses = list(_first_present(raw_lifecycle, "run_statuses", "runStatuses", default=[]) or [])
+    if not run_statuses and turns:
+        run_statuses = [str(t.get("status") or "UNKNOWN") for t in turns if isinstance(t, dict)]
+    return {
+        "last_status": str(_first_present(raw_lifecycle, "last_status", "lastStatus", default="IDLE")),
+        "recovered_runs": int(_first_present(raw_lifecycle, "recovered_runs", "recoveredRuns", default=0)),
+        "turn_statuses": turn_statuses,
+        "run_statuses": run_statuses,
+    }
+
+
+def _normalize_forensics(raw_forensics: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "compaction_count": int(_first_present(raw_forensics, "compaction_count", "compactionCount", default=0)),
+        "early_yields": int(_first_present(raw_forensics, "early_yields", "earlyYields", default=0)),
+        "poll_calls": int(_first_present(raw_forensics, "poll_calls", "pollCalls", default=0)),
+        "unpolled_running": int(_first_present(raw_forensics, "unpolled_running", "unpolledRunning", default=0)),
+        "schema_errors": int(_first_present(raw_forensics, "schema_errors", "schemaErrors", default=0)),
+        "phantom_paths": int(_first_present(raw_forensics, "phantom_paths", "phantomPaths", default=0)),
+        "redundant_cd": int(_first_present(raw_forensics, "redundant_cd", "redundantCd", default=0)),
+        "error_classes": dict(_first_present(raw_forensics, "error_classes", "errorClasses", default={}) or {}),
+        "findings": list(raw_forensics.get("findings") or []),
+    }
+
+
+def normalize_metrics_export_v1(raw: dict[str, Any], *, export_bytes: int | None = None) -> dict[str, Any]:
+    """Normalize a `MetricsExportV1` JSON payload (camelCase or already snake_case) into `harness_metrics` shape."""
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    schema = _first_present(raw, "schemaVersion", "schema_version")
+    if schema is not None and schema != METRICS_EXPORT_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported metrics export schemaVersion: {schema!r}")
+
+    totals = raw.get("totals") or {}
+    turns = [t for t in (raw.get("turns") or []) if isinstance(t, dict)]
+    tokens = _normalize_tokens(raw.get("tokens") or {}, totals)
+    prefix = _normalize_prefix(raw.get("prefix") or {})
+    latency = _normalize_latency(raw.get("latency") or {})
+    tools = _normalize_tools(raw.get("tools") or {}, totals)
+    lifecycle = _normalize_lifecycle(raw.get("lifecycle") or {}, turns)
+    forensics = _normalize_forensics(raw.get("forensics") or {})
+    raw_sub = raw.get("subagents") or {}
+    subagents = {
+        "count": int(raw_sub.get("count") or 0),
+        "completed": int(raw_sub.get("completed") or 0),
+        "failed": int(raw_sub.get("failed") or 0),
+        "cancelled": int(raw_sub.get("cancelled") or 0),
+        "total_input": int(_first_present(raw_sub, "total_input", "totalInput", default=0)),
+        "total_output": int(_first_present(raw_sub, "total_output", "totalOutput", default=0)),
+    }
+    cache_hit_rate = float(_first_present(raw, "cache_hit_rate", "cacheHitRate", default=totals.get("cacheHitRate") or 0.0))
+    model_calls = int(_first_present(raw, "model_calls", "modelCalls", default=totals.get("modelRounds") or 0))
+    compaction_calls = int(
+        _first_present(raw, "compaction_calls", "compactionCalls", default=totals.get("compactionCount") or 0)
+    )
+    normalized: dict[str, Any] = {
+        "schema_version": METRICS_EXPORT_SCHEMA_VERSION,
+        "tree_id": _first_present(raw, "tree_id", "treeId"),
+        "stream_id": _first_present(raw, "stream_id", "streamId"),
+        "session_id": _first_present(raw, "session_id", "sessionId"),
+        "head_seq": int(_first_present(raw, "head_seq", "headSeq", default=0)),
+        "total_events": int(_first_present(raw, "total_events", "totalEvents", default=0)),
+        "model": dict(raw.get("model") or {}),
+        "model_calls": model_calls,
+        "compaction_calls": compaction_calls,
+        "retry_count": int(_first_present(raw, "retry_count", "retryCount", default=0)),
+        "loop_notices": int(_first_present(raw, "loop_notices", "loopNotices", default=0)),
+        "weighted_cost_tau": float(
+            _first_present(raw, "weighted_cost_tau", "weightedCostTau", default=totals.get("weightedCostTau") or 0.0)
+        ),
+        "cache_hit_rate": cache_hit_rate,
+        "cache_hit_pct": float(_first_present(raw, "cache_hit_pct", "cacheHitPct", default=round(cache_hit_rate * 100.0, 1))),
+        "first_call_cache_hit_rate": float(_first_present(raw, "first_call_cache_hit_rate", "firstCallCacheHitRate", default=0.0)),
+        "tokens": tokens,
+        "prefix": prefix,
+        "latency": latency,
+        "tools": tools,
+        "subagents": subagents,
+        "lifecycle": lifecycle,
+        "forensics": forensics,
+        "rounds": list(raw.get("rounds") or []),
+        "turns": turns,
+        "export_bytes": int(export_bytes if export_bytes is not None else _first_present(raw, "export_bytes", "db_bytes", default=0)),
+    }
+    return normalized
+
+
+def load_metrics_export(source: str | Path | dict[str, Any]) -> dict[str, Any]:
+    """Load and normalize a canonical `metrics-export.v1.json` file, JSON string, or parsed dict."""
+    if isinstance(source, dict):
+        return normalize_metrics_export_v1(source)
+    if isinstance(source, Path):
+        raw_bytes = source.read_bytes()
+        payload = json.loads(raw_bytes.decode("utf-8"))
+        return normalize_metrics_export_v1(payload, export_bytes=len(raw_bytes))
+    text = str(source).strip()
+    if text.startswith("{"):
+        payload = json.loads(text)
+        return normalize_metrics_export_v1(payload, export_bytes=len(text.encode("utf-8")))
+    path = Path(text)
+    raw_bytes = path.read_bytes()
+    payload = json.loads(raw_bytes.decode("utf-8"))
+    return normalize_metrics_export_v1(payload, export_bytes=len(raw_bytes))
+
+
+async def export_device_metrics(
+    client: Any,
+    session_id: str,
     out_dir: str | Path,
-    *,
-    thread_id: str | None = None,
-    log_root: str = "no_backup/app-server",
-    stop: bool = False,
-) -> tuple[Path, str]:
-    tools = str(runtime_tools_dir())
-    if tools not in sys.path:
-        sys.path.insert(0, tools)
-    import session_cache  # type: ignore[import-not-found]
+) -> tuple[Path, dict[str, Any]]:
+    """Fetch canonical `metrics-export.v1.json` via JSON-RPC `session/exportMetrics` and persist it locally."""
+    response = await client.request("session/exportMetrics", {"sessionId": session_id})
+    raw_json = response.get("metricsJson") if isinstance(response, dict) else None
+    if isinstance(raw_json, str) and raw_json.strip():
+        payload = json.loads(raw_json)
+        serialized = raw_json
+    elif isinstance(response, dict) and isinstance(response.get("metrics"), dict):
+        payload = response["metrics"]
+        serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+    else:
+        raise ValueError(f"session/exportMetrics returned invalid payload for session '{session_id}': {response!r}")
 
-    session_cache.PACKAGE = package
-    session_cache.LOG_ROOT = log_root
-    selected = session_cache.pull(serial, thread_id or "latest", str(out_dir), stop=stop)
-    return Path(out_dir) / "log.db", selected
+    out_path = Path(out_dir) / METRICS_EXPORT_FILENAME
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(serialized + ("" if serialized.endswith("\n") else "\n"), encoding="utf-8")
+    return out_path, normalize_metrics_export_v1(payload, export_bytes=out_path.stat().st_size)
 
 
 def summarize_for_score_metadata(metrics: dict[str, Any] | None) -> dict[str, Any]:
@@ -79,7 +291,7 @@ def summarize_for_score_metadata(metrics: dict[str, Any] | None) -> dict[str, An
         "compaction_calls": int(metrics.get("compaction_calls") or 0),
         "ttft_ms_p50": latency.get("ttft_ms_p50"),
         "wall_seconds": latency.get("wall_seconds"),
-        "db_bytes": int(metrics.get("db_bytes") or 0),
+        "export_bytes": int(metrics.get("export_bytes") or metrics.get("db_bytes") or 0),
     }
 
 
@@ -170,30 +382,36 @@ def efficiency_eta_per_m_tau() -> Metric:
 
 
 @lru_cache(maxsize=512)
-def _replay(path: Path, thread: str, mtime_ns: int):
-    """Cache only matching per-thread observations. Retried samples can reuse a database path."""
-    return extract_log_metrics(path, thread)
+def _load_cached_export(path: Path, mtime_ns: int) -> dict[str, Any]:
+    return load_metrics_export(path)
 
 
 def sample_metrics(sample, score_meta, base: Path):
-    """Upgrade v1 measurements in memory, preserving the recorded token usage and scorer result."""
+    """Hydrate and normalize sample metrics from `metrics-export.v1.json` or stored score metadata."""
     meta = sample.metadata or {}
-    metrics = dict(score_meta.get("harness_metrics") or meta.get("harness_metrics") or {})
+    raw_metrics = dict(score_meta.get("harness_metrics") or meta.get("harness_metrics") or {})
+    if raw_metrics.get("schemaVersion") == METRICS_EXPORT_SCHEMA_VERSION:
+        metrics = normalize_metrics_export_v1(raw_metrics)
+    else:
+        metrics = raw_metrics
+
+    export_ref = meta.get("metrics_export_path") or meta.get("metrics_path")
+    if (not metrics or "effective_prefix_rewritten" not in (metrics.get("prefix") or {})) and export_ref:
+        candidate = Path(export_ref)
+        path = candidate if candidate.is_absolute() else (base / candidate)
+        if path.is_file():
+            try:
+                loaded = _load_cached_export(path, path.stat().st_mtime_ns)
+            except (OSError, ValueError, KeyError, IndexError):
+                loaded = {}
+            if loaded:
+                metrics = {**loaded, **metrics}
+                metrics["prefix"] = loaded["prefix"]
+                metrics["model"] = loaded["model"]
+                metrics["latency"] = {**loaded["latency"], **(metrics.get("latency") or {})}
+
     prefix = dict(metrics.get("prefix") or {})
     latency = dict(metrics.get("latency") or {})
-    thread = meta.get("thread_id") or metrics.get("thread_id")
-    db = meta.get("db_path")
-    if "effective_prefix_rewritten" not in prefix and db and thread:
-        path = base / db
-        try:
-            replay = _replay(path, thread, path.stat().st_mtime_ns)
-        except (OSError, ImportError, sqlite3.Error, ValueError, KeyError, IndexError):
-            replay = {}
-        if replay:
-            metrics["legacy_prefix"] = prefix
-            prefix = replay["prefix"]
-            metrics["model"] = replay["model"]
-            latency = {**replay["latency"], **latency}
     if "effective_prefix_rewritten" not in prefix and "diverged_count" in prefix:
         metrics["legacy_prefix"] = dict(prefix)
         prefix["header_changed"] = prefix["diverged_count"]

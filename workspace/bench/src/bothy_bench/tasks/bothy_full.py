@@ -65,7 +65,7 @@ def bothy_full_scorer() -> Scorer:
         score_meta = summarize_for_score_metadata(hm)
         score_meta["category"] = meta.get("category")
         score_meta["device_pss_kb"] = meta.get("device_pss_kb")
-        score_meta["thread_id"] = meta.get("thread_id")
+        score_meta["session_id"] = meta.get("session_id") or meta.get("thread_id")
         score_meta["estimated_cost_cny"] = meta.get("estimated_cost_cny")
         score_meta["cumulative_cost_cny"] = meta.get("cumulative_cost_cny")
 

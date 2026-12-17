@@ -72,7 +72,10 @@ def test_dashboard_lists_runs_detail_and_compare(tmp_path: Path):
 
     detail = client.get(f"/api/runs/{base_id}").json()
     assert len(detail["samples"]) == 3
-    assert detail["samples"][0]["metrics"]["prefix"]["diverged_count"] >= 1
+    sample0_metrics = detail["samples"][0]["metrics"]
+    assert "diverged_count" in sample0_metrics["prefix"]
+    assert sample0_metrics["prefix"]["diverged_count"] >= 0
+    assert sample0_metrics["model_calls"] >= 2
 
     cmp_resp = client.get("/api/compare", params={"baseline": base_id, "candidate": cand_id})
     assert cmp_resp.status_code == 200

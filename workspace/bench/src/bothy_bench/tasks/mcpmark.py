@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
 from typing import Any
 
 from inspect_ai import Task, task
@@ -22,23 +21,24 @@ from bothy_bench.metrics import (
 )
 from bothy_bench.solvers.bothy_device import BOTHY_PACKAGE, bothy_device_solver
 from bothy_bench.solvers.jvm_runtime import jvm_runtime_solver
+from bothy_bench.tasks._external import read_external_tasks
 
 
 def _builtin_samples(suite: str, noise_tools: int, protocol: str) -> list[Sample]:
     crud_mock_1 = [
         {"toolCalls": [{"id": "c0", "name": "search_tools", "arguments": {"query": "upsert_record"}}], "inputTokens": 400, "cacheReadTokens": 0, "outputTokens": 24},
-        {"toolCalls": [{"id": "c1", "name": "mcp__crud__upsert_record", "arguments": {"key": "beta", "status": "done", "value": "v2"}}], "inputTokens": 520, "cacheReadTokens": 0, "outputTokens": 28},
+        {"toolCalls": [{"id": "c1", "name": "upsert_record", "arguments": {"key": "beta", "status": "done", "value": "v2"}}], "inputTokens": 520, "cacheReadTokens": 0, "outputTokens": 28},
         {"text": "Created beta with status done.", "inputTokens": 600, "cacheReadTokens": 450, "outputTokens": 18},
     ]
     crud_mock_2 = [
         {"toolCalls": [{"id": "c0", "name": "search_tools", "arguments": {"query": "delete_record"}}], "inputTokens": 1800, "cacheReadTokens": 0, "outputTokens": 24},
-        {"toolCalls": [{"id": "c1", "name": "mcp__crud__delete_record", "arguments": {"key": "alpha"}}], "inputTokens": 1950, "cacheReadTokens": 1500, "outputTokens": 20},
+        {"toolCalls": [{"id": "c1", "name": "delete_record", "arguments": {"key": "alpha"}}], "inputTokens": 1950, "cacheReadTokens": 1500, "outputTokens": 20},
         {"text": "Deleted record alpha.", "inputTokens": 2050, "cacheReadTokens": 1800, "outputTokens": 16},
     ]
     crud_mock_3 = [
         {"toolCalls": [{"id": "c0", "name": "search_tools", "arguments": {"query": "list_records upsert_record"}}], "inputTokens": 500, "cacheReadTokens": 0, "outputTokens": 24},
-        {"toolCalls": [{"id": "c1", "name": "mcp__crud__list_records", "arguments": {}}], "inputTokens": 640, "cacheReadTokens": 480, "outputTokens": 16},
-        {"toolCalls": [{"id": "c2", "name": "mcp__crud__upsert_record", "arguments": {"key": "alpha", "status": "closed", "value": "migrated"}}], "inputTokens": 780, "cacheReadTokens": 620, "outputTokens": 28},
+        {"toolCalls": [{"id": "c1", "name": "list_records", "arguments": {}}], "inputTokens": 640, "cacheReadTokens": 480, "outputTokens": 16},
+        {"toolCalls": [{"id": "c2", "name": "upsert_record", "arguments": {"key": "alpha", "status": "closed", "value": "migrated"}}], "inputTokens": 780, "cacheReadTokens": 620, "outputTokens": 28},
         {"text": "Updated alpha to closed.", "inputTokens": 860, "cacheReadTokens": 740, "outputTokens": 16},
     ]
 
@@ -85,10 +85,7 @@ def _builtin_samples(suite: str, noise_tools: int, protocol: str) -> list[Sample
 
 
 def _load_external_mcpmark(path: Path) -> list[Sample]:
-    raw_lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    items = [json.loads(line) for line in raw_lines] if path.suffix == ".jsonl" else json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(items, dict) and "tasks" in items:
-        items = items["tasks"]
+    items = read_external_tasks(path)
     return [
         Sample(
             id=str(item["id"]),
@@ -96,7 +93,7 @@ def _load_external_mcpmark(path: Path) -> list[Sample]:
             target=str(item.get("target") or ""),
             metadata={
                 "mcp_servers": item.get("mcp_servers") or [],
-                "verify_cmd": item.get("verify_cmd"),
+                "required_tools": item.get("required_tools") or [],
                 "state_assertions": item.get("state_assertions") or [],
                 "turns": item.get("turns"),
             },
@@ -137,18 +134,15 @@ def mcpmark_scorer() -> Scorer:
                 checks.append({"required_tool": req_tool, "called": ok, "ok": ok})
                 passed = passed and ok
 
-        verify_cmd = meta.get("verify_cmd")
-        if verify_cmd:
-            proc = subprocess.run(verify_cmd, shell=True, capture_output=True, text=True, check=False)
-            ok = proc.returncode == 0
-            checks.append({"verify_cmd": verify_cmd, "rc": proc.returncode, "stdout": proc.stdout[-400:], "ok": ok})
-            passed = passed and ok
+        if "verify_cmd" in meta:
+            raise ValueError("Raw verify_cmd is unsupported")
 
-        if not assertions and not required_tools and not verify_cmd and target.text:
+        if not assertions and not required_tools and target.text.strip():
             ok = target.text.lower() in (state.output.completion or "").lower()
             checks.append({"target_contains": target.text, "ok": ok})
             passed = passed and ok
 
+        passed = passed and bool(checks)
         score_meta["checks"] = checks
         return Score(
             value=CORRECT if passed else INCORRECT,
@@ -172,9 +166,12 @@ def mcpmark(
     protocol: str = "openai",
     model: str = "gpt-4o-mini",
     base_url: str | None = None,
-    api_key_env: str = "AGENT_API_KEY",
+    api_key_env: str | None = None,
     backend_tools: str = "direct",
     noise_tools: int = 80,
+    runner: str = "bench_jvm",
+    approval_policy: str | None = None,
+    allow_sample_mcp_servers: bool = False,
     max_cost_cny: float | None = 40.0,
     ollama_port: int | None = None,
     artifacts_dir: str | None = None,
@@ -202,6 +199,10 @@ def mcpmark(
             base_url=base_url,
             api_key_env=api_key_env,
             backend_tools=backend_tools,
+            runner=runner,
+            allow_sample_mcp_servers=allow_sample_mcp_servers,
+            allow_local_crud_mcp=not dataset_path,
+            approval_policy=approval_policy,
             artifacts_dir=artifacts_dir,
         )
     return Task(

@@ -131,7 +131,7 @@ def bothy_world_scorer() -> Scorer:
         hm = meta.get("harness_metrics") or {}
         score_meta = summarize_for_score_metadata(hm)
         score_meta["device_pss_kb"] = meta.get("device_pss_kb")
-        score_meta["thread_id"] = meta.get("thread_id")
+        score_meta["session_id"] = meta.get("session_id") or meta.get("thread_id")
         score_meta["turn_outcomes"] = meta.get("turn_outcomes")
 
         world = meta.get("playground_state") or {}
@@ -163,7 +163,7 @@ def bothy_world(
     artifacts_dir: str | None = None,
     turn_timeout_seconds: float = 240.0,
 ) -> Task:
-    """End-to-end Bothy on-device benchmark with deterministic Playground World state scoring + log.db telemetry."""
+    """End-to-end Bothy on-device benchmark with deterministic Playground World state scoring + metrics-export.v1.json telemetry."""
     return Task(
         dataset=MemoryDataset(samples=_bothy_world_samples(suite), name=f"bothy-world-{suite}"),
         solver=bothy_device_solver(

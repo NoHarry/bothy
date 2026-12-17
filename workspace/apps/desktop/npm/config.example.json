@@ -1,0 +1,164 @@
+{
+  "model": "deepseek/deepseek-chat",
+  "approvalPolicy": "ask",
+  "backendTools": "direct",
+  "stream": true,
+  "provider": {
+    "deepseek": {
+      "name": "DeepSeek (OpenAI Chat)",
+      "api": "openai-completions",
+      "options": {
+        "baseURL": "https://api.deepseek.com",
+        "apiKey": ""
+      },
+      "models": {
+        "deepseek-chat": { "name": "DeepSeek Chat" },
+        "deepseek-reasoner": { "name": "DeepSeek Reasoner" },
+        "deepseek-flash": { "name": "DeepSeek Flash" }
+      }
+    },
+    "deepseek-anthropic": {
+      "name": "DeepSeek (Anthropic Messages)",
+      "api": "anthropic-messages",
+      "options": {
+        "baseURL": "https://api.deepseek.com/anthropic",
+        "apiKey": ""
+      },
+      "models": {
+        "deepseek-chat": { "name": "DeepSeek Chat (Anthropic)" },
+        "deepseek-reasoner": { "name": "DeepSeek Reasoner (Anthropic)" }
+      }
+    },
+    "ollama": {
+      "name": "Ollama Cloud (OpenAI Chat)",
+      "api": "openai-completions",
+      "options": {
+        "baseURL": "https://ollama.com/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek v4.1 Flash (Ollama Cloud)",
+          "limit": { "context": 1048576 }
+        },
+        "deepseek-v4.1-flash:cloud": {
+          "name": "DeepSeek v4.1 Flash :cloud (Ollama Cloud)",
+          "limit": { "context": 1048576 }
+        },
+        "deepseek-v4.1-flash:1214": {
+          "name": "DeepSeek v4.1 Flash :1214 (Ollama Cloud)",
+          "limit": { "context": 1048576 }
+        }
+      }
+    },
+    "ollama_anthropic": {
+      "name": "Ollama Cloud (Anthropic Messages)",
+      "api": "anthropic-messages",
+      "options": {
+        "baseURL": "https://ollama.com/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek v4.1 Flash (Ollama Cloud Anthropic)",
+          "limit": { "context": 1048576 }
+        },
+        "deepseek-v4.1-flash:1214": {
+          "name": "DeepSeek v4.1 Flash :1214 (Anthropic)",
+          "limit": { "context": 1048576 }
+        }
+      }
+    },
+    "ollama_responses": {
+      "name": "Ollama Cloud (OpenAI Responses)",
+      "api": "openai-responses",
+      "options": {
+        "baseURL": "https://ollama.com/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek v4.1 Flash (Ollama Cloud Responses)",
+          "limit": { "context": 1048576 }
+        }
+      }
+    },
+    "openai": {
+      "name": "OpenAI (Responses API)",
+      "api": "openai-responses",
+      "options": {
+        "baseURL": "https://api.openai.com/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "gpt-6.1-sol": { "name": "GPT-6.1 Sol" },
+        "gpt-5": { "name": "GPT-5" }
+      }
+    },
+    "anthropic": {
+      "name": "Anthropic (Messages API)",
+      "api": "anthropic-messages",
+      "options": {
+        "baseURL": "https://api.anthropic.com/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "claude-sonnet-5-5": { "name": "Claude Sonnet 5.5" },
+        "claude-opus-4-1": { "name": "Claude Opus 4.1" }
+      }
+    },
+    "google": {
+      "name": "Google Gemini",
+      "api": "google-generative-ai",
+      "options": {
+        "baseURL": "https://generativelanguage.googleapis.com/v1beta",
+        "apiKey": ""
+      },
+      "models": {
+        "gemini-3.8-flash": { "name": "Gemini 3.8 Flash" },
+        "gemini-2.5-pro": { "name": "Gemini 2.5 Pro" }
+      }
+    },
+    "dashscope": {
+      "name": "Alibaba DashScope (Qwen)",
+      "api": "openai-completions",
+      "options": {
+        "baseURL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "qwen-max": { "name": "Qwen Max" },
+        "qwen-plus": { "name": "Qwen Plus" }
+      }
+    },
+    "openrouter": {
+      "name": "OpenRouter",
+      "api": "openai-completions",
+      "options": {
+        "baseURL": "https://openrouter.ai/api/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "anthropic/claude-sonnet-5-5": { "name": "Claude Sonnet 5.5 (OpenRouter)" },
+        "deepseek/deepseek-chat": { "name": "DeepSeek Chat (OpenRouter)" }
+      }
+    },
+    "custom-relay": {
+      "name": "Custom OpenAI-Compatible Gateway Example",
+      "api": "openai-completions",
+      "options": {
+        "baseURL": "https://your-gateway.example.com/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "qwen4": {
+          "name": "Qwen 4 256K",
+          "limit": {
+            "context": 262144,
+            "output": 16384
+          }
+        }
+      }
+    }
+  }
+}
