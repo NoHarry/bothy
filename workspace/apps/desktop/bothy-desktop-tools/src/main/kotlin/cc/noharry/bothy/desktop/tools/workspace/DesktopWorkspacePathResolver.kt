@@ -1,6 +1,6 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
-package cc.noharry.bothy.desktop.server
+package cc.noharry.bothy.desktop.tools.workspace
 
 import cc.noharry.agent.kit.workspace.WorkspacePathOperation
 import cc.noharry.agent.kit.workspace.WorkspacePathResolution
@@ -13,8 +13,7 @@ import cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard
 /**
  * Unified desktop path resolver for native workspace inspection tools (`list_dir`, `read_file`, `grep`).
  * Maps omitted directory/search paths to `/workspace`, preserves runtime virtual mounts (`/`, `/AGENTS.md`,
- * `/mcp`, `/context`, `/agents`), and delegates all project paths (relative, `./...`, `/workspace/...`, and
- * contained real host absolute paths) to [WorkspacePathGuard].
+ * `/mcp`, `/context`, `/agents`), and delegates all project paths to [WorkspacePathGuard].
  */
 class DesktopWorkspacePathResolver(
     private val pathGuard: WorkspacePathGuard,
@@ -36,13 +35,11 @@ class DesktopWorkspacePathResolver(
             }
         }
 
-        val virtualPassthrough = resolveVirtualRuntimePath(rawPath)
-        if (virtualPassthrough != null) return virtualPassthrough
+        resolveVirtualRuntimePath(rawPath)?.let { return it }
 
         val allowRoot = operation == WorkspacePathOperation.LIST || operation == WorkspacePathOperation.SEARCH
         return try {
-            val vfsPath = pathGuard.toVirtualWorkspacePath(rawPath, allowRoot = allowRoot)
-            WorkspacePathResolution.Resolved(vfsPath)
+            WorkspacePathResolution.Resolved(pathGuard.toVirtualWorkspacePath(rawPath, allowRoot = allowRoot))
         } catch (e: WorkspacePathException) {
             WorkspacePathResolution.Rejected(code = e.code, message = e.message, hint = e.hint)
         }

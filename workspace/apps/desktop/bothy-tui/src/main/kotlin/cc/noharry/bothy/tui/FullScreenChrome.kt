@@ -49,9 +49,11 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
     fun buildSessionFooterRow(m: FullScreenTuiModel, width: Int): String {
         val dir = TuiTheme.shortenPath(sanitizeTerminalText(m.workspaceDir), (width / 4).coerceIn(10, 26))
         val hint = when {
+            m.swarmPanelOpen -> "Swarm Board · /swarm close · esc back  "
             m.turnRunning -> "esc/ctrl+c interrupt  "
             m.scrollOffset > 0 -> "PgUp/PgDn/wheel · End bottom  "
-            width >= 94 -> "/ commands · /reasoning · /endpoint · wheel  "
+            m.swarmState.hasActivity() -> "/swarm board · /worktrees · wheel  "
+            width >= 94 -> "/ commands · /swarm · /worktrees · wheel  "
             else -> "/ commands · wheel scroll  "
         }
         val right = theme.dim(hint)

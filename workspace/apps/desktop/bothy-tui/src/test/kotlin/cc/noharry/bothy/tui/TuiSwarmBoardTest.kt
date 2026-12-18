@@ -1,0 +1,302 @@
+package cc.noharry.bothy.tui
+
+import cc.noharry.agent.appserver.protocol.ApprovalMode
+import cc.noharry.agent.appserver.protocol.BoardMessageDto
+import cc.noharry.agent.appserver.protocol.BoardTaskDto
+import cc.noharry.agent.appserver.protocol.BoardUpdatedNotification
+import cc.noharry.agent.appserver.protocol.ClientRequests
+import cc.noharry.agent.appserver.protocol.ConfigSnapshotDto
+import cc.noharry.agent.appserver.protocol.InitializeResult
+import cc.noharry.agent.appserver.protocol.ServerNotifications
+import cc.noharry.agent.appserver.protocol.SessionStatus
+import cc.noharry.agent.appserver.protocol.SessionSubscribeResult
+import cc.noharry.agent.appserver.protocol.SessionSummaryDto
+import cc.noharry.agent.appserver.protocol.SwarmBoardResult
+import cc.noharry.agent.appserver.protocol.SwarmCloseResult
+import cc.noharry.agent.appserver.protocol.SwarmMemberDto
+import cc.noharry.agent.appserver.protocol.SwarmMemberStateDto
+import cc.noharry.agent.appserver.protocol.SwarmPostResult
+import cc.noharry.agent.appserver.protocol.SwarmRosterChangedNotification
+import cc.noharry.agent.appserver.protocol.SwarmStatusResult
+import cc.noharry.agent.appserver.protocol.client.AppClient
+import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcPeer
+import cc.noharry.agent.appserver.protocol.jsonrpc.ProtocolJson
+import cc.noharry.agent.appserver.protocol.transport.InProcessChannels
+import cc.noharry.bothy.desktop.protocol.DesktopConfigOverrides
+import cc.noharry.bothy.desktop.protocol.DesktopExtensionMethods
+import cc.noharry.bothy.desktop.protocol.DesktopTransports
+import cc.noharry.bothy.desktop.protocol.WorkspaceStatusResult
+import cc.noharry.bothy.desktop.protocol.WorktreeDiffResult
+import cc.noharry.bothy.desktop.protocol.WorktreeDiscardResult
+import cc.noharry.bothy.desktop.protocol.WorktreeIntegrateResult
+import cc.noharry.bothy.desktop.protocol.WorktreeListResult
+import cc.noharry.bothy.desktop.protocol.WorktreeSummaryDto
+import cc.noharry.bothy.desktop.server.DesktopLauncher
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonNull
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class TuiSwarmBoardTest {
+    @JvmField
+    @Rule
+    val temp = TemporaryFolder()
+
+    private fun sampleMember(state: SwarmMemberStateDto = SwarmMemberStateDto.RUNNING): SwarmMemberDto =
+        SwarmMemberDto("m-w1", "worker-1", "WORKER", "s-1:sub-1", workspaceId = "wt-1", state = state, generation = 1L)
+
+    private fun sampleWorktree(): WorktreeSummaryDto = WorktreeSummaryDto(
+        workspaceId = "wt-1", swarmId = "s-1", memberId = "m-w1", role = "WORKER",
+        baseSha = "abc1234567890", branch = "bothy-swarm/s-1/m-w1", checkoutPath = "/tmp/wt-1",
+        state = "ACTIVE", dirty = true, changedFiles = listOf("src/App.kt"),
+    )
+
+    private fun buildMockPeer(serverCh: cc.noharry.agent.appserver.protocol.transport.MessageChannel, scope: CoroutineScope): JsonRpcPeer =
+        JsonRpcPeer(
+            channel = serverCh, scope = scope,
+            onRequest = { req -> encodeMockResponse(req.method) },
+            onNotification = { /* no-op */ },
+        ).also { it.start() }
+
+    private fun encodeMockResponse(method: String) = when (method) {
+        ClientRequests.INITIALIZE.name -> ProtocolJson.encodeToJsonElement(InitializeResult.serializer(), InitializeResult(serverName = "mock"))
+        ClientRequests.CONFIG_GET.name -> ProtocolJson.encodeToJsonElement(ConfigSnapshotDto.serializer(), ConfigSnapshotDto(1L, "mock", "m", "http://127.0.0.1/mock", "mock"))
+        DesktopExtensionMethods.WORKSPACE_STATUS.name -> ProtocolJson.encodeToJsonElement(WorkspaceStatusResult.serializer(), WorkspaceStatusResult("/repo", "default", "/store", "1.0.0"))
+        ClientRequests.SESSION_CREATE.name -> ProtocolJson.encodeToJsonElement(SessionSummaryDto.serializer(), SessionSummaryDto("s-1", title = "root", status = SessionStatus.IDLE))
+        ClientRequests.SESSION_SUBSCRIBE.name -> ProtocolJson.encodeToJsonElement(SessionSubscribeResult.serializer(), SessionSubscribeResult("s-1", 0L))
+        ClientRequests.SWARM_STATUS.name -> ProtocolJson.encodeToJsonElement(SwarmStatusResult.serializer(), SwarmStatusResult("s-1", "s-1", 2L, listOf(sampleMember(SwarmMemberStateDto.PARKED))))
+        ClientRequests.SWARM_BOARD.name -> ProtocolJson.encodeToJsonElement(SwarmBoardResult.serializer(), SwarmBoardResult("s-1", "s-1", 2L))
+        ClientRequests.SWARM_POST.name -> ProtocolJson.encodeToJsonElement(SwarmPostResult.serializer(), SwarmPostResult("s-1", "s-1", 3L, listOf("m-w1")))
+        ClientRequests.SWARM_CLOSE.name -> ProtocolJson.encodeToJsonElement(SwarmCloseResult.serializer(), SwarmCloseResult("s-1", listOf("m-w1")))
+        DesktopExtensionMethods.WORKTREE_LIST.name -> ProtocolJson.encodeToJsonElement(WorktreeListResult.serializer(), WorktreeListResult(listOf(sampleWorktree())))
+        DesktopExtensionMethods.WORKTREE_DIFF.name -> ProtocolJson.encodeToJsonElement(WorktreeDiffResult.serializer(), WorktreeDiffResult(true, "wt-1", "bothy-swarm/s-1/m-w1", "abc1234", listOf("src/App.kt"), "+val ok = true\n"))
+        DesktopExtensionMethods.WORKTREE_INTEGRATE.name -> ProtocolJson.encodeToJsonElement(WorktreeIntegrateResult.serializer(), WorktreeIntegrateResult(true, "wt-1", mergedSha = "def987654321", message = "Merged cleanly"))
+        DesktopExtensionMethods.WORKTREE_DISCARD.name -> ProtocolJson.encodeToJsonElement(WorktreeDiscardResult.serializer(), WorktreeDiscardResult(true, "wt-1", discarded = true, message = "Discarded"))
+        else -> JsonNull
+    }
+
+    @Test
+    fun channelALiveNotificationsAndAllSwarmAndWorktreeRpcsUpdateState() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val (clientCh, serverCh) = InProcessChannels.pair(capacity = 128)
+        val serverPeer = buildMockPeer(serverCh, scope)
+        val session = TuiClientSession(AppClient(clientCh, scope))
+        val updates = AtomicInteger(0)
+        try {
+            session.initialize(); session.createAndFocusSession()
+            session.startSwarmWatcher(scope) { updates.incrementAndGet() }
+
+            serverPeer.notify(ServerNotifications.SWARM_ROSTER_CHANGED, SwarmRosterChangedNotification("s-1", "s-1", 1L, sampleMember(SwarmMemberStateDto.RUNNING), "running"))
+            serverPeer.notify(
+                ServerNotifications.BOARD_UPDATED,
+                BoardUpdatedNotification(
+                    sessionId = "s-1", treeId = "s-1", headSeq = 2L,
+                    message = BoardMessageDto(2L, "m-w1", "worker-1", mentions = listOf("coordinator"), body = "ready for review"),
+                    task = BoardTaskDto("t-1", "Implement board UI", "IN_PROGRESS", "worker-1"),
+                ),
+            )
+            serverPeer.notify(ServerNotifications.BOARD_UPDATED, BoardUpdatedNotification("other-tree", "other-tree", 99L, message = BoardMessageDto(99L, "x", "x", body = "ignored")))
+            withTimeout(3_000L) { while (updates.get() < 2) delay(15L) }
+
+            val live = session.swarmState.snapshot()
+            assertEquals(2L, live.headSeq)
+            assertEquals(1, live.members.size)
+            assertEquals(SwarmMemberStateDto.RUNNING, live.members.single().state)
+            assertEquals(listOf("t-1"), live.tasks.map { it.taskId })
+            assertEquals(listOf("ready for review"), live.messages.map { it.body })
+
+            assertEquals(1, session.swarmStatus().members.size)
+            assertEquals(2L, session.swarmBoard(sinceSeq = 0L).headSeq)
+            assertEquals(3L, session.swarmPost("@worker-1 go").seq)
+            assertEquals(listOf("m-w1"), session.swarmClose("m-w1").closedMemberIds)
+            assertEquals(1, session.listWorktrees().worktrees.size)
+            assertEquals("bothy-swarm/s-1/m-w1", session.swarmState.snapshot().branchFor(sampleMember()))
+            assertTrue(session.diffWorktree("wt-1").diff.contains("+val ok = true"))
+            assertTrue(session.integrateWorktree("wt-1", confirm = true).ok)
+            assertTrue(session.discardWorktree("wt-1", confirm = true).discarded)
+        } finally {
+            session.stopSwarmWatcher(); session.client.close(); serverPeer.close(); scope.cancel()
+        }
+    }
+
+    @Test
+    fun slashCommandParsersHandleSwarmAndWorktreeVariantsDeterministically() {
+        assertEquals(ParsedSwarmCommand.ToggleOrShow, TuiSwarmCommandParser.parseSwarm(""))
+        assertEquals(ParsedSwarmCommand.ToggleOrShow, TuiSwarmCommandParser.parseSwarm("status"))
+        assertEquals(ParsedSwarmCommand.Post("@worker-1 check tests"), TuiSwarmCommandParser.parseSwarm("post @worker-1 check tests"))
+        assertEquals(ParsedSwarmCommand.Post("private ping", directedTo = "worker-1"), TuiSwarmCommandParser.parseSwarm("post --to worker-1 private ping"))
+        assertEquals(ParsedSwarmCommand.Close("worker-1", "done"), TuiSwarmCommandParser.parseSwarm("close worker-1 done"))
+        assertEquals(ParsedSwarmCommand.Close(null, null), TuiSwarmCommandParser.parseSwarm("close all"))
+        assertTrue(TuiSwarmCommandParser.parseSwarm("post ").let { it is ParsedSwarmCommand.UsageError })
+
+        assertEquals(ParsedWorktreeCommand.ListAll, TuiSwarmCommandParser.parseWorktree("/worktrees", ""))
+        assertEquals(ParsedWorktreeCommand.Diff("wt-1"), TuiSwarmCommandParser.parseWorktree("/worktree", "diff wt-1"))
+        assertEquals(ParsedWorktreeCommand.Merge("wt-1", confirm = false), TuiSwarmCommandParser.parseWorktree("/worktree", "merge wt-1"))
+        assertEquals(ParsedWorktreeCommand.Merge("wt-1", confirm = true), TuiSwarmCommandParser.parseWorktree("/worktree", "merge wt-1 --confirm"))
+        assertEquals(ParsedWorktreeCommand.Discard("wt-1", confirm = true), TuiSwarmCommandParser.parseWorktree("/worktree", "discard wt-1 --confirm"))
+        assertTrue(TuiSwarmCommandParser.parseWorktree("/worktree", "unknown").let { it is ParsedWorktreeCommand.UsageError })
+    }
+
+    @Test
+    fun fullScreenSwarmPanelRendersRosterTasksMessagesBranchesAndRedactsSecrets() {
+        val state = TuiSwarmState()
+        state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 1L, sampleMember(SwarmMemberStateDto.RUNNING)))
+        state.applyBoardUpdated(
+            BoardUpdatedNotification(
+                sessionId = "s-1", treeId = "s-1", headSeq = 2L,
+                message = BoardMessageDto(2L, "coordinator", "coordinator", mentions = listOf("worker-1"), body = "check key sk-swarm-999"),
+                task = BoardTaskDto("t-42", "Audit storage", "IN_PROGRESS", "worker-1", "In progress"),
+            ),
+        )
+        state.updateWorktreeBranches(mapOf("wt-1" to "bothy-swarm/s-1/m-w1"))
+
+        val model = FullScreenTuiModel(TuiTheme(ansi = true), TuiRedactor(setOf("sk-swarm-999")), swarmState = state)
+        val slashCmds = model.apply { insertInput("/") }.slashMatches().map { it.first }
+        assertTrue("/swarm" in slashCmds && "/worktrees" in slashCmds && "/worktree" in slashCmds)
+        model.clearInput()
+
+        assertTrue(model.toggleSwarmPanel())
+        val frame = model.renderFrame(96, 24)
+        assertEquals(24, frame.rows.size)
+        frame.rows.forEach { row -> assertEquals(96, TuiTheme.visibleWidth(row)) }
+        val plain = frame.rows.joinToString("\n") { TuiTheme.stripAnsi(it) }
+        assertTrue("Swarm Board" in plain && "@worker-1" in plain && "[WORKER]" in plain && "[RUNNING]" in plain)
+        assertTrue("bothy-swarm/s-1/m-w1" in plain)
+        assertTrue("[IN_PROGRESS]" in plain && "t-42" in plain && "Audit storage" in plain)
+        assertTrue("#2 @coordinator -> @worker-1:" in plain)
+        assertFalse("Secret must be redacted in Swarm panel", "sk-swarm-999" in plain)
+        assertTrue("[redacted]" in plain)
+
+        val confirmHint = formatIntegrateOutcome("wt-1", WorktreeIntegrateResult(false, "wt-1", requiresConfirmation = true, message = "Dirty worktree"))
+        assertTrue("/worktree merge wt-1 --confirm" in confirmHint)
+        val discardHint = formatDiscardOutcome("wt-1", WorktreeDiscardResult(false, "wt-1", requiresConfirmation = true, message = "Uncommitted changes"))
+        assertTrue("/worktree discard wt-1 --confirm" in discardHint)
+    }
+
+    private class RecordingConsole : TuiConsole {
+        val output = StringBuilder()
+        override val ansiEnabled: Boolean = false
+        override val isInteractiveTty: Boolean = false
+        override fun printRaw(text: String) { output.append(text) }
+        override fun printlnRaw(text: String) { output.append(text).append('\n') }
+        override fun printlnStyled(text: String) { output.append(text).append('\n') }
+        override fun writeMachineOutput(text: String) { output.append(text).append('\n') }
+        override fun readInputLine(prompt: String): ConsoleReadResult = ConsoleReadResult.Eof
+        override fun setInterruptHandler(handler: () -> Unit) = Unit
+        override fun flush() = Unit
+        override fun close() = Unit
+    }
+
+    @Test
+    fun interactiveLineModeSwarmAndWorktreeCommandsOutputStructuredCards() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val (clientCh, serverCh) = InProcessChannels.pair(capacity = 64)
+        val serverPeer = buildMockPeer(serverCh, scope)
+        val session = TuiClientSession(AppClient(clientCh, scope))
+        val console = RecordingConsole()
+        val theme = TuiTheme(ansi = false)
+        val cmds = InteractiveSwarmCommands(session, console, theme, FullScreenSwarmPanel(theme, session.redactor))
+        try {
+            session.initialize(); session.createAndFocusSession()
+            cmds.handleSwarm("")
+            cmds.handleSwarm("post @worker-1 ping")
+            cmds.handleSwarm("close worker-1")
+            cmds.handleWorktree("/worktrees", "")
+            cmds.handleWorktree("/worktree", "diff wt-1")
+            cmds.handleWorktree("/worktree", "merge wt-1 --confirm")
+            cmds.handleWorktree("/worktree", "discard wt-1 --confirm")
+            val out = console.output.toString()
+            assertTrue("@worker-1" in out && "Posted to swarm board (#3)" in out && "Closed 1 swarm member(s)" in out)
+            assertTrue("wt-1" in out && "bothy-swarm/s-1/m-w1" in out && "+val ok = true" in out)
+            assertTrue("Merged cleanly" in out && "Discarded" in out)
+        } finally {
+            session.client.close(); serverPeer.close(); scope.cancel()
+        }
+    }
+
+    @Test
+    fun monotonicStateIgnoresStaleSnapshotsAndOutOfOrderNotifications() {
+        val state = TuiSwarmState()
+        val closedGen2 = sampleMember(SwarmMemberStateDto.CLOSED).copy(generation = 2L)
+        val livePeer = SwarmMemberDto("m-w2", "worker-2", "EXPLORER", "s-1:sub-2", state = SwarmMemberStateDto.RUNNING, generation = 1L)
+        val doneTask = BoardTaskDto("t-1", "Verify", "DONE", "worker-1", "Passed", updatedAtEpochMillis = 2_000L)
+
+        assertTrue(state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 10L, closedGen2, "closed")))
+        assertTrue(state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 11L, livePeer, "running")))
+        assertTrue(state.applyBoardUpdated(BoardUpdatedNotification("s-1", "s-1", 12L, task = doneTask)))
+
+        // Stale swarm/status from boardHeadSeq=4 (gen-1 PARKED, missing m-w2, older OPEN task) must NOT overwrite!
+        val staleGen1 = sampleMember(SwarmMemberStateDto.PARKED).copy(generation = 1L)
+        val staleTask = BoardTaskDto("t-1", "Verify", "OPEN", null, null, updatedAtEpochMillis = 1_000L)
+        state.applyStatus(SwarmStatusResult("s-1", "s-1", boardHeadSeq = 4L, members = listOf(staleGen1), tasks = listOf(staleTask), stalled = true))
+
+        // Stale roster/board notifications must also be rejected monotonically, while legitimate wake (newer seq) applies.
+        assertFalse(state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 5L, staleGen1, "parked")))
+        assertFalse(state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 15L, closedGen2.copy(state = SwarmMemberStateDto.RUNNING, generation = 3L), "running")))
+        assertTrue(state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 12L, livePeer.copy(state = SwarmMemberStateDto.PARKED, generation = 1L), "parked")))
+        assertTrue(state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 16L, livePeer.copy(state = SwarmMemberStateDto.RUNNING, generation = 1L), "running")))
+        assertFalse(state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 12L, livePeer.copy(state = SwarmMemberStateDto.PARKED, generation = 1L), "parked")))
+        state.applyBoardUpdated(BoardUpdatedNotification("s-1", "s-1", 6L, task = staleTask.copy(status = "IN_PROGRESS", updatedAtEpochMillis = 1_500L)))
+
+        val snap = state.snapshot()
+        assertEquals(16L, snap.headSeq)
+        assertFalse(snap.stalled)
+        assertEquals(2, snap.members.size)
+        val m1 = snap.members.first { it.memberId == "m-w1" }
+        val m2 = snap.members.first { it.memberId == "m-w2" }
+        assertEquals(2L, m1.generation)
+        assertEquals(SwarmMemberStateDto.CLOSED, m1.state)
+        assertEquals(SwarmMemberStateDto.RUNNING, m2.state)
+        assertEquals("DONE", snap.tasks.single().status)
+        assertEquals(2_000L, snap.tasks.single().updatedAtEpochMillis)
+    }
+
+    @Test
+    fun endToEndUnixSocketSwarmStatusAndWorktreeListAgainstDesktopLauncher() = runBlocking {
+        val ws = temp.newFolder("uds-swarm-ws").toPath()
+        val store = temp.newFolder("uds-swarm-store").toPath()
+        val sock = Files.createTempDirectory(Path.of("/tmp"), "bothy-swarm-").resolve("rpc.sock")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val overrides = DesktopConfigOverrides(workspaceDir = ws, storageDir = store, protocol = "mock", model = "mock-swarm", approvalPolicy = "approve_all")
+        try {
+            DesktopLauncher.open(overrides).use { server ->
+                server.listenUnixSocket(sock).use {
+                    val channel = DesktopTransports.connectUnixSocket(sock)
+                    val session = TuiClientSession(AppClient(channel, scope))
+                    try {
+                        session.initialize(interactive = true, maxApprovalMode = ApprovalMode.APPROVE_ALL)
+                        val created = session.createAndFocusSession(title = "uds-swarm")
+                        val status = session.swarmStatus()
+                        assertEquals(created.sessionId, status.sessionId)
+                        assertTrue(status.members.isEmpty())
+                        val posted = session.swarmPost("hello swarm board")
+                        assertTrue(posted.seq >= 1L)
+                        val board = session.swarmBoard(sinceSeq = 0L)
+                        assertTrue(board.messages.any { it.body == "hello swarm board" })
+                        val worktrees = session.listWorktrees()
+                        assertTrue(worktrees.worktrees.isEmpty())
+                    } finally {
+                        session.client.close()
+                    }
+                }
+            }
+        } finally {
+            scope.cancel()
+            Files.deleteIfExists(sock)
+            Files.deleteIfExists(sock.parent)
+        }
+    }
+}

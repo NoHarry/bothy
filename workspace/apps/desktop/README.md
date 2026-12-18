@@ -1,18 +1,18 @@
 # Bothy Desktop App-Server, TUI & Headless Runner
 
-Pure Kotlin/JVM Codex-style decoupled desktop daemon and terminal UI built directly on the KMP `android-agent-runtime` (`agent-api`, `agent-runtime`, and standalone `agent-models` with 9 wire protocols and 40+ `pi-ai`-aligned providers).
+Pure Kotlin/JVM Codex-style decoupled desktop daemon and terminal UI built directly on KMP `android-agent-runtime` 1.0 (`agent-api`, `agent-store` `.flog`, `agent-runtime`, `agent-models`, `agent-kit`, `agent-app-protocol`, and `agent-app-server`).
 
 ## Architecture (Codex-Style JSON-RPC 2.0 Decoupling)
 
 - `:bothy-desktop-process` (L3) shares process group startup and termination between shell, stdio MCP, and RPC clients.
-- `:bothy-desktop-tools` (L2): hardened `WorkspacePathGuard` (NOFOLLOW symlink rejection, pinned root), transactional rollback `apply_patch`, session-isolated shell/process manager (`exec_command`, `write_stdin`, `poll_process`, `kill_process`, `list_processes`), and generation-isolated `StdioMcpClient`.
-- `:bothy-desktop-protocol` (L2): pure JSON-RPC 2.0 wire models, codec, transports (in-process channels, stdio NDJSON, JDK 17 native Unix Domain Sockets with `0600` permissions), and typed `DesktopAppClient` — zero dependency on `agent-runtime` or `bothy-desktop-tools`.
-- `:bothy-desktop-server` (L1): standalone `bothy-desktop-server` daemon (`--stdio` / `--socket <path>`), `DesktopAppServer`, `DesktopHost` (Format 4 `log.db` + `cc.noharry:agent-models`), and `DesktopSpecRunner` (executes headless benchmarks over the exact same JSON-RPC 2.0 protocol).
-- `:bothy-tui` (L0): JLine 3 + Mordant interactive TUI (`chat`), single-shot CLI (`exec`), daemon launcher (`serve`), and headless benchmark runner (`run --spec ... --output ...`) talking strictly through `DesktopAppClient` (in-process, `--connect-socket <path>`, or `--connect-stdio <cmd>`).
+- `:bothy-desktop-tools` (L2): hardened `WorkspacePathGuard` (NOFOLLOW symlink rejection, pinned root), transactional rollback `apply_patch`, Wave 1 `WorkspaceCheckpointManager`/`Store`, per-workspace `WorkspaceResources`, `GitWorktreeBackend` (isolated Swarm writer/verifier checkouts under `$BOTHY_HOME/worktrees/`), session-isolated shell/process manager, and generation-isolated `StdioMcpClient`.
+- `:bothy-desktop-protocol` (L2): thin desktop extension DTOs (`turn/undo`, `checkpoint/list`, `workspace/status`, `worktree/{list,diff,integrate,discard}`) and transports (in-process channels, stdio NDJSON, JDK 17 native Unix Domain Sockets with `0600` permissions, loopback broker) over shared `cc.noharry:agent-app-protocol` (`AppClient`) — zero dependency on `agent-runtime` or `bothy-desktop-tools`.
+- `:bothy-desktop-server` (L1): standalone `bothy-desktop-server` daemon (`--stdio` / `--socket <path>` / `--broker`), `DesktopProfileHost` (wrapping canonical `AppServer` + `.flog` `FlogSessionStore` + `:agent-kit` Swarm/Board/Coding/Memory/Compaction/Trajectory), `DesktopWorktreeManager`, `DesktopCheckpointExtension`, and `DesktopSpecRunner` (emitting canonical `metrics-export.v1.json`).
+- `:bothy-tui` (L0): JLine 3 + Mordant interactive TUI (`chat`, including live Channel A Swarm Board panel, `/swarm`, `/worktrees`, `/worktree diff|merge|discard`), single-shot CLI (`exec --export-metrics`), daemon launcher (`serve`), and headless benchmark runner (`run --spec ... --output ...`) talking strictly through `AppClient` and `DesktopLauncher`.
 
 ## Desktop home
 
-Bothy reads `~/.bothy/config.json` and stores sessions under `~/.bothy/data/`, including `log.db` and `blobs/`.
+Bothy reads `~/.bothy/config.json` (plus optional `~/.bothy/agents/*.md` and `<workspace>/.bothy/agents/*.md` profiles over built-in `explorer`/`worker`/`verifier` presets), stores `.flog` sessions under `~/.bothy/data/`, and isolates parallel Swarm Git worktrees under `~/.bothy/worktrees/<repo-id>/<swarm-id>/<member-id>/` (strictly outside both session storage and the primary checkout).
 Set `BOTHY_HOME` to relocate the entire directory. A blank value uses the default. Explicit `--config`, `--storage`
 and `BOTHY_STORAGE_DIR` still take precedence for their respective paths. Existing files are not moved automatically.
 To reuse older sessions, point `--storage` at the previous directory.

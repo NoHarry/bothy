@@ -14,10 +14,13 @@ internal class FullScreenTuiModel(
     val theme: TuiTheme,
     private val redactor: TuiRedactor,
     var endpointLabel: String = "in-process",
+    val swarmState: TuiSwarmState = TuiSwarmState(),
 ) {
     private val transcriptRenderer = FullScreenTranscriptRenderer(theme, redactor)
     private val modalRenderer = FullScreenModalRenderer(theme)
     private val chrome = FullScreenChrome(theme)
+    internal val swarmPanel = FullScreenSwarmPanel(theme, redactor)
+    var swarmPanelOpen: Boolean = false
 
     var serverVersion: String = "0.1.0"
     var workspaceDir: String = ""
@@ -84,13 +87,12 @@ internal class FullScreenTuiModel(
     }
 
     fun resetSessionState(sessionId: String, title: String? = null) {
-        activeSessionId = sessionId
-        sessionTitle = title?.takeIf { it.isNotBlank() }
-        pendingQuestionId = null
-        contextUsedTokens = 0
-        lastOutputTokensPerSec = null
-        liveOutputTokens = 0
+        activeSessionId = sessionId; sessionTitle = title?.takeIf { it.isNotBlank() }; pendingQuestionId = null
+        contextUsedTokens = 0; lastOutputTokensPerSec = null; liveOutputTokens = 0
+        swarmState.reset(sessionId); swarmPanelOpen = false
     }
+
+    fun toggleSwarmPanel(): Boolean { swarmPanelOpen = !swarmPanelOpen; scrollOffset = 0; return swarmPanelOpen }
 
     fun applyResyncItems(items: List<SessionItemDto>, reason: String) {
         appendNotice("Resynced ${items.size} missed item(s) ($reason).", NoticeKind.WARN)
@@ -291,6 +293,11 @@ internal class FullScreenTuiModel(
 
     private fun buildViewportRows(width: Int, viewportHeight: Int): MutableList<String> {
         val rows = MutableList(viewportHeight) { "" }
+        if (swarmPanelOpen) {
+            val panelLines = swarmPanel.renderLines(swarmState.snapshot(), (width - 5).coerceAtLeast(36))
+            renderScrollableContent(rows, panelLines, width, viewportHeight)
+            return rows
+        }
         if (entries.isEmpty()) {
             lastTotalContentLines = 0; scrollOffset = 0
             val hero = chrome.buildHeroWelcome(this, width)
@@ -299,13 +306,17 @@ internal class FullScreenTuiModel(
             return rows
         }
         val allLines = transcriptRenderer.renderEntries(entries, (width - 5).coerceAtLeast(36))
+        renderScrollableContent(rows, allLines, width, viewportHeight)
+        return rows
+    }
+
+    private fun renderScrollableContent(rows: MutableList<String>, allLines: List<String>, width: Int, viewportHeight: Int) {
         lastTotalContentLines = allLines.size
         val maxScroll = (allLines.size - viewportHeight).coerceAtLeast(0)
         if (scrollOffset > maxScroll) scrollOffset = maxScroll
         val endIdx = (allLines.size - scrollOffset).coerceAtLeast(0)
         val visible = allLines.subList((endIdx - viewportHeight).coerceAtLeast(0), endIdx)
         paintScrollableRows(rows, visible, (viewportHeight - visible.size).coerceAtLeast(0), width, viewportHeight, allLines.size, maxScroll)
-        return rows
     }
 
     private fun paintScrollableRows(
@@ -378,23 +389,6 @@ internal class FullScreenTuiModel(
     private fun summarizeTitle(raw: String): String = raw.replace(Regex("\\s+"), " ").trim().let { if (it.length <= 48) it else it.take(47).trimEnd() + "…" }
 
     companion object {
-        val SLASH_COMMANDS = listOf(
-            "/connect" to "Connect provider, endpoint, API key & fetch models",
-            "/models" to "Switch model or fetch live models from endpoint",
-            "/reasoning" to "Adjust thinking / reasoning effort (off..max)",
-            "/endpoint" to "Switch wire protocol endpoint",
-            "/config" to "View, edit, or reload config.json",
-            "/status" to "Show model, effort, context & session info",
-            "/new" to "Start a fresh session",
-            "/sessions" to "List saved sessions",
-            "/resume" to "Resume a saved session",
-            "/undo" to "Revert workspace files from a turn checkpoint",
-            "/checkpoints" to "List workspace checkpoints",
-            "/approval" to "Change tool approval mode",
-            "/usage" to "Show token & cache telemetry",
-            "/clear" to "Clear conversation view",
-            "/help" to "Show command reference",
-            "/exit" to "Quit Bothy",
-        )
+        val SLASH_COMMANDS = TuiSlashCommands.FULL_SCREEN
     }
 }

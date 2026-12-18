@@ -6,6 +6,7 @@ import cc.noharry.agent.kit.workspace.WorkspacePathOperation
 import cc.noharry.agent.kit.workspace.WorkspacePathResolution
 import cc.noharry.bothy.desktop.tools.fs.WorkspacePathCodes
 import cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard
+import cc.noharry.bothy.desktop.tools.workspace.DesktopWorkspacePathResolver
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

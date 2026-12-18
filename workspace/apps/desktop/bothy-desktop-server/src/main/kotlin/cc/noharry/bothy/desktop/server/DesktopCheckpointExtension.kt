@@ -54,6 +54,7 @@ internal class DesktopCheckpointExtension(
     private val headless: Boolean,
     private val hasRunningProcesses: () -> Boolean,
     private val onCleanupProcesses: (String) -> Unit,
+    private val isIsolatedWorktreeSession: suspend (String) -> Boolean = { false },
 ) : AppServerPlugin, HostTurnLifecycleHook {
     override val pluginId: String = "desktop-checkpoints"
 
@@ -84,6 +85,7 @@ internal class DesktopCheckpointExtension(
 
     override suspend fun beforeTurn(sessionId: SessionId, turnId: TurnId, interactive: Boolean) {
         if (closed.get()) throw IllegalStateException("Desktop host is closed.")
+        if (isIsolatedWorktreeSession(sessionId.value)) return
         val key = turnKey(sessionId, turnId)
         val latch = CompletableDeferred<Unit>()
         inFlightTurns[sessionId.value to turnId.value] = latch

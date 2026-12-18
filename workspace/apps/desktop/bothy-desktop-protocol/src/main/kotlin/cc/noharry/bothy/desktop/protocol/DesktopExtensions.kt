@@ -16,6 +16,14 @@ object DesktopExtensionMethods {
         RequestMethod("checkpoint/list", CheckpointListParams.serializer(), CheckpointListResult.serializer())
     val WORKSPACE_STATUS: RequestMethod<Empty, WorkspaceStatusResult> =
         RequestMethod("workspace/status", Empty.serializer(), WorkspaceStatusResult.serializer())
+    val WORKTREE_LIST: RequestMethod<WorktreeListParams, WorktreeListResult> =
+        RequestMethod("worktree/list", WorktreeListParams.serializer(), WorktreeListResult.serializer())
+    val WORKTREE_DIFF: RequestMethod<WorktreeDiffParams, WorktreeDiffResult> =
+        RequestMethod("worktree/diff", WorktreeDiffParams.serializer(), WorktreeDiffResult.serializer())
+    val WORKTREE_INTEGRATE: RequestMethod<WorktreeIntegrateParams, WorktreeIntegrateResult> =
+        RequestMethod("worktree/integrate", WorktreeIntegrateParams.serializer(), WorktreeIntegrateResult.serializer())
+    val WORKTREE_DISCARD: RequestMethod<WorktreeDiscardParams, WorktreeDiscardResult> =
+        RequestMethod("worktree/discard", WorktreeDiscardParams.serializer(), WorktreeDiscardResult.serializer())
 }
 
 @Serializable
@@ -61,6 +69,46 @@ data class WorkspaceStatusResult(
     val reasoningEffort: String? = null,
 )
 
+@Serializable
+data class WorktreeListParams(val swarmId: String? = null)
+
+@Serializable
+data class WorktreeSummaryDto(
+    val workspaceId: String, val swarmId: String, val memberId: String, val role: String,
+    val baseSha: String, val branch: String? = null, val checkoutPath: String, val state: String,
+    val dirty: Boolean = false, val changedFiles: List<String> = emptyList(),
+)
+
+@Serializable
+data class WorktreeListResult(val worktrees: List<WorktreeSummaryDto> = emptyList())
+
+@Serializable
+data class WorktreeDiffParams(val workspaceId: String, val maxBytes: Int = 65_536)
+
+@Serializable
+data class WorktreeDiffResult(
+    val ok: Boolean, val workspaceId: String, val branch: String? = null, val baseSha: String = "",
+    val changedFiles: List<String> = emptyList(), val diff: String = "", val truncated: Boolean = false, val message: String = "",
+)
+
+@Serializable
+data class WorktreeIntegrateParams(val workspaceId: String, val confirm: Boolean = false)
+
+@Serializable
+data class WorktreeIntegrateResult(
+    val ok: Boolean, val workspaceId: String, val mergedSha: String? = null, val conflicts: List<String> = emptyList(),
+    val requiresConfirmation: Boolean = false, val preserved: Boolean = false, val message: String = "",
+)
+
+@Serializable
+data class WorktreeDiscardParams(val workspaceId: String, val confirm: Boolean = false)
+
+@Serializable
+data class WorktreeDiscardResult(
+    val ok: Boolean, val workspaceId: String, val discarded: Boolean = false,
+    val requiresConfirmation: Boolean = false, val message: String = "",
+)
+
 data class DesktopMcpHttpConfig(
     val id: String, val url: String, val headers: Map<String, String> = emptyMap(),
     val transport: String? = null, val required: Boolean = false, val trustedAutoApprove: Boolean = false,
@@ -95,3 +143,15 @@ suspend fun AppClient.listCheckpoints(sessionId: String? = null, limit: Int = 50
 
 suspend fun AppClient.workspaceStatus(): WorkspaceStatusResult =
     request(DesktopExtensionMethods.WORKSPACE_STATUS, Empty)
+
+suspend fun AppClient.listWorktrees(swarmId: String? = null): WorktreeListResult =
+    request(DesktopExtensionMethods.WORKTREE_LIST, WorktreeListParams(swarmId))
+
+suspend fun AppClient.diffWorktree(workspaceId: String, maxBytes: Int = 65_536): WorktreeDiffResult =
+    request(DesktopExtensionMethods.WORKTREE_DIFF, WorktreeDiffParams(workspaceId, maxBytes))
+
+suspend fun AppClient.integrateWorktree(workspaceId: String, confirm: Boolean = false): WorktreeIntegrateResult =
+    request(DesktopExtensionMethods.WORKTREE_INTEGRATE, WorktreeIntegrateParams(workspaceId, confirm))
+
+suspend fun AppClient.discardWorktree(workspaceId: String, confirm: Boolean = false): WorktreeDiscardResult =
+    request(DesktopExtensionMethods.WORKTREE_DISCARD, WorktreeDiscardParams(workspaceId, confirm))

@@ -40,6 +40,9 @@ class InteractiveTuiApp(
     private val configCommands = TuiConfigCommands(session, console, renderer) { updated ->
         syncFromConfig(updated, updatePolicy = true)
     }
+    private val swarmCommands = InteractiveSwarmCommands(
+        session, console, theme, FullScreenSwarmPanel(theme, session.redactor),
+    )
 
     suspend fun runLoop(): Int {
         val ceiling = requestedPolicy ?: ApprovalMode.APPROVE_ALL
@@ -51,6 +54,7 @@ class InteractiveTuiApp(
         session.startResyncWatcher(scope) { read, reason ->
             console.printlnStyled(theme.warn("  [resynced ${read.items.size} items (${sanitizeTerminalText(reason)})]"))
         }
+        session.startSwarmWatcher(scope)
         renderer.renderBanner(snapshot, session.focusedSessionId, currentPolicy, endpointLabel)
         console.setInterruptHandler { handleCtrlC() }
         return runInputLoop()
@@ -89,6 +93,7 @@ class InteractiveTuiApp(
             }
         } finally {
             session.stopResyncWatcher()
+            session.stopSwarmWatcher()
             console.stopSpinner()
             scope.cancel()
         }
@@ -119,6 +124,11 @@ class InteractiveTuiApp(
             listOf(
                 TuiCompletion("/config reload", "Reload config.json from disk", "Config"),
                 TuiCompletion("/config set ", "Update an option in config.json", "Config"),
+                TuiCompletion("/swarm post ", "Post a message to the Swarm Board", "Swarm"),
+                TuiCompletion("/swarm close ", "Close a Swarm member", "Swarm"),
+                TuiCompletion("/worktree diff ", "Inspect diff for a managed worktree", "Worktree"),
+                TuiCompletion("/worktree merge ", "Merge a worktree (--confirm)", "Worktree"),
+                TuiCompletion("/worktree discard ", "Discard a worktree (--confirm)", "Worktree"),
             )
         console.setCompletions(items)
     }
@@ -220,6 +230,8 @@ class InteractiveTuiApp(
             "/endpoint", "/api", "/protocol" -> { configCommands.handleEndpoint(arg); true }
             "/config" -> { configCommands.handleConfig(arg); true }
             "/status" -> { configCommands.handleStatus(session.focusedSessionId); true }
+            "/swarm" -> { swarmCommands.handleSwarm(arg); true }
+            "/worktrees", "/worktree" -> { swarmCommands.handleWorktree(cmd, arg); true }
             "/new" -> { startFreshSession(); true }
             "/sessions" -> { renderer.renderSessions(session.listSessions(), session.focusedSessionId); true }
             "/resume" -> { resumeSession(arg); true }
@@ -302,23 +314,6 @@ class InteractiveTuiApp(
     }
 
     private companion object {
-        val SLASH_COMMANDS = listOf(
-            "/connect" to "Connect provider, endpoint, API key & model",
-            "/models" to "Switch active model",
-            "/reasoning" to "Adjust thinking / reasoning effort",
-            "/endpoint" to "Switch wire protocol endpoint",
-            "/config" to "View, edit, or reload config.json",
-            "/status" to "Show model readiness & session info",
-            "/new" to "Start a fresh session",
-            "/sessions" to "List saved sessions",
-            "/resume" to "Resume a saved session",
-            "/undo" to "Revert workspace files from a turn checkpoint",
-            "/checkpoints" to "List workspace checkpoints",
-            "/approval" to "Change tool approval mode",
-            "/usage" to "Show token & cache telemetry",
-            "/clear" to "Clear screen & redraw header",
-            "/help" to "Show command reference",
-            "/exit" to "Quit Bothy",
-        )
+        val SLASH_COMMANDS = TuiSlashCommands.INTERACTIVE
     }
 }

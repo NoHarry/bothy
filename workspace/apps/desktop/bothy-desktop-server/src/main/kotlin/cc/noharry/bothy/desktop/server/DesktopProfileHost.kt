@@ -7,51 +7,29 @@
 package cc.noharry.bothy.desktop.server
 
 import cc.noharry.agent.ApprovalPolicy
-import cc.noharry.agent.appserver.core.AppServer
-import cc.noharry.agent.appserver.core.AppServerConfig
-import cc.noharry.agent.appserver.core.ProfilePermissionPolicy
+import cc.noharry.agent.appserver.core.*
 import cc.noharry.agent.appserver.core.SandboxMode as ServerSandboxMode
 import cc.noharry.agent.appserver.models.CoreModelsPlugin
-import cc.noharry.agent.appserver.protocol.ApprovalMode
-import cc.noharry.agent.appserver.protocol.ApprovalRequestParams
-import cc.noharry.agent.appserver.protocol.ApprovalRespondParams
-import cc.noharry.agent.appserver.protocol.InitializeParams
+import cc.noharry.agent.appserver.protocol.*
 import cc.noharry.agent.appserver.protocol.SandboxMode as ProtocolSandboxMode
 import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.agent.appserver.protocol.transport.MessageChannel
+import cc.noharry.agent.kit.subagent.AgentHostProfileCeiling
 import cc.noharry.agent.kit.subagent.SubagentToolProvider
-import cc.noharry.agent.mcp.McpHttpClient
-import cc.noharry.agent.mcp.McpProtocolMode
-import cc.noharry.agent.mcp.McpToolProvider
+import cc.noharry.agent.kit.swarm.SwarmToolProvider
+import cc.noharry.agent.mcp.*
 import cc.noharry.agent.models.defaultAgentModelsHttpTransport
-import cc.noharry.agent.spi.SandboxCapabilities
+import cc.noharry.agent.spi.*
 import cc.noharry.agent.spi.SandboxMode as ToolSandboxMode
-import cc.noharry.agent.spi.ToolCallContext
-import cc.noharry.agent.spi.ToolCallResult
-import cc.noharry.agent.spi.ToolExecutionTrustLevel
-import cc.noharry.agent.spi.ToolProvider
-import cc.noharry.agent.store.DeleteTreeResult
-import cc.noharry.agent.store.SessionStore
-import cc.noharry.agent.store.TreeId
-import cc.noharry.agent.store.WriteAuthority
+import cc.noharry.agent.store.*
 import cc.noharry.agent.store.file.engine.FlogSessionStore
 import cc.noharry.agent.transport.HttpTransport
-import cc.noharry.bothy.desktop.protocol.CheckpointSummaryDto
-import cc.noharry.bothy.desktop.protocol.DesktopConfigOverrides
-import cc.noharry.bothy.desktop.protocol.DesktopTransports
-import cc.noharry.bothy.desktop.protocol.LoopbackBrokerTransport
-import cc.noharry.bothy.desktop.protocol.StreamMessageChannel
-import cc.noharry.bothy.desktop.protocol.TurnUndoResult
+import cc.noharry.bothy.desktop.protocol.*
 import cc.noharry.bothy.desktop.tools.fs.WorkspaceCheckpointManager
 import cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard
-import cc.noharry.bothy.desktop.tools.mcp.CredentialValues
-import cc.noharry.bothy.desktop.tools.mcp.StdioMcpClient
-import cc.noharry.bothy.desktop.tools.mcp.StdioMcpServerConfig
-import cc.noharry.bothy.desktop.tools.patch.ApplyPatchToolProvider
+import cc.noharry.bothy.desktop.tools.mcp.*
 import cc.noharry.bothy.desktop.tools.process.DesktopExecutionSandbox
-import cc.noharry.bothy.desktop.tools.process.DesktopProcessManager
-import cc.noharry.bothy.desktop.tools.process.DesktopProcessPolicy
-import cc.noharry.bothy.desktop.tools.process.DesktopProcessToolProvider
+import cc.noharry.bothy.desktop.tools.workspace.*
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
@@ -59,17 +37,8 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.*
+import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -85,7 +54,8 @@ class DesktopProfileHost private constructor(
     internal val flogStore: FlogSessionStore,
     internal val checkpointExtension: DesktopCheckpointExtension,
     internal val kitPlugin: DesktopKitPlugin,
-    private val processProvider: DesktopProcessToolProvider?,
+    internal val worktreeManager: DesktopWorktreeManager,
+    private val primaryResources: WorkspaceResources,
     private val extraCloseables: List<AutoCloseable>,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
@@ -100,20 +70,14 @@ class DesktopProfileHost private constructor(
         return server.attach(TrackingMessageChannel(channel, activeConnections, lastActivityMillis), connectionId)
     }
 
-    fun openInProcessChannel(connectionId: String? = null): MessageChannel {
-        val (clientEnd, serverEnd) = DesktopTransports.inProcessPair()
-        attachChannel(serverEnd, connectionId)
-        return clientEnd
-    }
+    fun openInProcessChannel(connectionId: String? = null): MessageChannel =
+        DesktopTransports.inProcessPair().let { (c, s) -> attachChannel(s, connectionId); c }
 
     fun openInProcessClient(
-        scope: CoroutineScope,
-        onApprovalRequest: (suspend (ApprovalRequestParams) -> ApprovalRespondParams)? = null,
+        scope: CoroutineScope, onApprovalRequest: (suspend (ApprovalRequestParams) -> ApprovalRespondParams)? = null,
     ): AppClient = AppClient(openInProcessChannel(), scope, onApprovalRequest = onApprovalRequest)
 
-    fun listenUnixSocket(socketPath: Path): AutoCloseable =
-        DesktopTransports.listenUnixSocket(socketPath) { attachChannel(it) }.also { listeners += it }
-
+    fun listenUnixSocket(socketPath: Path): AutoCloseable = DesktopTransports.listenUnixSocket(socketPath) { attachChannel(it) }.also { listeners += it }
     fun listenLoopbackBroker(token: String = LoopbackBrokerTransport.generateToken()): LoopbackBrokerTransport.ListenerHandle =
         LoopbackBrokerTransport.listen(token) { attachChannel(it) }.also { listeners += it }
 
@@ -132,21 +96,15 @@ class DesktopProfileHost private constructor(
         }
     }
 
-    fun undoTurn(
-        sessionId: String? = null, turnId: String? = null, confirmedPaths: Set<String> = emptySet(), confirmationToken: String? = null,
-    ): TurnUndoResult = checkpointExtension.undoTurn(sessionId, turnId, confirmedPaths, confirmationToken)
+    fun undoTurn(sessionId: String? = null, turnId: String? = null, confirmedPaths: Set<String> = emptySet(), confirmationToken: String? = null): TurnUndoResult =
+        checkpointExtension.undoTurn(sessionId, turnId, confirmedPaths, confirmationToken)
 
-    fun listCheckpoints(sessionId: String? = null, limit: Int = 50): List<CheckpointSummaryDto> =
-        checkpointExtension.listCheckpoints(sessionId, limit)
+    fun listCheckpoints(sessionId: String? = null, limit: Int = 50): List<CheckpointSummaryDto> = checkpointExtension.listCheckpoints(sessionId, limit)
 
     suspend fun reloadConfig() = lifecycleMutex.withLock {
         if (closed.get()) throw IllegalStateException("Desktop host is closed.")
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val client = openInProcessClient(scope)
-        try {
-            client.initialize(InitializeParams("desktop-reload", "1.0.0"))
-            client.reloadConfig(force = true)
-        } finally { client.close(); scope.cancel() }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); val client = openInProcessClient(scope)
+        try { client.initialize(InitializeParams("desktop-reload", "1.0.0")); client.reloadConfig(force = true) } finally { client.close(); scope.cancel() }
     }
 
     suspend fun shutdown() = lifecycleMutex.withLock {
@@ -154,49 +112,38 @@ class DesktopProfileHost private constructor(
         listeners.forEach { runCatching { it.close() } }; listeners.clear()
         runCatching { server.shutdown() }
         checkpointExtension.closeSync()
-        runCatching { processProvider?.close() }
+        runCatching { worktreeManager.close() }
+        runCatching { primaryResources.close() }
         extraCloseables.forEach { runCatching { it.close() } }
         runCatching { flogStore.close() }
     }
 
-    override fun close() { runBlocking { shutdown() } }
+    override fun close() { runBlocking(Dispatchers.IO) { shutdown() } }
 
     companion object {
         suspend fun openFromOverrides(
-            overrides: DesktopConfigOverrides = DesktopConfigOverrides(),
-            envLookup: (String) -> String? = { System.getenv(it) },
-            modelHttpTransport: HttpTransport = defaultAgentModelsHttpTransport(),
-            mcpHttpTransport: HttpTransport? = null,
-            allowUnconfiguredModel: Boolean = true,
-        ): DesktopProfileHost = open(
-            DesktopConfigLoader.load(overrides, envLookup), overrides, envLookup, modelHttpTransport, mcpHttpTransport, allowUnconfiguredModel,
-        )
+            overrides: DesktopConfigOverrides = DesktopConfigOverrides(), envLookup: (String) -> String? = { System.getenv(it) },
+            modelHttpTransport: HttpTransport = defaultAgentModelsHttpTransport(), mcpHttpTransport: HttpTransport? = null, allowUnconfiguredModel: Boolean = true,
+        ): DesktopProfileHost = open(DesktopConfigLoader.load(overrides, envLookup), overrides, envLookup, modelHttpTransport, mcpHttpTransport, allowUnconfiguredModel)
 
         suspend fun open(
-            config: DesktopHostConfig,
-            overrides: DesktopConfigOverrides = DesktopConfigOverrides(),
-            envLookup: (String) -> String? = { System.getenv(it) },
-            modelHttpTransport: HttpTransport = defaultAgentModelsHttpTransport(),
-            mcpHttpTransport: HttpTransport? = null,
-            allowUnconfiguredModel: Boolean = true,
-            sandbox: DesktopExecutionSandbox = DesktopExecutionSandbox(),
+            config: DesktopHostConfig, overrides: DesktopConfigOverrides = DesktopConfigOverrides(), envLookup: (String) -> String? = { System.getenv(it) },
+            modelHttpTransport: HttpTransport = defaultAgentModelsHttpTransport(), mcpHttpTransport: HttpTransport? = null,
+            allowUnconfiguredModel: Boolean = true, sandbox: DesktopExecutionSandbox = DesktopExecutionSandbox(),
         ): DesktopProfileHost {
             val (_, resolvedHome) = WorkspacePathGuard.resolvePathWithFilesystemSemantics(DesktopConfigLoader.bothyHome(envLookup))
-            Files.createDirectories(resolvedHome)
-            val canonicalHome = resolvedHome.toRealPath().normalize()
+            Files.createDirectories(resolvedHome); val canonicalHome = resolvedHome.toRealPath().normalize()
             val (_, resolvedStorage) = WorkspacePathGuard.resolvePathWithFilesystemSemantics(config.storageDir)
-            Files.createDirectories(resolvedStorage)
-            val canonicalStorage = resolvedStorage.toRealPath().normalize()
+            Files.createDirectories(resolvedStorage); val canonicalStorage = resolvedStorage.toRealPath().normalize()
             val (wsAnchor, resolvedWs) = WorkspacePathGuard.resolvePathWithFilesystemSemantics(config.workspaceDir)
             verifyWorkspaceNotInsideStorage(config.workspaceDir, wsAnchor, resolvedWs, resolvedStorage, canonicalStorage)
-            Files.createDirectories(resolvedWs)
-            val canonicalWs = resolvedWs.toRealPath().normalize()
+            Files.createDirectories(resolvedWs); val canonicalWs = resolvedWs.toRealPath().normalize()
             verifyWorkspaceNotInsideStorage(config.workspaceDir, canonicalWs, canonicalWs, resolvedStorage, canonicalStorage)
             val protectedRoots = WorkspaceCheckpointManager.protectedStorageRoots(canonicalWs, resolvedStorage, canonicalStorage, canonicalHome)
             val pathGuard = WorkspacePathGuard(canonicalWs, protectedRoots = protectedRoots)
             return buildAndStartHost(
-                config.copy(workspaceDir = canonicalWs, storageDir = canonicalStorage), overrides, pathGuard,
-                canonicalWs, canonicalStorage, protectedRoots, canonicalHome, envLookup, modelHttpTransport, mcpHttpTransport, allowUnconfiguredModel, sandbox,
+                config.copy(workspaceDir = canonicalWs, storageDir = canonicalStorage), overrides, pathGuard, canonicalWs, canonicalStorage,
+                protectedRoots, canonicalHome, envLookup, modelHttpTransport, mcpHttpTransport, allowUnconfiguredModel, sandbox,
             )
         }
 
@@ -209,42 +156,53 @@ class DesktopProfileHost private constructor(
             val rawFlog = FlogSessionStore(canonicalStorage.toString())
             val onTreeDeletedRef = AtomicReference<(String) -> Unit>({})
             val wrappedStore = DeleteCallbackSessionStore(rawFlog) { onTreeDeletedRef.get().invoke(it) }
-            val processRef = AtomicReference<DesktopProcessToolProvider?>(null)
-            val extraCloseables = mutableListOf<AutoCloseable>()
+            val primaryRef = AtomicReference<WorkspaceResources?>(); val worktreeRef = AtomicReference<DesktopWorktreeManager?>()
+            val swarmProviderRef = AtomicReference<ToolProvider?>(); val extraCloseables = mutableListOf<AutoCloseable>()
             val checkpointExt = DesktopCheckpointExtension(
                 wrappedStore, pathGuard, canonicalWs, canonicalStorage, protectedRoots, canonicalHome, config.headless,
-                { processRef.get()?.hasRunningProcesses() == true }, { processRef.get()?.cleanupConversation(it) },
+                { primaryRef.get()?.hasRunningProcesses() == true }, { primaryRef.get()?.killSessionsFor(it) },
+                { sid -> worktreeRef.get()?.isIsolatedWorktreeSession(sid) == true },
             )
             onTreeDeletedRef.set { checkpointExt.afterSessionTreeDeleted(it) }
             try {
                 val cfgFile = config.configFile ?: DesktopConfigLoader.defaultConfigPath(envLookup)
                 val agents = DesktopAgentsLoader.resolve(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools, false)
-                val built = buildToolProviders(config, pathGuard, protectedRoots, agents, checkpointExt, mcpHttpTransport, processRef, extraCloseables, envLookup, sandbox)
+                val primaryResources = createPrimaryResources(config, canonicalWs, protectedRoots, agents, checkpointExt, canonicalHome, sandbox).also(primaryRef::set)
+                val worktreeMgr = DesktopWorktreeManager(wrappedStore, primaryResources, canonicalHome, canonicalStorage, protectedRoots, agents.vfsFallbackAgentsMd, config, sandbox).also(worktreeRef::set)
+                val built = buildToolProviders(config, worktreeMgr, mcpHttpTransport, extraCloseables, envLookup)
                 val enforcedSandbox = resolveEnforcedSandboxMode(config.sandboxMode, sandbox.capabilities())
-                val profileId = "ws-" + sha256(canonicalWs.toString()).take(12)
-                val secrets = collectSecrets(config, envLookup)
-                val kitPlugin = DesktopKitPlugin(
-                    wrappedStore, canonicalWs, canonicalStorage, profileId, config.budget,
-                    config.model.reasoningEffort, built.mcpIds, resolvedRuntimeVersion(), { secrets },
-                )
-                val server = AppServer(
-                    buildServerConfig(config, overrides, wrappedStore, canonicalWs, profileId, agents, built, enforcedSandbox, checkpointExt, kitPlugin, envLookup, modelHttpTransport, allowUnconfiguredModel),
-                )
+                val profileId = "ws-" + sha256(canonicalWs.toString()).take(12); val secrets = collectSecrets(config, envLookup)
+                val ceiling = AgentHostProfileCeiling(config.enablePatchTool, config.enableShellTools, allowSpawn = true, maxSpawnDepth = 2)
+                val kitPlugin = DesktopKitPlugin(wrappedStore, canonicalWs, canonicalStorage, canonicalHome, pathGuard, ceiling, profileId, config.budget, config.model.reasoningEffort, built.mcpIds, resolvedRuntimeVersion(), { secrets }, { swarmProviderRef.get() })
+                val server = AppServer(buildServerConfig(config, overrides, wrappedStore, canonicalWs, profileId, agents, built, enforcedSandbox, checkpointExt, kitPlugin, worktreeMgr, envLookup, modelHttpTransport, allowUnconfiguredModel))
+                worktreeMgr.bindServer(server); swarmProviderRef.set(server.swarmToolProvider)
                 server.start()
                 if (secrets.isNotEmpty()) extraCloseables += server.registerSecrets(explicitShortLiterals = true) { secrets }
-                return DesktopProfileHost(config, canonicalWs, canonicalStorage, server, rawFlog, checkpointExt, kitPlugin, processRef.get(), extraCloseables)
+                return DesktopProfileHost(config, canonicalWs, canonicalStorage, server, rawFlog, checkpointExt, kitPlugin, worktreeMgr, primaryResources, extraCloseables)
             } catch (t: Throwable) {
-                checkpointExt.closeSync(); runCatching { processRef.get()?.close() }
+                checkpointExt.closeSync(); runCatching { worktreeRef.get()?.close() }; runCatching { primaryRef.get()?.close() }
                 extraCloseables.forEach { runCatching { it.close() } }; runCatching { rawFlog.close() }
                 throw t
             }
         }
 
+        private fun createPrimaryResources(
+            config: DesktopHostConfig, canonicalWs: Path, protectedRoots: Set<Path>, agents: ResolvedDesktopAgents,
+            checkpointExt: DesktopCheckpointExtension, canonicalHome: Path, sandbox: DesktopExecutionSandbox,
+        ): WorkspaceResources = WorkspaceResources.create(
+            WorkspaceResourcesConfig(
+                "primary", canonicalWs, protectedRoots, agents.vfsFallbackAgentsMd, config.enablePatchTool, config.enableShellTools,
+                config.allowedParentEnvKeys, toToolSandboxMode(config.sandboxMode), sandbox, checkpointExt.manager, canonicalHome,
+                trackWorkspaceMutationsWithoutCheckpoints = config.headless, onManagedMutations = checkpointExt::recordManagedMutations,
+                onIndeterminateMutation = checkpointExt::recordUnattributedActivity,
+            ),
+        )
+
         private fun buildServerConfig(
             config: DesktopHostConfig, overrides: DesktopConfigOverrides, store: SessionStore,
             canonicalWs: Path, profileId: String, agents: ResolvedDesktopAgents,
             built: BuiltToolProviders, enforcedSandbox: ServerSandboxMode,
-            checkpointExt: DesktopCheckpointExtension, kitPlugin: DesktopKitPlugin,
+            checkpointExt: DesktopCheckpointExtension, kitPlugin: DesktopKitPlugin, worktreeMgr: DesktopWorktreeManager,
             envLookup: (String) -> String?, modelHttpTransport: HttpTransport, allowUnconfiguredModel: Boolean,
         ): AppServerConfig {
             val wire = DesktopConfigLoader.resolveEffectiveWire(config.model.protocol, config.model.api)
@@ -263,37 +221,25 @@ class DesktopProfileHost private constructor(
                 configFileReader = explicitCfg?.let { f -> { DesktopConfigLoader.encodeForProfileConfigStore(f, config, overrides, envLookup) } },
                 configFileWriter = explicitCfg?.let { f -> { bytes -> DesktopConfigLoader.writeMergedFromProfileConfigStore(f, bytes) } },
                 systemInstructions = listOfNotNull(agents.instructionsText, config.runContext).joinToString("\n\n"),
-                toolProviders = built.providers, plugins = listOf(CoreModelsPlugin, checkpointExt, kitPlugin),
+                toolProviders = built.providers, plugins = listOf(CoreModelsPlugin, checkpointExt, kitPlugin, worktreeMgr),
                 enforcedSandboxMode = enforcedSandbox, providerTrustLevels = built.trustLevels,
                 requiredProviderIds = built.requiredIds, trustedAutoApproveProviderIds = built.trustedAutoApproveIds,
                 defaultMaxToolCallsPerTurn = config.budget.maxToolCallsPerTurn,
                 defaultReasoningEffort = config.model.reasoningEffort, maxHistoryChars = computeMaxHistoryChars(config.budget),
+                maxSubagentDepth = 2, maxConcurrentSubagents = 6,
+                swarmConfig = SwarmHostConfig(enableTools = true, maxActiveMembers = 6, maxDepth = 2, workspaceProvisioner = worktreeMgr),
             )
         }
 
         private fun buildToolProviders(
-            config: DesktopHostConfig, pathGuard: WorkspacePathGuard, protectedRoots: Set<Path>,
-            agents: ResolvedDesktopAgents, checkpointExt: DesktopCheckpointExtension,
-            mcpHttpTransport: HttpTransport?, processRef: AtomicReference<DesktopProcessToolProvider?>,
-            closeables: MutableList<AutoCloseable>, envLookup: (String) -> String?, sandbox: DesktopExecutionSandbox,
+            config: DesktopHostConfig, worktreeMgr: DesktopWorktreeManager,
+            mcpHttpTransport: HttpTransport?, closeables: MutableList<AutoCloseable>, envLookup: (String) -> String?,
         ): BuiltToolProviders {
             val providers = mutableListOf<ToolProvider>(); val trust = linkedMapOf<String, ToolExecutionTrustLevel>()
             val required = linkedSetOf<String>(); val autoApprove = linkedSetOf<String>(); val mcpIds = mutableListOf<String>()
-            fun addBuiltin(p: ToolProvider) { providers += p; trust[p.providerId] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY }
-            addBuiltin(DesktopWorkspaceToolProvider(pathGuard, agents.vfsFallbackAgentsMd))
-            if (config.enablePatchTool) {
-                addBuiltin(ApplyPatchToolProvider(pathGuard, onManagedMutations = checkpointExt::recordManagedMutations, onIndeterminateMutation = checkpointExt::recordUnattributedActivity))
-            }
-            if (config.enableShellTools) {
-                val policy = DesktopProcessPolicy(
-                    config.workspaceDir, allowedParentEnvKeys = config.allowedParentEnvKeys,
-                    sandboxMode = toToolSandboxMode(config.sandboxMode), quickIndexExcludedRoots = protectedRoots,
-                    trackWorkspaceMutationsWithoutCheckpoints = config.headless,
-                )
-                val procProv = DesktopProcessToolProvider(DesktopProcessManager(policy, pathGuard, sandbox = sandbox, checkpointManager = checkpointExt.manager))
-                processRef.set(procProv); addBuiltin(procProv)
-            }
+            worktreeMgr.routingToolProviders().forEach { p -> providers += p; trust[p.providerId] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY }
             trust[SubagentToolProvider.DEFAULT_PROVIDER_ID] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
+            trust[SwarmToolProvider.DEFAULT_PROVIDER_ID] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
             val allSecrets = collectSecrets(config, envLookup)
             config.mcpHttpServers.forEach { srv ->
                 val mode = if (srv.transport.equals("sse", ignoreCase = true)) McpProtocolMode.LEGACY_SSE else McpProtocolMode.AUTO

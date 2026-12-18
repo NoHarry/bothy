@@ -1,6 +1,6 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
-package cc.noharry.bothy.desktop.server
+package cc.noharry.bothy.desktop.tools.workspace
 
 import cc.noharry.agent.kit.coding.ToolSchemaCheckResult
 import cc.noharry.agent.kit.coding.ToolSchemaHints
@@ -38,7 +38,7 @@ import kotlinx.serialization.json.put
  * First-party read-only workspace inspection [ToolProvider] (`list_dir`, `glob`, `read_file`, `grep`)
  * backed by [DesktopProjectVfsSource], [VirtualWorkspaceAdapter], and [ToolSchemaHints].
  */
-internal class DesktopWorkspaceToolProvider(
+class DesktopWorkspaceToolProvider(
     pathGuard: WorkspacePathGuard,
     agentsFallbackMd: String,
     override val providerId: String = PROVIDER_ID,

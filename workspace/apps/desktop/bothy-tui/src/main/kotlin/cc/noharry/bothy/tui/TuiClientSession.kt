@@ -21,6 +21,13 @@ import cc.noharry.agent.appserver.protocol.SessionReadParams
 import cc.noharry.agent.appserver.protocol.SessionReadResult
 import cc.noharry.agent.appserver.protocol.SessionResyncRequiredNotification
 import cc.noharry.agent.appserver.protocol.SessionSummaryDto
+import cc.noharry.agent.appserver.protocol.SwarmBoardParams
+import cc.noharry.agent.appserver.protocol.SwarmBoardResult
+import cc.noharry.agent.appserver.protocol.SwarmCloseParams
+import cc.noharry.agent.appserver.protocol.SwarmCloseResult
+import cc.noharry.agent.appserver.protocol.SwarmPostParams
+import cc.noharry.agent.appserver.protocol.SwarmPostResult
+import cc.noharry.agent.appserver.protocol.SwarmStatusResult
 import cc.noharry.agent.appserver.protocol.TurnStartParams
 import cc.noharry.agent.appserver.protocol.TurnStatus
 import cc.noharry.agent.appserver.protocol.UsageDto
@@ -28,7 +35,15 @@ import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.bothy.desktop.protocol.CheckpointListResult
 import cc.noharry.bothy.desktop.protocol.TurnUndoResult
 import cc.noharry.bothy.desktop.protocol.WorkspaceStatusResult
+import cc.noharry.bothy.desktop.protocol.WorktreeDiffResult
+import cc.noharry.bothy.desktop.protocol.WorktreeDiscardResult
+import cc.noharry.bothy.desktop.protocol.WorktreeIntegrateResult
+import cc.noharry.bothy.desktop.protocol.WorktreeListResult
+import cc.noharry.bothy.desktop.protocol.diffWorktree
+import cc.noharry.bothy.desktop.protocol.discardWorktree
+import cc.noharry.bothy.desktop.protocol.integrateWorktree
 import cc.noharry.bothy.desktop.protocol.listCheckpoints
+import cc.noharry.bothy.desktop.protocol.listWorktrees
 import cc.noharry.bothy.desktop.protocol.undoTurn
 import cc.noharry.bothy.desktop.protocol.workspaceStatus
 import java.util.concurrent.ConcurrentHashMap
@@ -63,6 +78,9 @@ class TuiClientSession(
     var lastInit: InitializeResult? = preInitialized; private set
     var lastConfig: ConfigSnapshotDto? = null; private set
     var lastWorkspace: WorkspaceStatusResult? = null; private set
+    val swarmState: TuiSwarmState = TuiSwarmState()
+
+    private val swarmWatcher = TuiSwarmWatcher(swarmState)
 
     private var lastInteractive: Boolean = true
     private var lastMaxApprovalMode: ApprovalMode = ApprovalMode.APPROVE_ALL
@@ -114,6 +132,14 @@ class TuiClientSession(
         resyncWatcher = null
     }
 
+    fun startSwarmWatcher(scope: CoroutineScope, onUpdated: () -> Unit = {}) {
+        swarmWatcher.start(scope, client, onUpdated)
+    }
+
+    fun stopSwarmWatcher() {
+        swarmWatcher.stop()
+    }
+
     suspend fun createAndFocusSession(title: String? = null, approvalMode: ApprovalMode? = null): SessionSummaryDto {
         val prev = focusedSessionId
         if (prev.isNotBlank()) runCatching { client.unsubscribe(prev) }
@@ -121,6 +147,7 @@ class TuiClientSession(
         val sub = client.subscribe(summary.sessionId, focus = true)
         focusedSessionId = summary.sessionId
         lastCursorSeq = sub.cursorSeq
+        swarmState.reset(summary.sessionId)
         return summary
     }
 
@@ -132,6 +159,7 @@ class TuiClientSession(
         val sub = client.subscribe(summary.sessionId, afterSeq = read.cursorSeq, focus = true)
         focusedSessionId = summary.sessionId
         lastCursorSeq = maxOf(read.cursorSeq, sub.cursorSeq)
+        swarmState.reset(summary.sessionId)
         return summary to read
     }
 
@@ -179,6 +207,33 @@ class TuiClientSession(
     suspend fun listCheckpoints(limit: Int = 50): CheckpointListResult =
         client.listCheckpoints(sessionId = focusedSessionId.takeIf { it.isNotBlank() }, limit = limit)
 
+    suspend fun swarmStatus(sessionId: String = focusedSessionId): SwarmStatusResult =
+        client.swarmStatus(sessionId).also(swarmState::applyStatus)
+
+    suspend fun swarmBoard(sinceSeq: Long? = null, limit: Int = 100, sessionId: String = focusedSessionId): SwarmBoardResult =
+        client.swarmBoard(SwarmBoardParams(sessionId = sessionId, afterSeq = sinceSeq, limit = limit)).also(swarmState::applyBoard)
+
+    suspend fun swarmPost(text: String, directedTo: String? = null, sessionId: String = focusedSessionId): SwarmPostResult =
+        client.swarmPost(SwarmPostParams(sessionId = sessionId, body = text, directedTo = directedTo))
+
+    suspend fun swarmClose(memberId: String? = null, reason: String? = null, sessionId: String = focusedSessionId): SwarmCloseResult =
+        client.swarmClose(SwarmCloseParams(sessionId = sessionId, memberId = memberId, reason = reason))
+
+    suspend fun listWorktrees(swarmId: String? = null): WorktreeListResult =
+        client.listWorktrees(swarmId).also { res ->
+            val branches = res.worktrees.mapNotNull { wt -> wt.branch?.let { wt.workspaceId to it } }.toMap()
+            swarmState.updateWorktreeBranches(branches)
+        }
+
+    suspend fun diffWorktree(id: String, maxBytes: Int = 65_536): WorktreeDiffResult =
+        client.diffWorktree(workspaceId = id, maxBytes = maxBytes)
+
+    suspend fun integrateWorktree(id: String, confirm: Boolean = false): WorktreeIntegrateResult =
+        client.integrateWorktree(workspaceId = id, confirm = confirm)
+
+    suspend fun discardWorktree(id: String, confirm: Boolean = false): WorktreeDiscardResult =
+        client.discardWorktree(workspaceId = id, confirm = confirm)
+
     suspend fun interruptTurn(reason: String? = null): Boolean =
         if (focusedSessionId.isBlank()) false else client.interruptTurn(focusedSessionId, reason).interrupted
 
@@ -224,6 +279,7 @@ class TuiClientSession(
             client = fresh; lastInit = init
             val rs = resyncScope; val rh = resyncHandler
             if (rs != null && rh != null) startResyncWatcher(rs, rh)
+            swarmWatcher.rebind(fresh)
             runCatching { oldClient.close() }
         } catch (t: Throwable) {
             runCatching { fresh.close() }; throw t
@@ -251,7 +307,7 @@ class TuiClientSession(
         val scopedResyncJob = if (resyncWatcher?.isActive == true) null else launch(start = CoroutineStart.UNDISPATCHED) {
             client.notificationsOf(ServerNotifications.SESSION_RESYNC_REQUIRED).collect { handleResyncNotification(it) }
         }
-        val jobs = launchItemCollectors(state, listener) + launchStatusCollectors(state, listener) + launchTerminalCollectors(state, listener) + listOfNotNull(scopedResyncJob)
+        val jobs = launchTurnCollectors(client, state, listener, ::advanceCursor) + listOfNotNull(scopedResyncJob)
         try {
             val started = client.startTurn(
                 TurnStartParams(
@@ -269,77 +325,6 @@ class TuiClientSession(
             jobs.forEach { it.cancel() }
         }
     }
-
-    private fun CoroutineScope.launchItemCollectors(state: TurnCollectState, listener: TuiTurnListener): List<Job> = listOf(
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.ITEM_DELTA).collect { n ->
-                if (n.sessionId == state.sid) listener.onEvent(TuiTraceEvent.TextDelta(n.itemId, n.text, n.attemptId))
-            }
-        },
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.ITEM_STARTED).collect { n ->
-                if (n.sessionId != state.sid) return@collect
-                advanceCursor(n.cursorSeq)
-                if (n.item.kind == "tool_call") state.seenToolIds += n.item.itemId
-                emitSessionItemStarted(n.item, listener)
-            }
-        },
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.ITEM_COMPLETED).collect { n ->
-                if (n.sessionId != state.sid) return@collect
-                advanceCursor(n.cursorSeq)
-                if (n.item.kind == "tool_call") state.seenToolIds += n.item.itemId
-                emitSessionItemCompleted(n.item, listener)
-            }
-        },
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.ITEM_INVALIDATED).collect { n ->
-                if (n.sessionId == state.sid) listener.onEvent(TuiTraceEvent.OutputInvalidated(n.turnId, n.attemptId, n.itemIds, n.reason))
-            }
-        },
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.USAGE_UPDATED).collect { n ->
-                if (n.sessionId == state.sid) { state.lastUsage.set(n.usage); listener.onEvent(TuiTraceEvent.UsageSnapshot(n.usage)) }
-            }
-        },
-    )
-
-    private fun CoroutineScope.launchStatusCollectors(state: TurnCollectState, listener: TuiTurnListener): List<Job> = listOf(
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.TURN_STARTED).collect { n ->
-                if (n.sessionId == state.sid) { advanceCursor(n.cursorSeq); listener.onEvent(TuiTraceEvent.TurnStarted(state.sid, n.turnId)) }
-            }
-        },
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.APPROVAL_RESOLVED).collect { n ->
-                if (n.sessionId == state.sid) listener.onEvent(TuiTraceEvent.ApprovalResolved(n.approvalId, n.decision, n.decidedBy))
-            }
-        },
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.QUESTION_ASKED).collect { n ->
-                if (n.sessionId == state.sid) { state.pendingQuestion.set(n.questionId); listener.onEvent(TuiTraceEvent.QuestionAsked(n.questionId, n.text, n.choices)) }
-            }
-        },
-    )
-
-    private fun CoroutineScope.launchTerminalCollectors(state: TurnCollectState, listener: TuiTurnListener): List<Job> = listOf(
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.TURN_FAILED).collect { n ->
-                if (n.sessionId != state.sid) return@collect
-                val ev = TuiTraceEvent.TurnFailed(n.turnId, n.errorCode, n.errorMessage, n.recoverable)
-                val sum = state.buildSummary(n.turnId, TurnStatus.FAILED, "", null, n.errorCode to n.errorMessage)
-                state.recordTerminal(n.turnId, n.cursorSeq, ev, sum, listener, ::advanceCursor)
-            }
-        },
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.TURN_COMPLETED).collect { n ->
-                if (n.sessionId != state.sid) return@collect
-                val ev = TuiTraceEvent.TurnFinished(n.status, n.finalResponse)
-                val sum = state.buildSummary(n.turnId, n.status, n.finalResponse, n.usage, state.lastError.get())
-                state.recordTerminal(n.turnId, n.cursorSeq, ev, sum, listener, ::advanceCursor)
-            }
-        },
-    )
 
     private suspend fun resyncSessionToHead(sid: String): SessionReadResult {
         var cursor = if (sid == focusedSessionId) lastCursorSeq else 0L
@@ -366,22 +351,9 @@ class TuiClientSession(
         }
         val read = runCatching { resyncSessionToHead(targetId) }.getOrNull() ?: return@withLock
         if (active != null) {
-            applyResyncedTurnItems(active.first, active.second, read.items)
+            applyResyncedTurnItems(active.first, active.second, read.items, lastCursorSeq, ::advanceCursor)
         } else {
             resyncHandler?.invoke(read, notice.reason)
-        }
-    }
-
-    private fun applyResyncedTurnItems(state: TurnCollectState, listener: TuiTurnListener, items: List<SessionItemDto>) {
-        for (item in items) {
-            if (item.kind == "tool_call") state.seenToolIds += item.itemId
-            val term = decodeResyncedTerminal(item, lastCursorSeq)
-            if (term != null) {
-                val sum = state.buildSummary(term.turnId, term.status, term.finalResponse, null, term.error)
-                state.recordTerminal(term.turnId, term.seq, term.event, sum, listener, ::advanceCursor)
-            } else {
-                emitSessionItemCompleted(item, listener)
-            }
         }
     }
 

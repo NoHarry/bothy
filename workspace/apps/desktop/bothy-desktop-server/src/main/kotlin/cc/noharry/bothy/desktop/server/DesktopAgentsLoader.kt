@@ -1,5 +1,7 @@
 package cc.noharry.bothy.desktop.server
 
+import cc.noharry.agent.kit.subagent.*
+import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -106,5 +108,28 @@ internal object DesktopAgentsLoader {
             out.append(text, i, i + len); used += b; i += len
         }
         return out.toString().trimEnd() + suffix
+    }
+
+    private val PROFILE_NAME_REGEX = Regex("^[a-z0-9][a-z0-9_-]{0,31}$")
+
+    fun loadMarkdownProfilePair(bothyHome: Path, pathGuard: WorkspacePathGuard, profileName: String): Pair<String?, String?> {
+        val safe = profileName.trim().lowercase().takeIf(PROFILE_NAME_REGEX::matches) ?: return null to null
+        val userDir = bothyHome.resolve("agents").normalize()
+        val userMd = if (Files.isDirectory(userDir)) runCatching {
+            val dir = userDir.toRealPath().normalize(); val file = dir.resolve("$safe.md").normalize()
+            if (Files.isRegularFile(file) && file.toRealPath().normalize().startsWith(dir)) DesktopConfigLoader.readTextStripBom(file).trim().takeIf(String::isNotEmpty) else null
+        }.getOrNull() else null
+        val projectMd = pathGuard.readRegularFileTextOrNull(".bothy/agents/$safe.md")?.removePrefix("\uFEFF")?.trim()?.takeIf(String::isNotEmpty)
+        return userMd to projectMd
+    }
+
+    @OptIn(ExperimentalAgentRuntimeApi::class)
+    fun resolveAgentProfile(
+        bothyHome: Path, pathGuard: WorkspacePathGuard, basePreset: AgentPreset,
+        hostCeiling: AgentHostProfileCeiling, profileName: String = basePreset.name.lowercase(),
+    ): AgentProfilePolicy {
+        val named = loadMarkdownProfilePair(bothyHome, pathGuard, profileName)
+        val base = loadMarkdownProfilePair(bothyHome, pathGuard, basePreset.name.lowercase())
+        return AgentProfileLoader.resolveProfile(basePreset, named.first ?: base.first, named.second ?: base.second, hostCeiling)
     }
 }

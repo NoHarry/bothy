@@ -5,15 +5,21 @@ import cc.noharry.agent.appserver.protocol.ApprovalMode
 import cc.noharry.agent.appserver.protocol.ConfigSnapshotDto
 import cc.noharry.agent.appserver.protocol.InitializeResult
 import cc.noharry.agent.appserver.protocol.SandboxMode
+import cc.noharry.agent.appserver.protocol.ServerNotifications
 import cc.noharry.agent.appserver.protocol.SessionItemDto
 import cc.noharry.agent.appserver.protocol.TurnStatus
 import cc.noharry.agent.appserver.protocol.UsageDto
+import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.bothy.desktop.protocol.WorkspaceStatusResult
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -248,5 +254,65 @@ internal class TurnCollectState(val sid: String, val startedMs: Long) {
         if (code != null && msg != null) lastError.set(code to msg)
         listener.onEvent(entry.second)
         doneRef.complete(entry.third)
+    }
+}
+
+internal fun applyResyncedTurnItems(
+    state: TurnCollectState,
+    listener: TuiTurnListener,
+    items: List<SessionItemDto>,
+    fallbackSeq: Long,
+    advanceCursor: (Long) -> Unit,
+) {
+    for (item in items) {
+        if (item.kind == "tool_call") state.seenToolIds += item.itemId
+        val term = decodeResyncedTerminal(item, fallbackSeq)
+        if (term != null) {
+            val sum = state.buildSummary(term.turnId, term.status, term.finalResponse, null, term.error)
+            state.recordTerminal(term.turnId, term.seq, term.event, sum, listener, advanceCursor)
+        } else {
+            emitSessionItemCompleted(item, listener)
+        }
+    }
+}
+
+/** Lossless Channel A collector keeping [TuiSwarmState] synchronized with `board/updated` and `swarm/rosterChanged`. */
+internal class TuiSwarmWatcher(private val state: TuiSwarmState) {
+    private var watcherScope: CoroutineScope? = null
+    private var watcherCallback: (() -> Unit)? = null
+    private var boardJob: Job? = null
+    private var rosterJob: Job? = null
+
+    fun start(scope: CoroutineScope, client: AppClient, onUpdated: () -> Unit = {}) {
+        watcherScope = scope
+        watcherCallback = onUpdated
+        stopJobs()
+        boardJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.notificationsOf(ServerNotifications.BOARD_UPDATED).collect { notice ->
+                if (state.applyBoardUpdated(notice)) onUpdated()
+            }
+        }
+        rosterJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.notificationsOf(ServerNotifications.SWARM_ROSTER_CHANGED).collect { notice ->
+                if (state.applyRosterChanged(notice)) onUpdated()
+            }
+        }
+    }
+
+    fun rebind(client: AppClient) {
+        val sc = watcherScope ?: return
+        val cb = watcherCallback ?: return
+        start(sc, client, cb)
+    }
+
+    fun stop() {
+        stopJobs()
+        watcherScope = null
+        watcherCallback = null
+    }
+
+    private fun stopJobs() {
+        boardJob?.cancel(); boardJob = null
+        rosterJob?.cancel(); rosterJob = null
     }
 }

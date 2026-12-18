@@ -33,12 +33,13 @@ internal class FullScreenTuiApp(
     private val requestedPolicy: ApprovalMode? = null,
 ) {
     private val theme = TuiTheme(ansi = true)
-    private val model = FullScreenTuiModel(theme, session.redactor, endpointLabel)
+    private val model = FullScreenTuiModel(theme, session.redactor, endpointLabel, session.swarmState)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val actions = Channel<UiAction>(Channel.UNLIMITED)
     private val running = AtomicBoolean(true)
     private val activeTurnIdRef = AtomicReference<String?>(null)
     private val flows = FullScreenTuiFlows(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
+    private val swarmFlows = FullScreenSwarmFlows(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
 
     private var lastRows: List<String> = emptyList()
     private var lastWidth: Int = 0
@@ -86,6 +87,7 @@ internal class FullScreenTuiApp(
         } finally {
             running.set(false)
             session.stopResyncWatcher()
+            session.stopSwarmWatcher()
             tickerJob.cancel()
             scope.cancel()
             keyReaderThread.interrupt()
@@ -114,6 +116,9 @@ internal class FullScreenTuiApp(
         }
         session.startResyncWatcher(scope) { read, reason ->
             actions.trySend(UiAction.RunUi { model.applyResyncItems(read.items, reason) })
+        }
+        session.startSwarmWatcher(scope) {
+            actions.trySend(UiAction.RunUi { if (model.swarmPanelOpen) model.scrollToBottom() })
         }
     }
 
@@ -201,7 +206,11 @@ internal class FullScreenTuiApp(
                 model.appendNotice("Press Ctrl+C again (or type /exit) to quit.", NoticeKind.INFO)
             }
             TuiKeyEvent.CtrlD -> return model.inputText.isNotEmpty()
-            TuiKeyEvent.Escape -> if (model.inputText.isNotEmpty()) model.clearInput() else model.scrollToBottom()
+            TuiKeyEvent.Escape -> when {
+                model.inputText.isNotEmpty() -> model.clearInput()
+                model.swarmPanelOpen -> { model.swarmPanelOpen = false; model.scrollToBottom() }
+                else -> model.scrollToBottom()
+            }
             TuiKeyEvent.Enter -> {
                 val text = model.inputText.trim(); model.clearInput()
                 if (text.isNotEmpty()) { model.recordHistory(text); return dispatchInput(text) }
@@ -311,6 +320,8 @@ internal class FullScreenTuiApp(
             "/endpoint", "/api", "/protocol" -> { flows.openEndpointFlow(arg); true }
             "/config" -> { flows.handleConfigCommand(arg); true }
             "/status" -> { flows.handleStatusCommand(); true }
+            "/swarm" -> { swarmFlows.handleSwarmCommand(arg); true }
+            "/worktrees", "/worktree" -> { swarmFlows.handleWorktreeCommand(cmd, arg); true }
             "/new" -> { flows.launchNewSession(); true }
             "/sessions" -> { flows.launchListSessions(); true }
             "/resume" -> { flows.openResumeFlow(arg); true }
