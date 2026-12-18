@@ -5,9 +5,6 @@ import android.util.Base64
 import cc.noharry.agent.appserver.protocol.GeneratedImageResult
 import cc.noharry.agent.appserver.protocol.ImageModelConfig
 import cc.noharry.agent.appserver.protocol.view.GENERATED_IMAGES_DIR
-import cc.noharry.agent.appserver.runtime.imageExtension
-import cc.noharry.agent.appserver.runtime.screenFileName
-import cc.noharry.agent.appserver.runtime.sessionPicturesDir
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException

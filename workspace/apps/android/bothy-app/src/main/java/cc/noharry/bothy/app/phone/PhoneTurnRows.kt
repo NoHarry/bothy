@@ -60,13 +60,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cc.noharry.agent.appserver.protocol.ConfirmationStatus
-import cc.noharry.agent.appserver.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ConfirmationStatus
+import cc.noharry.bothy.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.Plan
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.USER_TURN_LABEL
-import cc.noharry.agent.appserver.protocol.USER_STEERING_LABEL
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.USER_TURN_LABEL
+import cc.noharry.bothy.protocol.USER_STEERING_LABEL
 import cc.noharry.bothy.protocol.view.PickableReply
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
@@ -208,7 +208,7 @@ private fun ApprovalCard(row: PhoneRow.Approval, actions: ConsoleActions) {
 
 /** An approval already settled, as one line: how it went, and what it was for. */
 @Composable
-private fun ApprovalLine(item: ConversationItem.ConfirmationItem) {
+private fun ApprovalLine(item: ConversationItem.ApprovalItem) {
     val colors = ConsoleColors
     Row(verticalAlignment = Alignment.CenterVertically) {
         StatusDot(color = item.status.color(), modifier = Modifier.size(6.dp))

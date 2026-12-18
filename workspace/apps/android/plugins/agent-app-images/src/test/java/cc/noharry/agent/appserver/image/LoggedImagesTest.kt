@@ -1,14 +1,14 @@
 package cc.noharry.agent.appserver.image
 
 import android.app.Application
-import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
-import cc.noharry.agent.appserver.runtime.generatedImageBytes
-import cc.noharry.agent.appserver.server.*
+import cc.noharry.agent.appserver.protocol.view.GENERATED_IMAGES_DIR
 import java.io.File
-import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,38 +18,23 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], application = Application::class)
 class LoggedImagesTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
-    private var host: PluginHost? = null
 
-    @After fun stop() { host?.setEnabled("images", false); AppServerTesting.reset() }
-
-    @Test fun generatedBytesSurviveReopenWithoutAConversationFile() = runBlocking {
-        var facts = open()
-        val saved = saveLoggedImage(facts, "owner", "a small square", PNG)
-        assertEquals(1, saved.width); assertEquals(1, saved.height)
-        val hash = saved.reference.substringAfterLast('/').substringBefore('.')
-        assertTrue(hash.matches(Regex("[a-f0-9]{64}")))
-        assertFalse(File(app.filesDir, saved.reference).exists())
-        assertArrayEquals(PNG, generatedImageBytes(app, saved.reference))
-        host!!.setEnabled("images", false); AppServerTesting.reset()
-        facts = open()
-        assertArrayEquals(PNG, facts.readBlob("owner", hash))
-        assertArrayEquals(PNG, generatedImageBytes(app, saved.reference))
-        assertNull(facts.readBlob("other", hash))
-        val legacy = File(app.filesDir, "generated-images/old/img-a-bcde.png").also { it.parentFile!!.mkdirs(); it.writeBytes(PNG) }
-        assertArrayEquals(PNG, generatedImageBytes(app, "generated-images/old/${legacy.name}"))
+    @After
+    fun tearDown() {
+        deleteSessionPictures(app, null)
     }
 
-    private fun open(): PluginFacts {
-        lateinit var facts: PluginFacts
-        val plugin = object : AppServerPlugin {
-            override val id = "images"
-            override fun apply(ctx: PluginContext) { facts = ctx.facts }
-        }
-        host = PluginHost(app, listOf(plugin)); host!!.setEnabled("images", true); host!!.startAll()
-        return facts
-    }
-
-    private companion object {
-        val PNG = Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", Base64.DEFAULT)
+    @Test
+    fun readsAndDeletesSessionPicturesSafely() {
+        val dir = sessionPicturesDir(app, "s-img").apply { mkdirs() }
+        val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val file = File(dir, "img-1.png").apply { writeBytes(pngHeader) }
+        val ref = "$GENERATED_IMAGES_DIR/${dir.name}/${file.name}"
+        val read = readStoredPicture(app, ref)
+        assertNotNull(read.base64)
+        assertEquals("image/png", read.mediaType)
+        assertNull(readStoredPicture(app, "../etc/passwd").base64)
+        assertTrue(deleteSessionPictures(app, "s-img"))
+        assertNull(readStoredPicture(app, ref).base64)
     }
 }

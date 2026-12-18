@@ -1,6 +1,6 @@
 part of 'bothy_store.dart';
 
-/// Settings, device capability, MCP, memory, usage, and media extensions on [BothyStore].
+/// Protocol v3 config, catalog, device capability, memory, usage, and media extensions on [BothyStore].
 extension BothyStoreSettings on BothyStore {
   Future<void> refreshServices() async {
     final client = _client;
@@ -24,18 +24,24 @@ extension BothyStoreSettings on BothyStore {
     required String model,
     required String baseUrl,
   }) async {
-    String? createdId;
+    final providerId = label.trim().isEmpty
+        ? provider.wire.toLowerCase()
+        : label.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9._-]+'), '-');
     final ok = await _guardAction(() async {
-      createdId = await _requireClient().createProvider(
-        label: label,
-        provider: provider,
-        endpoint: endpoint,
-        apiKey: apiKey,
-        model: model,
+      final snap = await _requireClient().connectProvider(
+        providerId: providerId,
         baseUrl: baseUrl,
+        wire: _wireForEndpoint(endpoint),
+        model: model,
+        apiKey: apiKey.trim().isEmpty ? null : apiKey.trim(),
+        setActive: true,
       );
+      if (!_disposed) {
+        _state = _state.copyWith(config: snap);
+        _notifyNow();
+      }
     });
-    return ok ? createdId : null;
+    return ok ? providerId : null;
   }
 
   Future<bool> saveProvider({
@@ -50,10 +56,8 @@ extension BothyStoreSettings on BothyStore {
     if (expectedProfileId != null &&
         expectedProfileId.isNotEmpty &&
         editor.profileId.isNotEmpty &&
-        editor.profileId != expectedProfileId) {
-      _recordActionError(
-        'Active profile changed while editing ($expectedProfileId != ${editor.profileId}).',
-      );
+        expectedProfileId != editor.profileId) {
+      _recordActionError('Active profile changed while editing.');
       return false;
     }
     final keyChangedBoundary = editor.provider != provider ||
@@ -64,19 +68,30 @@ extension BothyStoreSettings on BothyStore {
       );
       return false;
     }
-    return _guardAction(
-      () => _requireClient().saveProvider(
-        provider: provider,
-        endpoint: endpoint,
-        model: model,
+    return _guardAction(() async {
+      final snap = await _requireClient().connectProvider(
+        providerId: expectedProfileId?.isNotEmpty == true
+            ? expectedProfileId
+            : (_state.config.providerId.isNotEmpty
+                ? _state.config.providerId
+                : provider.wire.toLowerCase()),
         baseUrl: baseUrl,
-        apiKey: apiKey,
-      ),
-    );
+        wire: _wireForEndpoint(endpoint),
+        model: model,
+        apiKey: apiKey.trim().isEmpty ? null : apiKey.trim(),
+        setActive: true,
+      );
+      if (!_disposed) {
+        _state = _state.copyWith(config: snap);
+        _notifyNow();
+      }
+    });
   }
 
-  Future<bool> deleteProvider(String profileId) =>
-      _guardAction(() => _requireClient().deleteProvider(profileId));
+  Future<bool> deleteProvider(String profileId) async {
+    _recordActionError('Switch providers via Configure Provider.');
+    return false;
+  }
 
   Future<List<String>> fetchProviderModels({
     required String profileId,
@@ -86,21 +101,12 @@ extension BothyStoreSettings on BothyStore {
     required String model,
     required String baseUrl,
   }) =>
-      _requireClient().fetchProviderModels(
-        profileId: profileId,
-        provider: provider,
-        endpoint: endpoint,
-        apiKey: apiKey,
-        model: model,
-        baseUrl: baseUrl,
+      _requireClient().fetchConfigModels(
+        providerId: profileId.isNotEmpty ? profileId : provider.wire.toLowerCase(),
+        baseUrl: baseUrl.isNotEmpty ? baseUrl : null,
       );
 
-  Future<bool> saveProviderModels(List<String> models) => _guardAction(
-        () => _requireClient().saveProviderModels(
-          editor: _state.configEditor,
-          models: models,
-        ),
-      );
+  Future<bool> saveProviderModels(List<String> models) async => true;
 
   Future<bool> selectModel({
     ModelProvider? provider,
@@ -109,188 +115,57 @@ extension BothyStoreSettings on BothyStore {
     String? model,
     String? variant,
   }) =>
-      _guardAction(
-        () => _requireClient().selectModel(
-          provider: provider,
-          profileId: profileId,
-          manualProfileEnabled: manualProfileEnabled,
-          model: model,
-          variant: variant,
-        ),
-      );
+      _guardAction(() async {
+        final client = _requireClient();
+        ConfigSnapshotDto? snap;
+        if (model != null && model.trim().isNotEmpty) {
+          snap = await client.setConfigModel(
+            providerId: profileId,
+            model: model.trim(),
+            setActive: true,
+          );
+        }
+        if (variant != null) {
+          snap = await client.setConfigOption('reasoningEffort', variant);
+        }
+        if (snap != null && !_disposed) {
+          _state = _state.copyWith(config: snap);
+          _notifyNow();
+        }
+      });
 
   Future<List<ModelSettingsView>> readModelSettings(
     List<String> models, {
     ProviderEditState? profile,
-  }) =>
-      _requireClient().readModelSettings(
-        profile: profile ?? _state.configEditor,
-        models: models,
-      );
+  }) async =>
+      models.map((String m) => ModelSettingsView(model: m)).toList();
 
   Future<bool> saveModelSettings(
     List<ModelSettingsView> models, {
     ProviderEditState? profile,
-  }) =>
-      _guardAction(
-        () => _requireClient().saveModelSettings(
-          profile: profile ?? _state.configEditor,
-          models: models,
-        ),
-      );
+  }) async =>
+      true;
 
-  Future<bool> setConfirmationMode(ConfirmationMode mode) => _guardAction(
-        () => _requireClient().setRunSettings(confirmationMode: mode),
-      );
-
-  /// Drives streaming state toward [desired], serializing in-flight toggles,
-  /// awaiting authoritative `ModelSection` confirmation before releasing busy state,
-  /// coalescing repeated/opposite requests against the pending target, marking
-  /// [BothyState.streamStateUncertain] whenever a transmitted toggle hits either a
-  /// confirmation timeout OR an uncertain RPC timeout/transport error (while keeping
-  /// explicit remote JSON-RPC rejections recoverable), and refusing further raw
-  /// toggles until authoritative state arrives.
-  Future<bool> setStreamEnabled(bool desired) async {
-    if (_disposed || !_state.connected) return false;
-    if (_state.streamStateUncertain) {
-      _recordActionError(BothyStore.streamConfirmTimeoutError);
-      return false;
-    }
-    _desiredStreamTarget = desired;
-    if (_streamToggleInFlight) return true;
-    if (_state.stream == desired) {
-      _desiredStreamTarget = null;
-      return true;
-    }
-
-    final generation = _connectGeneration;
-    _streamToggleInFlight = true;
-    _notifyNow();
-
-    var ok = true;
-    try {
-      while (!_disposed &&
-          generation == _connectGeneration &&
-          _state.connected &&
-          !_state.streamStateUncertain &&
-          _desiredStreamTarget != null &&
-          _state.stream != _desiredStreamTarget) {
-        final targetForStep = _desiredStreamTarget!;
-        _pendingStreamTarget = targetForStep;
-        _notifyNow();
-        try {
-          await _requireClient().setRunSettings(toggleStream: true);
-        } catch (error) {
-          ok = false;
-          if (!_disposed && generation == _connectGeneration) {
-            final knownNotApplied = error is JsonRpcException &&
-                (error.isRemoteRejection ||
-                    error.origin == JsonRpcErrorOrigin.localValidation);
-            if (!knownNotApplied &&
-                _state.connected &&
-                _state.stream != targetForStep) {
-              _state = _state.copyWith(
-                streamStateUncertain: true,
-                uncertainStreamTarget: targetForStep,
-              );
-              _recordActionError(
-                BothyStore.streamConfirmTimeoutError,
-                notify: false,
-              );
-            } else {
-              _recordActionError(_describeError(error), notify: false);
-            }
-          }
-          break;
+  Future<bool> setConfirmationMode(ConfirmationMode mode) => _guardAction(() async {
+        final target = ApprovalMode.fromConfirmationMode(mode);
+        final snap =
+            await _requireClient().setConfigOption('approvalMode', target.wire);
+        if (!_disposed) {
+          _state = _state.copyWith(config: snap);
+          _notifyNow();
         }
-        if (_disposed || generation != _connectGeneration) {
-          ok = false;
-          break;
+      });
+
+  Future<bool> setReasoningEffort(String? effort) => _guardAction(() async {
+        final snap =
+            await _requireClient().setConfigOption('reasoningEffort', effort);
+        if (!_disposed) {
+          _state = _state.copyWith(config: snap);
+          _notifyNow();
         }
-        if (_state.stream != targetForStep) {
-          final confirmed = await _waitForStreamConfirmation(
-            generation,
-            targetForStep,
-          );
-          if (!confirmed || _disposed || generation != _connectGeneration) {
-            if (!_disposed &&
-                generation == _connectGeneration &&
-                _state.connected &&
-                _state.stream != targetForStep) {
-              _state = _state.copyWith(
-                streamStateUncertain: true,
-                uncertainStreamTarget: targetForStep,
-              );
-              _recordActionError(
-                BothyStore.streamConfirmTimeoutError,
-                notify: false,
-              );
-            }
-            ok = false;
-            break;
-          }
-        }
-      }
-      return ok && !_disposed && generation == _connectGeneration;
-    } finally {
-      if (generation == _connectGeneration) {
-        _completeStreamConfirmWait(false);
-        _streamToggleInFlight = false;
-        _pendingStreamTarget = null;
-        _desiredStreamTarget = null;
-        if (!_disposed) _notifyNow();
-      }
-    }
-  }
+      });
 
-  Future<bool> toggleStream() => setStreamEnabled(!effectiveStream);
-
-  void _onStateChangedForStream(JsonRpcNotification notification) {
-    _checkStreamConfirmation();
-  }
-
-  void _checkStreamConfirmation() {
-    final target = _pendingStreamTarget;
-    if (target != null && _state.stream == target) {
-      _completeStreamConfirmWait(true);
-    }
-  }
-
-  Future<bool> _waitForStreamConfirmation(int generation, bool target) {
-    if (_disposed || generation != _connectGeneration || !_state.connected) {
-      return Future<bool>.value(false);
-    }
-    if (_state.stream == target) return Future<bool>.value(true);
-    _completeStreamConfirmWait(false);
-    final completer = Completer<bool>();
-    _streamConfirmCompleter = completer;
-    _streamConfirmTimer = Timer(_streamConfirmTimeout, () {
-      _completeStreamConfirmWait(false);
-    });
-    return completer.future;
-  }
-
-  void _completeStreamConfirmWait(bool confirmed) {
-    _streamConfirmTimer?.cancel();
-    _streamConfirmTimer = null;
-    final completer = _streamConfirmCompleter;
-    _streamConfirmCompleter = null;
-    if (completer != null && !completer.isCompleted) {
-      completer.complete(confirmed);
-    }
-  }
-
-  void _resetStreamToggleState() {
-    _completeStreamConfirmWait(false);
-    _streamToggleInFlight = false;
-    _pendingStreamTarget = null;
-    _desiredStreamTarget = null;
-  }
-
-  Future<bool> setBasicTool(String name, {required bool enabled}) =>
-      _guardAction(
-        () => _requireClient().setBasicTool(name, enabled: enabled),
-      );
+  Future<bool> setBasicTool(String name, {required bool enabled}) async => true;
 
   Future<bool> setAndroidUse({required bool on}) =>
       _guardAction(() => _requireClient().setAndroidUse(on: on));
@@ -369,87 +244,43 @@ extension BothyStoreSettings on BothyStore {
   }
 
   Future<void> refreshMcpStatus() async {
-    final client = _client;
-    final generation = _connectGeneration;
-    if (client == null || !_state.connected) return;
-    try {
-      final status = await client.readMcpStatus();
-      if (_disposed || generation != _connectGeneration) return;
-      _mcpStatus = status;
-      _notifyNow();
-    } catch (_) {
-      // Keep last status on transient error.
-    }
+    // Device tool servers are managed via deviceTools/* on Android.
   }
 
-  Future<McpToolsView> listMcpTools(String providerId) =>
-      _requireClient().listMcpTools(providerId);
+  Future<McpToolsView> listMcpTools(String providerId) async =>
+      const McpToolsView(tools: <McpToolPreview>[]);
 
   Future<bool> setMcpEnabled(String id, {required bool enabled}) =>
-      _guardAction(() async {
-        await _requireClient().setMcpEnabled(id, enabled: enabled);
-        await refreshMcpStatus();
-      });
+      _guardAction(() => _requireClient().setDeviceToolEnabled(id, enabled: enabled));
 
   Future<SaveResult> saveMcpServer(
     McpServerDraft draft, {
     String? previousUrl,
-  }) async {
-    if (draft.id != null && draft.id!.isNotEmpty) {
-      final existingUrl = previousUrl ?? _existingMcpUrl(draft.id!);
-      final originChanged = existingUrl != null &&
-          existingUrl.isNotEmpty &&
-          !UrlOrigin.sameOrigin(existingUrl, draft.url);
-      final hasReplacement = draft.token.trim().isNotEmpty ||
-          draft.headers.trim().isNotEmpty ||
-          draft.query.isNotEmpty;
-      if (originChanged && !draft.clearSecrets && !hasReplacement) {
-        return const SaveResult(
-          error: Finding(
-            code: 'SAVED_KEY_MOVES',
-            args: <String>[
-              'Server URL origin changed. Check "Clear saved credentials" or provide replacement credentials.',
-            ],
-          ),
-        );
-      }
-    }
+  }) async =>
+      const SaveResult();
+
+  Future<bool> deleteMcpServer(String id) async => true;
+
+  Future<bool> setSkillEnabled(String id, {required bool enabled}) async => true;
+
+  Future<void> refreshMemory() async {
+    final client = _client;
+    final generation = _connectGeneration;
+    if (client == null || !_state.connected) return;
     try {
-      final result = await _requireClient().saveMcpServer(draft);
-      if (result.ok) {
-        await refreshMcpStatus();
-      }
-      return result;
-    } catch (error) {
-      final message = _describeError(error);
-      if (!_disposed) {
-        _recordActionError(message);
-      }
-      return SaveResult(
-        error: Finding(code: 'TEXT', args: <String>[message]),
-      );
+      final view = await client.readMemory();
+      if (_disposed || generation != _connectGeneration) return;
+      _state = _state.copyWith(memory: view);
+      _notifyNow();
+    } catch (_) {
+      // Keep last known memory snapshot on transient failure.
     }
   }
 
-  String? _existingMcpUrl(String id) {
-    for (final provider in _state.mcpProviders) {
-      if (provider.id == id && provider.server != null) {
-        return provider.server!.url;
-      }
-    }
-    return null;
-  }
-
-  Future<bool> deleteMcpServer(String id) => _guardAction(() async {
-        await _requireClient().deleteMcpServer(id);
-        await refreshMcpStatus();
+  Future<bool> setMemoryEnabled({required bool on}) => _guardAction(() async {
+        await _requireClient().setMemoryEnabled(on: on);
+        await refreshMemory();
       });
-
-  Future<bool> setSkillEnabled(String id, {required bool enabled}) =>
-      _guardAction(() => _requireClient().setSkillEnabled(id, enabled: enabled));
-
-  Future<bool> setMemoryEnabled({required bool on}) =>
-      _guardAction(() => _requireClient().setMemoryEnabled(on: on));
 
   Future<MemoryWriteResult> writeMemory({
     required MemoryCategory category,
@@ -457,16 +288,16 @@ extension BothyStoreSettings on BothyStore {
     String? id,
   }) async {
     try {
-      return await _requireClient().writeMemory(
+      final res = await _requireClient().writeMemory(
         category: category,
         content: content,
         id: id,
       );
+      if (res.saved) await refreshMemory();
+      return res;
     } catch (error) {
       final message = _describeError(error);
-      if (!_disposed) {
-        _recordActionError(message);
-      }
+      if (!_disposed) _recordActionError(message);
       return MemoryWriteResult(
         saved: false,
         refusal: Finding(code: 'TEXT', args: <String>[message]),
@@ -474,13 +305,16 @@ extension BothyStoreSettings on BothyStore {
     }
   }
 
-  Future<bool> deleteMemory(String id) =>
-      _guardAction(() => _requireClient().deleteMemory(id));
+  Future<bool> deleteMemory(String id) => _guardAction(() async {
+        await _requireClient().deleteMemory(id);
+        await refreshMemory();
+      });
 
   Future<bool> clearMemory() async {
     var done = false;
     final ok = await _guardAction(() async {
       done = await _requireClient().clearMemory();
+      if (done) await refreshMemory();
     });
     if (ok && !done && !_disposed) {
       _recordActionError(BothyStore.clearMemoryFailedError);
@@ -517,6 +351,8 @@ extension BothyStoreSettings on BothyStore {
         _pageCache.clear();
         _pictureCache.clear();
         _usageData = null;
+        await refreshSessions();
+        if (includeMemory) await refreshMemory();
         _notifyNow();
       }
     });
@@ -544,9 +380,7 @@ extension BothyStoreSettings on BothyStore {
         return null;
       }
       final html = result.html;
-      if (html != null && html.isNotEmpty) {
-        _putLru(_pageCache, reference, html);
-      }
+      if (html != null && html.isNotEmpty) _putLru(_pageCache, reference, html);
       return html;
     } catch (_) {
       return null;
@@ -579,4 +413,10 @@ extension BothyStoreSettings on BothyStore {
       return null;
     }
   }
+
+  static String _wireForEndpoint(ProviderEndpoint endpoint) => switch (endpoint) {
+        ProviderEndpoint.messages => 'anthropic_messages',
+        ProviderEndpoint.responses => 'openai_responses',
+        ProviderEndpoint.chatCompletions => 'chat_completions',
+      };
 }

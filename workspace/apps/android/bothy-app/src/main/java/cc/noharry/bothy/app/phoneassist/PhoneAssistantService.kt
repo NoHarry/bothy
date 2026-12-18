@@ -14,17 +14,11 @@ import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
 import cc.noharry.agent.appserver.protocol.ApprovalDecision
-import cc.noharry.agent.appserver.protocol.ApprovalRespondParams
-import cc.noharry.agent.appserver.protocol.ClientRequests
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
 import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.OverlayCommand
 import cc.noharry.agent.appserver.protocol.RunSettingsParams
 import cc.noharry.agent.appserver.protocol.SettingsRequests
-import cc.noharry.agent.appserver.protocol.TurnSteerParams
-import cc.noharry.agent.appserver.protocol.TurnInterruptParams
-import cc.noharry.agent.appserver.protocol.TurnStartParams
-import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.AppLanguages
 import cc.noharry.bothy.app.console.ConsoleActivity
@@ -38,6 +32,7 @@ import cc.noharry.bothy.app.overlay.OverlayVoice
 import cc.noharry.bothy.app.overlay.followSubagents
 import cc.noharry.bothy.app.overlay.overlayAnnounces
 import cc.noharry.bothy.app.overlay.startOverlayForeground
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.protocol.VoiceRequests
 import cc.noharry.bothy.protocol.WakeOrigin
 import cc.noharry.bothy.protocol.view.OverlayPhase
@@ -120,7 +115,7 @@ class PhoneAssistantService : Service() {
             if (::voice.isInitialized) voice.promoteForA2a() else startOverlayForeground()
         }
         if (intent?.action == ACTION_OPEN_SHEET && ::sheet.isInitialized) openSheet()
-        if (intent?.action == ACTION_STOP_TASK) OverlayConnection.send(ClientRequests.TURN_INTERRUPT, TurnInterruptParams())
+        if (intent?.action == ACTION_STOP_TASK) OverlayConnection.interruptTurn()
         if (intent?.action == ACTION_WAKE && ::voice.isInitialized) voice.wake(WakeOrigin.LONG_PRESS)
         return START_NOT_STICKY
     }
@@ -141,7 +136,7 @@ class PhoneAssistantService : Service() {
         super.onDestroy()
     }
 
-    private fun stateChanged(state: ServerState) {
+    private fun stateChanged(state: BothyState) {
         val hud = state.overlayHud(System.currentTimeMillis(), DisplaySettings.showThinking.value)
         model.state = state
         model.hud = hud
@@ -235,21 +230,21 @@ class PhoneAssistantService : Service() {
         fold = ::fold,
         close = ::close,
         send = { text -> start(text) },
-        steer = { text -> OverlayConnection.send(ClientRequests.TURN_STEER, TurnSteerParams(text)); model.typing = false },
+        steer = { text -> OverlayConnection.steerTurn(text); model.typing = false },
         interruptWith = { text ->
             model.typing = false
-            OverlayConnection.send(ClientRequests.TURN_INTERRUPT, TurnInterruptParams()) { start(text) }
+            OverlayConnection.interruptTurn { start(text) }
         },
-        stop = { OverlayConnection.send(ClientRequests.TURN_INTERRUPT, TurnInterruptParams()) },
+        stop = { OverlayConnection.interruptTurn() },
         stopListening = { OverlayConnection.send(VoiceRequests.STOP, Empty) },
         talk = { if (!voice.tap { typing(true) }) typing(true) },
         type = ::typing,
         reply = ::start,
-        approve = { id -> OverlayConnection.send(ClientRequests.APPROVAL_RESPOND, ApprovalRespondParams(id, ApprovalDecision.APPROVE)) },
-        deny = { id -> OverlayConnection.send(ClientRequests.APPROVAL_RESPOND, ApprovalRespondParams(id, ApprovalDecision.DENY)) },
+        approve = { id -> OverlayConnection.respondApproval(id, ApprovalDecision.APPROVE_ONCE) },
+        deny = { id -> OverlayConnection.respondApproval(id, ApprovalDecision.DENY) },
         allowSession = { id ->
             OverlayConnection.send(SettingsRequests.RUN_SET, RunSettingsParams(confirmationMode = ConfirmationMode.ALLOW_ALL_SESSION))
-            OverlayConnection.send(ClientRequests.APPROVAL_RESPOND, ApprovalRespondParams(id, ApprovalDecision.APPROVE))
+            OverlayConnection.respondApproval(id, ApprovalDecision.APPROVE_SESSION)
         },
         openApp = ::openApp,
         copy = ::copy,
@@ -261,7 +256,7 @@ class PhoneAssistantService : Service() {
         model.typing = false
         model.fresh = false
         sheet.focusable(false)
-        OverlayConnection.send(ClientRequests.TURN_START, TurnStartParams(text))
+        OverlayConnection.startTurn(text)
     }
 
     private fun typing(on: Boolean) {

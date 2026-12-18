@@ -1,6 +1,13 @@
 package cc.noharry.bothy.server.evidence
 
-import cc.noharry.agent.appserver.runtime.AnswerProblems
+internal data class AnswerProblems(
+    val failures: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+) {
+    companion object {
+        val NONE = AnswerProblems()
+    }
+}
 
 /** Whether [request] asks the car or the music to do something (navigate, park, play, cool down): a run must act. */
 internal fun requiresCarAction(request: String): Boolean {

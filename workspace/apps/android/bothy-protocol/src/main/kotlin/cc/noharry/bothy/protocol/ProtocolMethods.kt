@@ -14,6 +14,7 @@ import cc.noharry.agent.appserver.protocol.serverRequest
  */
 object ProtocolMethods {
     val all: List<ProtocolMethod> = AppServerMethods.all + listOf(
+        request(BothyStateRequests.READ),
         request(ToolSearchRequests.SET),
         request(CheckRequests.RUN),
         request(ConnectorRequests.LIST),
@@ -63,6 +64,7 @@ object ProtocolMethods {
         request(VoiceSettingsRequests.DELETE_KEY),
         request(VoiceSettingsRequests.SET_WAKE_LEVEL),
         request(VoiceSettingsRequests.PREVIEW),
+        serverNotification(BothyStateNotifications.DOMAIN_CHANGED),
         serverNotification(VoiceNotifications.DISMISSED),
         serverRequest(BothyPresentationRequests.PREVIEW_MASCOT),
     )

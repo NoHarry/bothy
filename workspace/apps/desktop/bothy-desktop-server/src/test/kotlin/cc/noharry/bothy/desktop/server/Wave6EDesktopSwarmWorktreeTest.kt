@@ -161,7 +161,10 @@ class Wave6EDesktopSwarmWorktreeTest {
     }
 
     private fun git(dir: Path, vararg args: String) {
-        val proc = ProcessBuilder(listOf("git") + args).directory(dir.toFile()).redirectErrorStream(true).start()
+        val pb = ProcessBuilder(listOf("git") + args).directory(dir.toFile()).redirectErrorStream(true)
+        listOf("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
+            .forEach(pb.environment()::remove)
+        val proc = pb.start()
         val out = proc.inputStream.bufferedReader().readText()
         assertEquals("git ${args.joinToString(" ")} failed: $out", 0, proc.waitFor())
     }

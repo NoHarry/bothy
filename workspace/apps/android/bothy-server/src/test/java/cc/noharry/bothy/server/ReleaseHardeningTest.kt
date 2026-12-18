@@ -36,10 +36,12 @@ class ReleaseHardeningTest {
     fun releaseSmokeActivityReferencesRuntimeApi() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         val activity = File("src/main/java/cc/noharry/bothy/server/AgentRuntimeSmokeActivity.java").readText()
+        val smoke = File("src/main/java/cc/noharry/bothy/server/AgentRuntimeSmoke.kt").readText()
 
         assertTrue(manifest.contains("AgentRuntimeSmokeActivity"))
-        assertTrue(activity.contains("AgentRuntimeBuilder.create().model(new FixtureModelClient()).build()"))
-        assertTrue(activity.contains("runtime.resumeThread("))
+        assertTrue(activity.contains("AgentRuntimeSmoke.runSmoke()"))
+        assertTrue(smoke.contains("DefaultAgentRuntime("))
+        assertTrue(smoke.contains("runtime.createSession("))
     }
 
     @Test

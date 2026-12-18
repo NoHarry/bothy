@@ -4,8 +4,6 @@ import android.util.Log
 import cc.noharry.agent.a2a.server.A2aServer
 import cc.noharry.agent.a2a.server.A2aServerConfig
 import cc.noharry.agent.a2a.server.A2aAuthorizer
-import cc.noharry.agent.appserver.runtime.modelText
-import cc.noharry.agent.appserver.server.OutsideTurns
 import cc.noharry.agent.a2a.server.A2aServerMessages
 
 /**
@@ -17,7 +15,7 @@ internal object A2aServerManager {
     private var handler: AppA2aRequestHandler? = null
 
     @Synchronized
-    fun start(context: Context, host: A2aHost, turns: OutsideTurns) {
+    fun start(context: Context, host: A2aHost, turns: A2aOutsideTurnRunner) {
         if (server != null) return
         val requests = AppA2aRequestHandler(context, host, turns)
         var candidate: A2aServer? = null

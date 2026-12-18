@@ -9,7 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.appserver.protocol.SessionSummary
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleTheme
 import cc.noharry.bothy.app.frontend.LocalServer
@@ -33,7 +33,7 @@ class SessionsLoadingUiTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
     private val loading = app.getString(R.string.sessions_loading)
 
-    private fun show(initial: ServerState): (ServerState) -> Unit {
+    private fun show(initial: BothyState): (BothyState) -> Unit {
         var state by mutableStateOf(initial)
         compose.setContent {
             ConsoleTheme {
@@ -48,17 +48,17 @@ class SessionsLoadingUiTest {
     @Test
     fun aListStillFillingSaysSoUntilItIsRead() {
         val newest = SessionSummary("s1", "the newest", System.currentTimeMillis(), 1, "")
-        val update = show(ServerState(connected = true, sessions = listOf(newest), sessionsLoading = true))
+        val update = show(BothyState(connected = true, sessions = listOf(newest), sessionsLoading = true))
         compose.onNodeWithText("the newest").assertExists()
         compose.onNodeWithText(loading).assertExists()
-        update(ServerState(connected = true, sessions = listOf(newest), sessionsLoading = false))
+        update(BothyState(connected = true, sessions = listOf(newest), sessionsLoading = false))
         compose.waitForIdle()
         compose.onNodeWithText(loading).assertDoesNotExist()
     }
 
     @Test
     fun anEmptyListStillFillingIsNotShownAsEmpty() {
-        show(ServerState(connected = true, sessionsLoading = true))
+        show(BothyState(connected = true, sessionsLoading = true))
         compose.onNodeWithText(loading).assertExists()
         compose.onNodeWithText(app.getString(R.string.phone_drawer_empty)).assertDoesNotExist()
     }

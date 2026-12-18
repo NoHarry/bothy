@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// A small client for Bothy's protocol, for a PC next to the device:
+// A small client for Bothy's Protocol v3 (KMP Runtime 1.0), for a PC next to the device:
 //
 //   adb forward tcp:8791 localabstract:bothy
-//   node bothy.mjs state                 the threads, the current one and how the run stands
+//   node bothy.mjs state                 sessions, config, and current server state
 //   node bothy.mjs say 去世界之窗         one turn, its items as they come, until it ends
 //   node bothy.mjs watch                 every notification until Ctrl-C
-//   ... --thread ID                      say or watch in thread ID beside the current one, which stays current
-//   node bothy.mjs call thread/list '{}' any request, its answer as JSON
+//   ... --session ID                     say or watch in session ID
+//   node bothy.mjs call session/list '{}' any request, its answer as JSON
 //   node bothy.mjs call                  the requests there are, from the protocol's schema
 //
 // --port N picks another forwarded port; --approve answers the server's approval requests at the prompt.
@@ -74,40 +74,44 @@ export class BothyConnection {
   }
 }
 
-/** Connects and shakes hands; resolves to the connection and the server's snapshot. */
+/** Connects and shakes hands over Protocol v3; resolves to the connection and InitializeResult. */
 export async function connect({ port = 8791, host = "127.0.0.1", approvals = false, ...handlers } = {}) {
   const socket = net.createConnection({ port, host });
   await new Promise((resolve, reject) => socket.once("connect", resolve).once("error", reject));
   const connection = new BothyConnection(socket, handlers);
   const result = await connection.request("initialize", {
-    clientInfo: { name: "bothy-cli", version: "1" },
-    capabilities: { approvals },
+    clientName: "bothy-cli",
+    clientVersion: "1.0.0",
+    ceiling: { interactive: approvals, maxApprovalMode: "APPROVE_ALL", allowShell: true, allowFileEdit: true, minSandboxMode: "OFF" },
+    capabilities: approvals ? ["approvals"] : [],
   });
   connection.notify("initialized");
   return { connection, result };
 }
 
-/** What `state` prints: a few lines about the snapshot. */
-export function describeSnapshot({ serverInfo, protocolVersion, snapshot }) {
-  const sections = Object.fromEntries(snapshot.sections.map((section) => [section.type, section]));
-  const run = sections.run ?? {};
-  const model = sections.model ?? {};
-  const active = snapshot.threads.find((thread) => thread.sessionId === snapshot.activeThreadId);
+/** What `state` prints: summary of InitializeResult, ConfigSnapshotDto, and SessionPageDto. */
+export function describeState({ init, config, sessions }) {
+  const items = sessions?.items ?? [];
+  const latest = items[0];
+  const effort = config?.reasoningEffort ? ` · effort ${config.reasoningEffort}` : "";
   return [
-    `${serverInfo.name} ${serverInfo.version} · protocol ${protocolVersion}`,
-    `threads: ${snapshot.threads.length} · current: ${active?.title ?? snapshot.activeThreadId} (${snapshot.thread.items.length} items)`,
-    `run: ${run.isRunning ? `running · ${run.activity ?? ""}${run.tool ? ` ${run.tool}` : ""}` : "idle"}${run.runtimeStatus ? ` · ${run.runtimeStatus}` : ""}`,
-    `model: ${model.providerLabel ?? ""} ${model.configEditor?.model ?? ""}`.trim(),
+    `${init.serverName} ${init.serverVersion ?? ""} · protocol ${init.protocolVersion}`.trim(),
+    `sessions: ${items.length}${latest ? ` · latest: ${latest.title ?? latest.sessionId} (${latest.status})` : ""}`,
+    `policy: approval=${config?.approvalMode ?? init.approvalMode} · sandbox=${config?.sandboxMode ?? init.sandboxMode}${effort}`,
+    `model: ${config?.providerId ?? ""} ${config?.model ?? ""}`.trim(),
   ];
 }
 
-/** One line for an item as it starts or changes, or null for those not worth a line. */
+/** One line for a Protocol v3 SessionItemDto as it starts or changes, or null for quiet items. */
 export function describeItem(item) {
-  switch (item.type) {
-    case "userMessage": return `> ${item.fullText}`;
-    case "message": return item.role === "ASSISTANT" ? `< ${item.content}` : item.role === "ERROR" ? `! ${item.content}` : null;
-    case "toolCall": return `  [${item.status.toLowerCase()}] ${item.toolName}`;
-    case "approval": return `  ? approval ${item.pendingId} (${item.status.toLowerCase()})`;
+  const kind = (item.kind ?? "").toLowerCase();
+  switch (kind) {
+    case "user_message": return `> ${item.text ?? ""}`;
+    case "user_steer": return `>> ${item.text ?? ""}`;
+    case "agent_message": return `< ${item.text ?? ""}`;
+    case "turn_failed": return `! ${item.metadata?.errorMessage ?? item.text ?? item.errorCode ?? "failed"}`;
+    case "tool_call": return `  [${(item.status ?? "unknown").toLowerCase()}] ${item.tool ?? ""}`;
+    case "approval": return `  ? approval ${item.itemId} (${(item.status ?? "pending").toLowerCase()})`;
     default: return null;
   }
 }
@@ -119,48 +123,69 @@ async function ask(question) {
   return answer.trim().toLowerCase();
 }
 
-async function main(argv) {
+async function resolveSessionId(connection, explicitSessionId) {
+  if (explicitSessionId) return explicitSessionId;
+  const page = await connection.request("session/list", { limit: 1 });
+  if (page.items?.length) return page.items[0].sessionId;
+  const created = await connection.request("session/create", {});
+  return created.sessionId;
+}
+
+function parseCliArgs(argv) {
   const port = Number(argv.includes("--port") ? argv[argv.indexOf("--port") + 1] : 8791);
   const approve = argv.includes("--approve");
-  const thread = argv.includes("--thread") ? argv[argv.indexOf("--thread") + 1] : null;
-  const valued = new Set(["--port", "--thread"]);
+  const sessionArg = argv.includes("--session") ? argv[argv.indexOf("--session") + 1] : null;
+  const valued = new Set(["--port", "--session"]);
   const [command, ...rest] = argv.filter((arg, index) => !arg.startsWith("--") && !valued.has(argv[index - 1]));
-  const approvals = async (method, params) => {
-    if (method !== "approval/request") return null;
-    const yes = await ask(`approve ${params.toolName || params.domain} ${params.argumentsJson ?? ""}? [y/n] `);
-    return { decision: yes.startsWith("y") ? "approve" : "deny" };
-  };
+  return { port, approve, sessionArg, command, rest };
+}
+
+async function handleApprovalPrompt(method, params) {
+  if (method !== "approval/request") return null;
+  const yes = await ask(`approve ${params.tool || params.domain} ${params.argumentsJson ?? ""}? [y/n] `);
+  return { sessionId: params.sessionId, approvalId: params.approvalId, decision: yes.startsWith("y") ? "APPROVE_ONCE" : "DENY" };
+}
+
+async function main(argv) {
+  const { port, approve, sessionArg, command, rest } = parseCliArgs(argv);
+  let targetSessionId = sessionArg;
   let finished;
   const done = new Promise((resolve) => { finished = resolve; });
   const onNotification = (method, params) => {
     if (command === "watch") console.log(method, JSON.stringify(params));
-    if (command !== "say" || (thread && params.threadId && params.threadId !== thread)) return;
+    if (command !== "say" || (targetSessionId && params.sessionId && params.sessionId !== targetSessionId)) return;
     if (method === "item/started" || method === "item/updated") {
       const line = describeItem(params.item);
       if (line) console.log(line);
     }
-    if (method === "item/delta") process.stdout.write(params.delta);
-    if (method === "turn/completed") finished(params.result ? `${params.result.outcome} after ${(params.result.durationMs / 1000).toFixed(1)}s` : "done");
+    if (method === "item/delta") process.stdout.write(params.text ?? "");
+    if (method === "turn/completed") finished(params.status ?? "COMPLETED");
+    if (method === "turn/failed") finished(`FAILED (${params.errorCode ?? ""}): ${params.errorMessage ?? ""}`);
   };
   if (command === "call" && !rest[0]) {
     Object.keys(loadSchema().methods.clientRequests).forEach((method) => console.log(method));
     return;
   }
-  const { connection, result } = await connect({ port, approvals: approve, onNotification, onRequest: approvals });
+  const { connection, result: init } = await connect({ port, approvals: approve, onNotification, onRequest: handleApprovalPrompt });
   try {
     if (command === "state") {
-      describeSnapshot(result).forEach((line) => console.log(line));
+      const [config, sessions] = await Promise.all([
+        connection.request("config/get", {}),
+        connection.request("session/list", { limit: 20 }),
+      ]);
+      describeState({ init, config, sessions }).forEach((line) => console.log(line));
     } else if (command === "say") {
-      if (thread) await connection.request("thread/subscribe", { threadId: thread });
-      await connection.request("turn/start", thread ? { text: rest.join(" "), threadId: thread, focus: false } : { text: rest.join(" ") });
+      targetSessionId = await resolveSessionId(connection, sessionArg);
+      await connection.request("session/subscribe", { sessionId: targetSessionId, focus: true });
+      await connection.request("turn/start", { sessionId: targetSessionId, inputText: rest.join(" ") });
       console.log(`\n${await done}`);
     } else if (command === "call") {
       console.log(JSON.stringify(await connection.request(rest[0], JSON.parse(rest[1] ?? "{}")), null, 2));
     } else if (command === "watch") {
-      if (thread) await connection.request("thread/subscribe", { threadId: thread });
+      if (sessionArg) await connection.request("session/subscribe", { sessionId: sessionArg, focus: false });
       await new Promise(() => {});
     } else {
-      console.log("usage: bothy.mjs [--port N] [--approve] [--thread ID] state | say <text> | watch | call [<method> [json]]");
+      console.log("usage: bothy.mjs [--port N] [--approve] [--session ID] state | say <text> | watch | call [<method> [json]]");
     }
   } finally {
     connection.close();

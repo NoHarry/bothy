@@ -2,15 +2,12 @@
 
 package cc.noharry.bothy.server.model
 
-import cc.noharry.agent.appserver.session.SESSION_QUERY_INDEX_PATH
 import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
 import cc.noharry.agent.spi.model.ModelClient
 import cc.noharry.agent.spi.model.ModelEvent
 import cc.noharry.agent.spi.model.ModelMessage
 import cc.noharry.agent.spi.model.ModelRequest
-import cc.noharry.agent.runtime.RuntimeInspection.RUN_CONTEXT_HEADER
-import cc.noharry.agent.runtime.RuntimeInspection.DEFERRED_TOOLS_HEADER
 import cc.noharry.bothy.server.server.BothyPersona
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -163,6 +160,10 @@ private fun String.oneLineForFixture(): String =
         .replace(Regex("""\s+"""), " ")
         .trim()
         .take(FIXTURE_ECHO_CHARS)
+
+internal const val SESSION_QUERY_INDEX_PATH = "/session/index.json"
+private const val RUN_CONTEXT_HEADER = "[Runtime Context]"
+private const val DEFERRED_TOOLS_HEADER = "[Deferred Tools]"
 
 private fun latestUserText(messages: List<ModelMessage>): String =
     messages.lastOrNull { message ->

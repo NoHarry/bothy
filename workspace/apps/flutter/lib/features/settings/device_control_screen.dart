@@ -9,7 +9,7 @@ import '../../protocol/settings_models.dart';
 import '../../state/bothy_store.dart';
 import 'settings_action_feedback.dart';
 
-/// Android Device & Screen Control settings (`agent-android-use` + `agent-device-capabilities`).
+/// Android Device & Screen Control settings (`agent-kit` AndroidUsePlugin + `agent-device-capabilities`).
 class DeviceControlScreen extends StatefulWidget {
   const DeviceControlScreen({super.key, required this.store});
 

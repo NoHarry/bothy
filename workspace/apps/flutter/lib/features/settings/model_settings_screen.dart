@@ -11,7 +11,7 @@ import 'provider_editor_dialog.dart';
 import 'settings_action_feedback.dart';
 
 /// Models & Services settings: catalog quick-setup, custom providers,
-/// per-model context/vision settings, confirmation policy, and streaming toggle.
+/// per-model context/vision settings, confirmation policy, and reasoning effort.
 class ModelSettingsScreen extends StatefulWidget {
   const ModelSettingsScreen({super.key, required this.store});
 
@@ -211,48 +211,36 @@ class _ModelSettingsScreenState extends State<ModelSettingsScreen> {
                             : null,
                       ),
                     ],
-                    Divider(color: colors.borderSubtle),
-                    SwitchListTile(
-                      title: Text(strings.streamingReplyLabel),
-                      subtitle: state.streamStateUncertain
-                          ? Text(
-                              strings.streamStateUncertainSubtitle,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
-                                  ?.copyWith(color: colors.danger),
-                            )
-                          : null,
-                      value: widget.store.effectiveStream,
-                      onChanged: state.connected &&
-                              !widget.store.isStreamToggleInFlight &&
-                              !state.streamStateUncertain
-                          ? (bool next) => unawaited(
-                                runSettingsAction(
-                                  context,
-                                  widget.store,
-                                  () => widget.store.setStreamEnabled(next),
-                                  sentinelError:
-                                      BothyStore.streamConfirmTimeoutError,
-                                  localizedSentinelMessage:
-                                      strings.streamConfirmTimeoutError,
-                                ),
-                              )
-                          : null,
-                    ),
-                    if (state.streamStateUncertain)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: () => unawaited(widget.store.connect()),
-                            icon: const Icon(Icons.refresh_rounded, size: 16),
-                            label: Text(strings.refresh),
-                          ),
-                        ),
-                      ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              _SectionTitle(strings.reasoningEffortSection),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: const <String?>[null, 'low', 'medium', 'high', 'xhigh']
+                        .map(
+                          (String? effort) => ChoiceChip(
+                            label: Text(strings.reasoningEffortLabel(effort)),
+                            selected: state.reasoningEffort == effort,
+                            onSelected: state.connected
+                                ? (_) => unawaited(
+                                      runSettingsAction(
+                                        context,
+                                        widget.store,
+                                        () => widget.store
+                                            .setReasoningEffort(effort),
+                                      ),
+                                    )
+                                : null,
+                          ),
+                        )
+                        .toList(),
+                  ),
                 ),
               ),
               const SizedBox(height: 24),

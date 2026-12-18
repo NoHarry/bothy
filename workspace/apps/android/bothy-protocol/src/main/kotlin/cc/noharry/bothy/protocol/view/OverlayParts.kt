@@ -1,11 +1,6 @@
 package cc.noharry.bothy.protocol.view
 
-import cc.noharry.agent.appserver.protocol.isTurnStart
-import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.GeneratedPicture
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.view.CardLayout
 import cc.noharry.agent.appserver.protocol.view.Control
 import cc.noharry.agent.appserver.protocol.view.DisplayReply
@@ -14,6 +9,11 @@ import cc.noharry.agent.appserver.protocol.view.IMAGE_GENERATE_TOOL
 import cc.noharry.agent.appserver.protocol.view.Offer
 import cc.noharry.agent.appserver.protocol.view.WidgetCard
 import cc.noharry.agent.appserver.protocol.view.displayChoiceReply
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.isTurnStart
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -150,7 +150,7 @@ fun appPickableReply(messageId: Long, text: String, offer: Offer?): PickableRepl
  * A partial/blocked reply that asks for a pick shows FAIL yet is still answerable, so only a live or stopped run
  * closes it. Only this turn's reply counts: an older offer is never pending.
  */
-fun ServerState.pickableReply(): PickableReply? =
+fun BothyState.pickableReply(): PickableReply? =
     if (isRunning || overlayPhase() == OverlayPhase.STOP) {
         null
     } else {

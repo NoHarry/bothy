@@ -43,7 +43,7 @@ import cc.noharry.agent.appserver.protocol.PlanFiring
 import cc.noharry.agent.appserver.protocol.PlanTrigger
 import cc.noharry.agent.appserver.protocol.SubscriptionState
 import cc.noharry.agent.appserver.protocol.UtcOffset
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.nextDueMillis
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.BothyAlertDialog
@@ -68,7 +68,7 @@ import kotlinx.coroutines.delay
  * to pause or resume it, deletion, and what came due lately. Plans are made by talking to 小博 (`plan_manage`).
  */
 @Composable
-internal fun PlansLayout(state: ServerState, actions: ConsoleActions, tabs: (@Composable () -> Unit)?, modifier: Modifier) {
+internal fun PlansLayout(state: BothyState, actions: ConsoleActions, tabs: (@Composable () -> Unit)?, modifier: Modifier) {
     val context = LocalContext.current
     val plans = state.plans
     val history = state.planHistory

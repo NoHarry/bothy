@@ -84,14 +84,17 @@ internal class TuiTheme(val ansi: Boolean) {
 
         fun truncatePlain(raw: String, maxCols: Int): String {
             if (maxCols <= 0) return ""
-            if (displayWidth(raw) <= maxCols) return raw
+            val clean = if (raw.any { it.code < 0x20 || it.code == 0x7F }) {
+                raw.map { if (it.code < 0x20 || it.code == 0x7F) ' ' else it }.joinToString("")
+            } else raw
+            if (displayWidth(clean) <= maxCols) return clean
             if (maxCols <= 1) return "…"
             val sb = StringBuilder()
             var cols = 0
             var i = 0
-            while (i < raw.length) {
-                val cp = raw.codePointAt(i)
-                val cw = if (cp < 0x20 || cp == 0x7F) 0 else if (isWideCodePoint(cp)) 2 else 1
+            while (i < clean.length) {
+                val cp = clean.codePointAt(i)
+                val cw = if (isWideCodePoint(cp)) 2 else 1
                 if (cols + cw > maxCols - 1) break
                 sb.appendCodePoint(cp)
                 cols += cw

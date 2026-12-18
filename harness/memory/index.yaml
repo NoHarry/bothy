@@ -368,7 +368,7 @@ entries:
     title: "Bind background writes to owner lifetime and preserve rejected legacy input"
     type: procedural
     scope: project
-    status: active
+    status: deprecated
     confidence: high
     tags:
       - coroutine
@@ -376,6 +376,7 @@ entries:
       - storage
       - migration
     evidence:
-      - file: workspace/apps/android/plugins/agent-app-a2a/src/test/java/cc/noharry/agent/appserver/a2a/A2aJournalLifecycleTest.kt
-      - file: workspace/apps/android/plugins/agent-app-plans/src/test/java/cc/noharry/agent/appserver/plans/PlanLogRecoveryTest.kt
-    last_validated_at: "2026-11-18"
+      - doc: docs/design/log-as-source-migration.md
+      - file: workspace/apps/android/plugins/agent-app-a2a/src/main/java/cc/noharry/agent/appserver/a2a/A2aJournal.kt
+      - file: workspace/apps/android/plugins/agent-app-plans/src/main/java/cc/noharry/agent/appserver/plans/PlanLedger.kt
+    last_validated_at: "2026-12-18"

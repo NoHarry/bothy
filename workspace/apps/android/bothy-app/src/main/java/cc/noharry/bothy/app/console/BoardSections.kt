@@ -1,6 +1,6 @@
 package cc.noharry.bothy.app.console
 
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.pendingConfirmationActionIds
 
 /**
@@ -42,7 +42,7 @@ internal fun boardSections(): Set<BoardSection> =
     )
 
 /** Whether a section should render given live state (empty = hide). */
-internal fun ServerState.shouldShowBoardSection(section: BoardSection): Boolean =
+internal fun BothyState.shouldShowBoardSection(section: BoardSection): Boolean =
     when (section) {
         BoardSection.SESSION_STATUS -> true
         BoardSection.PLAN -> contextPanel.todo.isNotEmpty()

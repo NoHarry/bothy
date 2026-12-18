@@ -1,15 +1,15 @@
 package cc.noharry.bothy.app.console
-import cc.noharry.agent.appserver.protocol.isTurnStart
+import cc.noharry.bothy.protocol.isTurnStart
 import android.content.res.Resources
 import android.util.Log
 import cc.noharry.agent.appserver.protocol.ArtifactPreview
-import cc.noharry.agent.appserver.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.GeneratedPicture
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 import cc.noharry.agent.appserver.protocol.view.ShownPage
-import cc.noharry.agent.appserver.protocol.view.shownPage
-import cc.noharry.agent.appserver.protocol.view.toHtmlArtifactPreview
+import cc.noharry.bothy.protocol.shownPage
+import cc.noharry.bothy.protocol.toHtmlArtifactPreview
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.protocol.view.generatedPicture
 import kotlinx.serialization.json.Json
@@ -225,7 +225,7 @@ private fun ConversationItem.endsLiveThinkingStream(): Boolean =
         is ConversationItem.MessageItem ->
             role == TranscriptRole.ASSISTANT || role == TranscriptRole.ERROR
         is ConversationItem.ToolCallItem -> true
-        is ConversationItem.ConfirmationItem -> true
+        is ConversationItem.ApprovalItem -> true
         is ConversationItem.TurnHeader -> true
         is ConversationItem.RuntimePhaseItem -> false
     }
@@ -323,7 +323,7 @@ private fun ConversationItem.autoScrollKey(collapsed: Boolean): String =
         is ConversationItem.TurnHeader -> "$id:${preview.hashCode()}:${fullText.hashCode()}:$collapsed"
         is ConversationItem.MessageItem -> "$id:$role:${content.hashCode()}:$collapsed"
         is ConversationItem.RuntimePhaseItem -> "$id:${title.hashCode()}:${body.hashCode()}:$collapsed:$markdown"
-        is ConversationItem.ConfirmationItem -> "$id:$pendingId:$domain:$mode:$status:$resolvedAt"
+        is ConversationItem.ApprovalItem -> "$id:$pendingId:$domain:$mode:$status:$resolvedAt"
         is ConversationItem.ToolCallItem -> {
             "$id:$toolCallId:$toolName:$status:${argumentsJson?.hashCode()}:${resultJson?.hashCode()}:$finishedAt:$collapsed"
         }

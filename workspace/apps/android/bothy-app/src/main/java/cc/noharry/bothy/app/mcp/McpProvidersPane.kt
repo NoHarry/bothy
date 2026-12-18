@@ -51,7 +51,7 @@ import cc.noharry.agent.appserver.protocol.McpServerKind
 import cc.noharry.agent.appserver.protocol.McpStatusView
 import cc.noharry.agent.appserver.protocol.McpToolPreview
 import cc.noharry.agent.appserver.protocol.McpToolsView
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.text
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
@@ -74,7 +74,7 @@ import cc.noharry.bothy.app.words
  */
 @Composable
 internal fun McpProvidersPane(
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -115,7 +115,7 @@ internal fun McpProvidersPane(
 
 @Composable
 private fun McpProviderList(
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     onAdd: () -> Unit,
     onEdit: (String) -> Unit,

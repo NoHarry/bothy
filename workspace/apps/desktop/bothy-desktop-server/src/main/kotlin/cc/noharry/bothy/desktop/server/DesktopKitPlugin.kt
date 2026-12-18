@@ -38,7 +38,7 @@ internal class DesktopKitPlugin(
     private val store: SessionStore, private val workspaceRoot: Path, private val storageDir: Path,
     private val bothyHome: Path, private val pathGuard: WorkspacePathGuard,
     private val hostCeiling: AgentHostProfileCeiling, private val profileId: String,
-    private val budget: DesktopBudgetConfig, private val reasoningEffort: String?,
+    private val budget: DesktopBudgetConfig, private val reasoningEffortSupplier: () -> String?,
     private val mcpServerIds: List<String>, private val runtimeVersion: String,
     private val secretsSupplier: () -> Collection<String>,
     private val swarmToolProviderSupplier: () -> ToolProvider? = { null },
@@ -84,7 +84,7 @@ internal class DesktopKitPlugin(
         handler = ExtensionRpcHandler { _, _ ->
             ProtocolJson.encodeToJsonElement(
                 WorkspaceStatusResult.serializer(),
-                WorkspaceStatusResult(workspaceRoot.toAbsolutePath().toString(), profileId, storageDir.toAbsolutePath().toString(), runtimeVersion, mcpServerIds, reasoningEffort),
+                WorkspaceStatusResult(workspaceRoot.toAbsolutePath().toString(), profileId, storageDir.toAbsolutePath().toString(), runtimeVersion, mcpServerIds, reasoningEffortSupplier()),
             )
         },
     )

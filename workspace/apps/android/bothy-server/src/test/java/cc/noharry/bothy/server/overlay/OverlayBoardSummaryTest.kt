@@ -1,7 +1,6 @@
 package cc.noharry.bothy.server.overlay
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
 import cc.noharry.agent.appserver.protocol.ContextPanelState
-import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.CurrentRequest
 import cc.noharry.agent.appserver.protocol.GeneratedPicture
 import cc.noharry.agent.appserver.protocol.LessonEntry
@@ -17,14 +16,15 @@ import cc.noharry.agent.appserver.protocol.SessionTurn
 import cc.noharry.agent.appserver.protocol.SkillEntry
 import cc.noharry.agent.appserver.protocol.TodoEntry
 import cc.noharry.agent.appserver.protocol.TokenUsageState
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
 import cc.noharry.agent.appserver.protocol.view.CardItem
 import cc.noharry.agent.appserver.protocol.view.CardLayout
 import cc.noharry.agent.appserver.protocol.view.DisplayChoice
 import cc.noharry.agent.appserver.protocol.view.Offer
 import cc.noharry.agent.appserver.protocol.view.WidgetCard
-import cc.noharry.agent.appserver.session.UiState
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 import cc.noharry.bothy.protocol.view.OverlayBoardSection
 import cc.noharry.bothy.protocol.view.OverlayHud
 import cc.noharry.bothy.protocol.view.OverlayPhase
@@ -495,7 +495,7 @@ class OverlayBoardSummaryTest {
     private fun List<OverlayBoardSection>.section(title: String): OverlayBoardSection =
         first { it.title == title }
 
-    private fun populatedState(): UiState {
+    private fun populatedState(): BothyState {
         val summary = SessionSummary("session-1", "AC task", 2L, 1, "done")
         val tool = SessionToolCall(
             sequence = 1,
@@ -534,7 +534,7 @@ class OverlayBoardSummaryTest {
         )
     }
 
-    private fun emptyState(): UiState = baseState()
+    private fun emptyState(): BothyState = baseState()
 
     private fun baseState(
         currentRequest: CurrentRequest? = null,
@@ -546,15 +546,14 @@ class OverlayBoardSummaryTest {
         runStartedAtEpochMillis: Long? = null,
         lastRunSummary: String? = null,
         status: String = "Idle",
-    ): UiState =
-        UiState(
+    ): BothyState =
+        BothyState(
             activity = if (isRunning) activity(status).first else RunActivity.IDLE,
             activityTool = if (isRunning) activity(status).second else "",
             runtimeStatus = status,
             providerLabel = "OpenAI",
             confirmationMode = ConfirmationMode.ASK_EVERY_TIME,
             isRunning = isRunning,
-            configSource = "Config",
             configEditor = ProviderEditState("model", "", ""),
             sessions = emptyList(),
             activeSessionId = "session-1",

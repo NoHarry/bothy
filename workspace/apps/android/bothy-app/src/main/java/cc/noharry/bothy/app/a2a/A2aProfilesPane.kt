@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.A2aModuleState
 import cc.noharry.agent.appserver.protocol.A2aProfile
 import cc.noharry.agent.appserver.protocol.A2aProfileDraft
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
@@ -88,7 +88,7 @@ internal data class A2aProfilesNavigationState(
 
 @Composable
 internal fun A2aProfilesPane(
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,

@@ -1,9 +1,6 @@
 package cc.noharry.agent.appserver.plans
 import android.content.Context
 import android.util.Log
-import cc.noharry.agent.appserver.mcp.loadMcpServers
-import cc.noharry.agent.appserver.mcp.readMcpResourceAll
-import cc.noharry.agent.appserver.mcp.readMcpTool
 import cc.noharry.agent.appserver.protocol.Plan
 import cc.noharry.agent.appserver.protocol.PlanTrigger
 import cc.noharry.agent.appserver.protocol.PlanWatch
@@ -49,10 +46,13 @@ internal object PlanWatcher {
     /** How each watched plan is fed (实时 / 定时读取 / 未连接…), by plan id, for the 计划 page. */
     val states: StateFlow<Map<String, SubscriptionState>> = mutableStates
 
+    @Volatile var mcpBridge: PlanMcpBridge = PlanMcpBridge.EMPTY
+
     /** The readings of what a watch reads: a resource, one per item where it has several, or a tool's answer (tests replace it). */
-    var reader: suspend (Context, PlanWatch) -> List<JsonObject>? = { context, watch ->
+    var reader: suspend (Context, PlanWatch) -> List<JsonObject>? = { _, watch ->
         val tool = watch.tool
-        if (tool != null) readMcpTool(context, watch.server, tool, watch.arguments)?.let(::listOf) else readMcpResourceAll(context, watch.server, watch.uri)
+        if (tool != null) mcpBridge.toolReading(watch.server, tool, watch.arguments)?.let(::listOf)
+        else mcpBridge.readings(watch.server, watch.uri)
     }
 
     /** Follows the plans: subscribes what the active ones watch and lets go of the rest. Cheap; any thread. */
@@ -124,9 +124,7 @@ internal object PlanWatcher {
      * simulator), where a read costs nothing; an arrival reminder then speaks on arrival, not half a minute on.
      */
     private fun pace(context: Context, watch: PlanWatch): Long {
-        val local = loopbackServers.getOrPut(watch.server) {
-            loadMcpServers(context).firstOrNull { it.id == watch.server }?.url?.let(::isLoopbackUrl) == true
-        }
+        val local = loopbackServers.getOrPut(watch.server) { mcpBridge.isLoopback(watch.server) }
         return if (local) minOf(watch.pollMillis, LOOPBACK_POLL_MS) else watch.pollMillis
     }
 

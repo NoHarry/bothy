@@ -1,58 +1,107 @@
 import 'json_rpc.dart';
 import 'models.dart';
 
-/// Server reverse-RPC `approval/request` params.
+/// Protocol v3 server reverse-RPC `approval/request` params (`ApprovalRequestParams`).
 class ApprovalRequest {
   const ApprovalRequest({
-    required this.threadId,
-    required this.itemId,
-    required this.pendingId,
-    required this.mode,
-    this.domain = '',
-    this.toolName = '',
+    required this.sessionId,
+    required this.turnId,
+    required this.approvalId,
+    required this.callId,
+    required this.toolName,
     this.argumentsJson,
+    this.domain = '',
+    this.reason = '',
     this.alwaysAsk = false,
+    this.expiresAtEpochMillis,
   });
 
-  final String threadId;
-  final int itemId;
-  final String pendingId;
-  final String domain;
-  final ConfirmationMode mode;
+  final String sessionId;
+  final String turnId;
+  final String approvalId;
+  final String callId;
   final String toolName;
   final String? argumentsJson;
+  final String domain;
+  final String reason;
   final bool alwaysAsk;
+  final int? expiresAtEpochMillis;
 
-  factory ApprovalRequest.fromJson(Map<String, Object?> json) {
-    return ApprovalRequest(
-      threadId: json['threadId']?.toString() ?? '',
-      itemId: asInt(json['itemId']) ?? 0,
-      pendingId: json['pendingId']?.toString() ?? '',
-      domain: json['domain']?.toString() ?? '',
-      mode: ConfirmationMode.fromWire(json['mode']?.toString()),
-      toolName: json['toolName']?.toString() ?? '',
-      argumentsJson: json['argumentsJson']?.toString(),
-      alwaysAsk: json['alwaysAsk'] == true,
-    );
-  }
+  String get threadId => sessionId;
+  String get pendingId => approvalId;
+  int get itemId => stableItemIntId(approvalId);
+  ConfirmationMode get mode => ConfirmationMode.askEveryTime;
+
+  factory ApprovalRequest.fromJson(Map<String, Object?> json) => ApprovalRequest(
+        sessionId: json['sessionId']?.toString() ?? '',
+        turnId: json['turnId']?.toString() ?? '',
+        approvalId: json['approvalId']?.toString() ?? '',
+        callId: json['callId']?.toString() ?? '',
+        toolName: json['tool']?.toString() ?? '',
+        argumentsJson: json['argumentsJson']?.toString(),
+        domain: json['domain']?.toString() ?? '',
+        reason: json['reason']?.toString() ?? '',
+        alwaysAsk: json['alwaysAsk'] == true,
+        expiresAtEpochMillis: asInt(json['expiresAtEpochMillis']),
+      );
 }
 
-/// Server notification `approval/resolved` payload.
+/// Protocol v3 server notification `approval/resolved` (`ApprovalResolvedNotification`).
 class ApprovalResolved {
   const ApprovalResolved({
-    required this.pendingId,
+    required this.sessionId,
+    required this.turnId,
+    required this.approvalId,
     required this.status,
+    this.decidedBy = '',
   });
 
-  final String pendingId;
+  final String sessionId;
+  final String turnId;
+  final String approvalId;
   final ConfirmationStatus status;
+  final String decidedBy;
 
-  factory ApprovalResolved.fromJson(Map<String, Object?> json) {
-    return ApprovalResolved(
-      pendingId: json['pendingId']?.toString() ?? '',
-      status: ConfirmationStatus.fromWire(json['status']?.toString()),
-    );
-  }
+  String get pendingId => approvalId;
+
+  factory ApprovalResolved.fromJson(Map<String, Object?> json) => ApprovalResolved(
+        sessionId: json['sessionId']?.toString() ?? '',
+        turnId: json['turnId']?.toString() ?? '',
+        approvalId: json['approvalId']?.toString() ?? '',
+        status: ConfirmationStatus.fromWire(json['decision']?.toString()),
+        decidedBy: json['decidedBy']?.toString() ?? '',
+      );
+}
+
+/// Protocol v3 server notification `question/asked` (`QuestionAskedNotification`).
+class QuestionAsked {
+  const QuestionAsked({
+    required this.sessionId,
+    required this.turnId,
+    required this.questionId,
+    required this.text,
+    this.choices = const <String>[],
+    this.isAsync = false,
+    this.expiresAtEpochMillis,
+  });
+
+  final String sessionId;
+  final String turnId;
+  final String questionId;
+  final String text;
+  final List<String> choices;
+  final bool isAsync;
+  final int? expiresAtEpochMillis;
+
+  factory QuestionAsked.fromJson(Map<String, Object?> json) => QuestionAsked(
+        sessionId: json['sessionId']?.toString() ?? '',
+        turnId: json['turnId']?.toString() ?? '',
+        questionId: json['questionId']?.toString() ?? '',
+        text: json['text']?.toString() ?? '',
+        choices: asJsonList(json['choices']).map((Object? e) => '$e').toList(),
+        isAsync: json['async'] == true,
+        expiresAtEpochMillis: asInt(json['expiresAtEpochMillis']),
+      );
 }
 
 /// Presentation mode of an MCP Elicitation / interactive user request.
@@ -194,23 +243,22 @@ class InteractionRequest {
   final int createdAtEpochMillis;
   final int? expiresAtEpochMillis;
 
-  factory InteractionRequest.fromJson(Map<String, Object?> json) {
-    return InteractionRequest(
-      interactionId: json['interactionId']?.toString() ?? '',
-      threadId: json['threadId']?.toString() ?? '',
-      turnId: json['turnId']?.toString(),
-      mode: InteractionMode.fromWire(json['mode']?.toString()),
-      message: json['message']?.toString() ?? '',
-      title: json['title']?.toString() ?? '',
-      fields: asJsonList(json['fields'])
-          .map((Object? e) => InteractionFieldSpec.fromJson(asJsonMap(e)))
-          .toList(),
-      url: json['url']?.toString(),
-      source: json['source']?.toString() ?? '',
-      createdAtEpochMillis: asInt(json['createdAtEpochMillis']) ?? 0,
-      expiresAtEpochMillis: asInt(json['expiresAtEpochMillis']),
-    );
-  }
+  factory InteractionRequest.fromJson(Map<String, Object?> json) =>
+      InteractionRequest(
+        interactionId: json['interactionId']?.toString() ?? '',
+        threadId: json['sessionId']?.toString() ?? json['threadId']?.toString() ?? '',
+        turnId: json['turnId']?.toString(),
+        mode: InteractionMode.fromWire(json['mode']?.toString()),
+        message: json['message']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        fields: asJsonList(json['fields'])
+            .map((Object? e) => InteractionFieldSpec.fromJson(asJsonMap(e)))
+            .toList(),
+        url: json['url']?.toString(),
+        source: json['source']?.toString() ?? '',
+        createdAtEpochMillis: asInt(json['createdAtEpochMillis']) ?? 0,
+        expiresAtEpochMillis: asInt(json['expiresAtEpochMillis']),
+      );
 }
 
 /// User response submitted to `interaction/respond`.
@@ -248,13 +296,12 @@ class InteractionResolved {
   final int? resolvedAtEpochMillis;
   final String? reason;
 
-  factory InteractionResolved.fromJson(Map<String, Object?> json) {
-    return InteractionResolved(
-      interactionId: json['interactionId']?.toString() ?? '',
-      threadId: json['threadId']?.toString() ?? '',
-      decision: InteractionDecision.fromWire(json['decision']?.toString()),
-      resolvedAtEpochMillis: asInt(json['resolvedAtEpochMillis']),
-      reason: json['reason']?.toString(),
-    );
-  }
+  factory InteractionResolved.fromJson(Map<String, Object?> json) =>
+      InteractionResolved(
+        interactionId: json['interactionId']?.toString() ?? '',
+        threadId: json['sessionId']?.toString() ?? json['threadId']?.toString() ?? '',
+        decision: InteractionDecision.fromWire(json['decision']?.toString()),
+        resolvedAtEpochMillis: asInt(json['resolvedAtEpochMillis']),
+        reason: json['reason']?.toString(),
+      );
 }

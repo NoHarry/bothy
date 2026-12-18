@@ -522,43 +522,49 @@ class Phase3ToolsCheckpointSandboxTest {
     fun round7ProductionProcessManagerDetachedGrandchildAndPatchSizeCap(): Unit = runBlocking {
         // Round 7 #3: REAL production DesktopProcessManager executing a short-lived shell that spawns a
         // detached `setsid env -i` grandchild and exits: subreaper MUST reap/kill the detached grandchild
-        // before execCommand completes!
-        val ws = temp.newFolder("r7-prod-detach-ws").toPath()
-        val guard = WorkspacePathGuard(ws)
-        val procMgr = DesktopProcessManager(
-            policy = DesktopProcessPolicy(workspaceRoot = ws, defaultYieldMillis = 2_000L, sandboxMode = SandboxMode.OFF),
-            pathGuard = guard,
-        )
-        val cpMgr = WorkspaceCheckpointManager(
-            pathGuard = guard,
-            checkpointRoot = temp.newFolder("r7-prod-detach-cp").toPath(),
-            hasExternalActiveProcesses = { procMgr.hasRunningProcesses() },
-        )
-        val pidFile = ws.resolve("env-cleared-grandchild.pid")
-        var detachedPid: Long? = null
-        try {
-            procMgr.openConversation("sess-r7")
-            val snap = procMgr.execCommand(
-                "sess-r7",
-                "setsid env -i /bin/sh -c 'echo \$\$ > \"${pidFile.toAbsolutePath()}\"; exec sleep 20' </dev/null >/dev/null 2>&1 & while [ ! -s \"${pidFile.toAbsolutePath()}\" ]; do sleep 0.02; done",
-                yieldMillis = 3_000L,
+        // before execCommand completes! (Requires Linux PR_SET_CHILD_SUBREAPER + setsid.)
+        if (com.sun.jna.Platform.isLinux() && cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained()) {
+            val ws = temp.newFolder("r7-prod-detach-ws").toPath()
+            val guard = WorkspacePathGuard(ws)
+            val procMgr = DesktopProcessManager(
+                policy = DesktopProcessPolicy(workspaceRoot = ws, defaultYieldMillis = 2_000L, sandboxMode = SandboxMode.OFF),
+                pathGuard = guard,
             )
-            assertEquals("Short-lived shell with detached grandchild must exit cleanly after subreaper cleanup", "exited", snap.status)
-            detachedPid = Files.readString(pidFile).trim().toLongOrNull()
-            assertNotNull("Expected detached env-cleared grandchild PID to have started", detachedPid)
-            assertFalse(
-                "Subreaper MUST have terminated detached setsid+env-i grandchild before execCommand returned",
-                ProcessHandle.of(detachedPid!!).map { it.isAlive }.orElse(false),
+            val cpMgr = WorkspaceCheckpointManager(
+                pathGuard = guard,
+                checkpointRoot = temp.newFolder("r7-prod-detach-cp").toPath(),
+                hasExternalActiveProcesses = { procMgr.hasRunningProcesses() },
             )
-            val b2 = cpMgr.beginTurn("th-r7", "t-2")
-            writeManaged(cpMgr, b2, ws, "clean.txt", "after-subreaper-cleanup")
-            assertNotNull("After subreaper reaped detached grandchild, checkpoint commit must succeed", cpMgr.commitTurn(b2))
-        } finally {
-            detachedPid?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
-            procMgr.close()
+            val pidFile = ws.resolve("env-cleared-grandchild.pid")
+            var detachedPid: Long? = null
+            try {
+                procMgr.openConversation("sess-r7")
+                val snap = procMgr.execCommand(
+                    "sess-r7",
+                    "setsid env -i /bin/sh -c 'echo \$\$ > \"${pidFile.toAbsolutePath()}\"; exec sleep 20' </dev/null >/dev/null 2>&1 & while [ ! -s \"${pidFile.toAbsolutePath()}\" ]; do sleep 0.02; done",
+                    yieldMillis = 3_000L,
+                )
+                assertEquals("Short-lived shell with detached grandchild must exit cleanly after subreaper cleanup", "exited", snap.status)
+                detachedPid = Files.readString(pidFile).trim().toLongOrNull()
+                assertNotNull("Expected detached env-cleared grandchild PID to have started", detachedPid)
+                assertFalse(
+                    "Subreaper MUST have terminated detached setsid+env-i grandchild before execCommand returned",
+                    ProcessHandle.of(detachedPid!!).map { it.isAlive }.orElse(false),
+                )
+                val b2 = cpMgr.beginTurn("th-r7", "t-2")
+                writeManaged(cpMgr, b2, ws, "clean.txt", "after-subreaper-cleanup")
+                assertNotNull("After subreaper reaped detached grandchild, checkpoint commit must succeed", cpMgr.commitTurn(b2))
+            } finally {
+                detachedPid?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
+                procMgr.close()
+            }
         }
 
         // Round 7 #13: apply_patch (PatchApplier) rejects files > MAX_EDITABLE_FILE_BYTES with PATCH_TOO_LARGE!
+        assertRound7OversizedPatchRejected()
+    }
+
+    private fun assertRound7OversizedPatchRejected() {
         val ws13 = temp.newFolder("r7-patch-cap-ws").toPath()
         val guard13 = WorkspacePathGuard(ws13)
         val hugeTarget = ws13.resolve("oversized.txt")
@@ -578,58 +584,60 @@ class Phase3ToolsCheckpointSandboxTest {
     fun round8SubreaperTripleEscapeBoundedCheckpointAndBoundedPatchDiff(): Unit = runBlocking {
         // Round 8 #3: Production DesktopProcessManager tracks AND kills a triple-escaped grandchild
         // (`setsid` + `env -i` + closing FDs 3..9) via Linux PR_SET_CHILD_SUBREAPER!
-        val ws = temp.newFolder("r8-subreaper-ws").toPath()
-        val guard = WorkspacePathGuard(ws)
-        val procMgr = DesktopProcessManager(
-            policy = DesktopProcessPolicy(workspaceRoot = ws, defaultYieldMillis = 1_000L, sandboxMode = SandboxMode.OFF),
-            pathGuard = guard,
-        )
-        val cpMgr = WorkspaceCheckpointManager(
-            pathGuard = guard,
-            checkpointRoot = temp.newFolder("r8-subreaper-cp").toPath(),
-            hasExternalActiveProcesses = { procMgr.hasRunningProcesses() },
-        )
-        val pidFile = ws.resolve("triple-escaped.pid")
-        var detachedPid: Long? = null
-        try {
-            procMgr.openConversation("sess-r8")
-            val snap = procMgr.execCommand(
-                "sess-r8",
-                "setsid env -i /bin/sh -c 'trap \"\" TERM; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; echo \$\$ > \"${pidFile.toAbsolutePath()}\"; exec sleep 20' </dev/null >/dev/null 2>&1 & exec sleep 20",
-                yieldMillis = 600L,
+        if (com.sun.jna.Platform.isLinux() && cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained()) {
+            val ws = temp.newFolder("r8-subreaper-ws").toPath()
+            val guard = WorkspacePathGuard(ws)
+            val procMgr = DesktopProcessManager(
+                policy = DesktopProcessPolicy(workspaceRoot = ws, defaultYieldMillis = 1_000L, sandboxMode = SandboxMode.OFF),
+                pathGuard = guard,
             )
-            val deadline = System.currentTimeMillis() + 5_000L
-            while (System.currentTimeMillis() < deadline) {
-                if (Files.exists(pidFile)) {
-                    detachedPid = Files.readString(pidFile).trim().toLongOrNull()
-                    if (detachedPid != null) break
+            val cpMgr = WorkspaceCheckpointManager(
+                pathGuard = guard,
+                checkpointRoot = temp.newFolder("r8-subreaper-cp").toPath(),
+                hasExternalActiveProcesses = { procMgr.hasRunningProcesses() },
+            )
+            val pidFile = ws.resolve("triple-escaped.pid")
+            var detachedPid: Long? = null
+            try {
+                procMgr.openConversation("sess-r8")
+                val snap = procMgr.execCommand(
+                    "sess-r8",
+                    "setsid env -i /bin/sh -c 'trap \"\" TERM; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; echo \$\$ > \"${pidFile.toAbsolutePath()}\"; exec sleep 20' </dev/null >/dev/null 2>&1 & exec sleep 20",
+                    yieldMillis = 600L,
+                )
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < deadline) {
+                    if (Files.exists(pidFile)) {
+                        detachedPid = Files.readString(pidFile).trim().toLongOrNull()
+                        if (detachedPid != null) break
+                    }
+                    kotlinx.coroutines.delay(40)
                 }
-                kotlinx.coroutines.delay(40)
-            }
-            assertNotNull("Expected triple-escaped grandchild PID", detachedPid)
-            assertEquals("Subreaper must keep session running while triple-escaped grandchild survives", "running", snap.status)
+                assertNotNull("Expected triple-escaped grandchild PID", detachedPid)
+                assertEquals("Subreaper must keep session running while triple-escaped grandchild survives", "running", snap.status)
 
-            val b1 = cpMgr.beginTurn("th-r8", "t-1")
-            Files.writeString(ws.resolve("blocked.txt"), "during-triple-escape")
-            assertEquals("Triple-escaped daemon MUST suppress checkpoint commit", null, cpMgr.commitTurn(b1))
-            assertFalse("Triple-escaped daemon MUST block undo", cpMgr.undoTurn("th-r8").ok)
+                val b1 = cpMgr.beginTurn("th-r8", "t-1")
+                Files.writeString(ws.resolve("blocked.txt"), "during-triple-escape")
+                assertEquals("Triple-escaped daemon MUST suppress checkpoint commit", null, cpMgr.commitTurn(b1))
+                assertFalse("Triple-escaped daemon MUST block undo", cpMgr.undoTurn("th-r8").ok)
 
-            // Killing the session MUST actually terminate the triple-escaped daemon and immediately release checkpointing!
-            procMgr.kill("sess-r8", snap.sessionId)
-            val killDeadline = System.currentTimeMillis() + 3_000L
-            while (System.currentTimeMillis() < killDeadline && ProcessHandle.of(detachedPid!!).map { it.isAlive }.orElse(false)) {
-                kotlinx.coroutines.delay(30)
+                // Killing the session MUST actually terminate the triple-escaped daemon and immediately release checkpointing!
+                procMgr.kill("sess-r8", snap.sessionId)
+                val killDeadline = System.currentTimeMillis() + 3_000L
+                while (System.currentTimeMillis() < killDeadline && ProcessHandle.of(detachedPid!!).map { it.isAlive }.orElse(false)) {
+                    kotlinx.coroutines.delay(30)
+                }
+                assertFalse(
+                    "killProcess MUST terminate setsid+env-i+close_fds grandchild via Linux subreaper",
+                    ProcessHandle.of(detachedPid!!).map { it.isAlive }.orElse(false),
+                )
+                val b2 = cpMgr.beginTurn("th-r8", "t-2")
+                writeManaged(cpMgr, b2, ws, "after-kill.txt", "ok")
+                assertNotNull("After subreaper kills triple-escaped daemon, checkpoint commit must succeed", cpMgr.commitTurn(b2))
+            } finally {
+                detachedPid?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
+                procMgr.close()
             }
-            assertFalse(
-                "killProcess MUST terminate setsid+env-i+close_fds grandchild via Linux subreaper",
-                ProcessHandle.of(detachedPid!!).map { it.isAlive }.orElse(false),
-            )
-            val b2 = cpMgr.beginTurn("th-r8", "t-2")
-            writeManaged(cpMgr, b2, ws, "after-kill.txt", "ok")
-            assertNotNull("After subreaper kills triple-escaped daemon, checkpoint commit must succeed", cpMgr.commitTurn(b2))
-        } finally {
-            detachedPid?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
-            procMgr.close()
         }
 
         // Round 8 #12: Default 4 MiB checkpoint ceiling captures & undoes 3 MiB files; mutating >4 MiB file refuses partial checkpoint!
@@ -673,6 +681,10 @@ class Phase3ToolsCheckpointSandboxTest {
         )
 
         // Round 8 #11: Multi-file delete patch produces bounded diffPreview without allocating unbounded diff StringBuilder!
+        assertRound8MultiFileDeleteDiffBounded()
+    }
+
+    private fun assertRound8MultiFileDeleteDiffBounded() {
         val ws11 = temp.newFolder("r8-diff-ws").toPath()
         val guard11 = WorkspacePathGuard(ws11)
         val body = ("L".repeat(63) + "\n").repeat(256) // 16 KiB per file, 256 lines

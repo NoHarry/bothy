@@ -12,12 +12,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 
 /** Shown at the oldest edge of either timeline; ephemeral negative ids are never sent as paging cursors. */
 @Composable
-internal fun TranscriptHistory(state: ServerState, actions: ConsoleActions) {
+internal fun TranscriptHistory(state: BothyState, actions: ConsoleActions) {
     if (state.protocolVersion < 2 || state.threadHasOlder[state.activeSessionId] != true) return
     val first = state.items.firstOrNull { it.id >= 0 } ?: return
     var loading by remember(state.activeSessionId) { mutableStateOf(false) }

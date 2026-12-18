@@ -2,9 +2,6 @@ package cc.noharry.bothy.server.model
 
 import android.content.Context
 import android.util.Log
-import cc.noharry.agent.appserver.model.ProviderConfig
-import cc.noharry.agent.appserver.model.ProviderProfile
-import cc.noharry.agent.appserver.model.preferenceKey
 import cc.noharry.agent.appserver.protocol.ModelProvider
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
 import cc.noharry.bothy.llm.LOCAL_MODELS
@@ -88,7 +85,8 @@ internal object OnDeviceModel {
     val fileChanges: StateFlow<Int> = mutableFileChanges.asStateFlow()
 
     val server: LlamaServer by lazy {
-        LlamaServer(File(appContext.applicationInfo.nativeLibraryDir), log = { line -> Log.i(TAG, line) })
+        val libDir = appContext.applicationInfo.nativeLibraryDir?.takeIf(String::isNotBlank)?.let(::File) ?: appContext.filesDir
+        LlamaServer(libDir, log = { line -> Log.i(TAG, line) })
     }
 
     private val downloader: ModelDownloader by lazy { ModelDownloader(File(appContext.noBackupFilesDir, "models")) }

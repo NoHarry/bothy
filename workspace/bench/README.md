@@ -7,8 +7,8 @@ Unified evaluation harness for **Android Agent Runtime** (JVM) and **Bothy** (An
 - **One Runner (`Inspect AI`)**: unified CLI (`inspect eval`), log format (`.eval`), and trajectory viewer (`inspect view`).
 - **Two Solvers**:
   - `jvm_runtime_solver`: drives `android-agent-runtime/samples/bench-jvm` on plain JVM (zero APK/device overhead, fast A/B iteration on Loop / Compaction / Prompt Caching / MCP / Holding Cost).
-  - `bothy_device_solver`: drives a debug Bothy APK on a real Android device or emulator over `adb forward tcp:8791 localabstract:bothy` JSON-RPC, pulls `log.db`, captures `dumpsys meminfo` PSS, and snapshots `bothy-playground` state.
-- **One Telemetry Layer (`log.db` → `harness_metrics.py`)**: extracts weighted cost $\tau$, efficiency $\eta = W / M\tau$, prompt-cache hit rate, RFC 6901 JSON Pointer prefix divergence, TTFT P50/P95, tool counts, and paired bootstrap 95% CI A/B verdicts.
+  - `bothy_device_solver`: drives a debug Bothy APK on a real Android device or emulator over `adb forward tcp:8791 localabstract:bothy` JSON-RPC v3, fetches `metrics-export.v1.json` via `session/exportMetrics`, captures `dumpsys meminfo` PSS, and snapshots `bothy-playground` state.
+- **One Telemetry Layer (`.flog` + `session/exportMetrics` → `metrics.py`)**: extracts weighted cost $\tau$, efficiency $\eta = W / M\tau$, prompt-cache hit rate, RFC 6901 JSON Pointer prefix divergence, TTFT P50/P95, tool counts, and paired bootstrap 95% CI A/B verdicts.
 
 ## Setup
 
@@ -30,7 +30,7 @@ uv run bothy-bench doctor --serial <device-serial>
 All external-harness runs pass `--model mockllm/model` to Inspect AI (the actual model is controlled by `-T protocol=... -T model=...` or the device's active Bothy profile).
 
 ```bash
-# Offline zero-cost smoke verification (JVM + local MCP + log.db)
+# Offline zero-cost smoke verification (JVM + local MCP + .flog metrics)
 uv run inspect eval bothy_bench/mcpmark --model mockllm/model -T protocol=mock -T suite=quick
 uv run inspect eval bothy_bench/compact_bench --model mockllm/model -T protocol=mock -T suite=quick
 
@@ -47,7 +47,7 @@ uv run inspect eval bothy_bench/compact_bench --model mockllm/model -T dataset_p
 uv run inspect eval bothy_bench/bothy_world \
   --model mockllm/model -T serial=<device-serial> -T suite=quick
 
-# Android GUI screen-use benchmark (agent-android-use / MobileWorld)
+# Android GUI screen-use benchmark (agent-kit AndroidUsePlugin / MobileWorld)
 uv run inspect eval bothy_bench/mobile_world \
   --model mockllm/model -T serial=<device-serial> -T suite=smoke
 ```

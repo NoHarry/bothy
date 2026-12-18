@@ -1,24 +1,29 @@
 package cc.noharry.bothy.app.console
 
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.foldedByDefault
 
 /**
- * The items the person opened or folded, per thread, for as long as the process lives. A screen's own connection
- * keeps them only until the activity is recreated (a rotation, a fold, a language change) or the thread switches; the
- * runtime's transcript used to keep them for the process. Main thread.
+ * The items the person opened or folded, per session, for as long as the process lives. A screen's own connection
+ * keeps them only until the activity is recreated (a rotation, a fold, a language change) or the session switches.
+ * Main thread.
  */
 internal object ItemFolds {
-    private val byThread = mutableMapOf<String, Map<Long, Boolean>>()
+    private val bySession = mutableMapOf<String, Map<Long, Boolean>>()
 
-    fun set(threadId: String, itemId: Long, folded: Boolean) {
-        byThread[threadId] = byThread[threadId].orEmpty() + (itemId to folded)
+    fun set(sessionId: String, itemId: Long, folded: Boolean) {
+        bySession[sessionId] = bySession[sessionId].orEmpty() + (itemId to folded)
     }
 
-    /** [state] with its current thread's remembered folds, under what the connection holds itself. */
-    fun over(state: ServerState): ServerState {
-        val remembered = byThread[state.activeSessionId] ?: return state
-        return state.copy(folded = remembered + state.folded)
-    }
+    /** Remembered folds for [sessionId], with any [current] connection overrides taking precedence. */
+    fun forSession(sessionId: String, current: Map<Long, Boolean> = emptyMap()): Map<Long, Boolean> =
+        bySession[sessionId].orEmpty() + current
 
-    internal fun clearForTest() = byThread.clear()
+    fun isFolded(
+        sessionId: String,
+        item: ConversationItem,
+        current: Map<Long, Boolean> = emptyMap(),
+    ): Boolean = current[item.id] ?: bySession[sessionId]?.get(item.id) ?: item.foldedByDefault
+
+    internal fun clearForTest() = bySession.clear()
 }

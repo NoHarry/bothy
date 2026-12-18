@@ -1,23 +1,28 @@
+@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
+
 package cc.noharry.bothy.server.memory
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import cc.noharry.agent.appserver.image.ImagesPlugin
+import cc.noharry.agent.appserver.memory.MemoryPlugin
 import cc.noharry.agent.appserver.memory.memoryProfileText
+import cc.noharry.agent.appserver.plugin.PluginRegistrar
+import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
 import cc.noharry.agent.appserver.protocol.MemoryCategory
 import cc.noharry.agent.appserver.protocol.MemorySource
 import cc.noharry.agent.appserver.protocol.UserMemory
-import cc.noharry.agent.appserver.runtime.ProviderPresets
-import cc.noharry.agent.appserver.runtime.RunFacts
-import cc.noharry.agent.appserver.server.AppServerConfig
-import cc.noharry.agent.appserver.server.AppServerTesting
-import cc.noharry.agent.appserver.server.PluginHost
-import cc.noharry.agent.appserver.server.PluginSwitches
-import cc.noharry.bothy.server.server.BothyImages
-import cc.noharry.bothy.server.server.BothyPersona
-import cc.noharry.bothy.server.server.bothyConfig
+import cc.noharry.agent.appserver.rpc.ExtensionRoute
+import cc.noharry.agent.session.CompletionHook
+import cc.noharry.agent.session.ContextContributor
+import cc.noharry.agent.session.ExtensionContribution
+import cc.noharry.agent.session.SessionId
+import cc.noharry.agent.spi.ToolProvider
+import cc.noharry.agent.store.CommitResult
+import cc.noharry.bothy.server.server.BOTHY_MEMORY_PAGE
+import cc.noharry.bothy.server.server.BOTHY_PICTURES_SHOWN_ON
 import cc.noharry.bothy.server.voice.realtime.realtimeInstructions
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,40 +31,33 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * Bothy's side of what 小博 remembers: its plugins name Bothy's places in their tools' words, and the profile reaches its
- * end-to-end voice. The memory book, its tool and its words are the memory plugin's (`UserMemoryTest`
- * and `MemoryWordsTest` in agent-app-memory); the picture tool's words are the pictures plugin's.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], qualifiers = "zh", application = Application::class)
 class UserMemoryTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
-    private val plugins = PluginHost(app, bothyConfig().plugins.filter { it.id == "memory" } + BothyImages, AllOn())
-
-    @After
-    fun stop() {
-        plugins.setEnabled("memory", false)
-        plugins.setEnabled("images", false)
-        AppServerTesting.reset()
-    }
 
     @Test
     fun bothysPluginsNameBothysPlacesInTheirTools() = runBlocking {
-        // Bothy's persona, with an image model its build carries, so the picture tool is mounted.
         val imageModel = mapOf("IMAGE_MODEL_BASE_URL" to "https://images.example.com/v1", "IMAGE_MODEL_NAME" to "draw", "IMAGE_MODEL_API_KEY" to "k")
-        AppServerTesting.install(AppServerConfig(name = "test", persona = BothyPersona, presets = ProviderPresets(values = imageModel)))
-        plugins.startAll()
-        val facts = RunFacts(app, userInput = "", child = false, webSearch = false, subagentTypes = emptySet())
-        val memory = plugins.additions.runTools.flatMap { it(facts) }.single().listTools().single().description
-        assertTrue(memory, memory.contains("记住 / 修改 / 忘掉关于用户本人的长期信息（用户画像，设置 → 记忆）。"))
-        val picture = plugins.additions.tools.flatMap { it.provide(app, emptyList()) }.single().listTools().single().description
-        assertTrue(picture, picture.contains("按文字描述生成一张图片，并直接显示在屏幕的悬浮窗上。"))
+        val memoryPlugin = MemoryPlugin(app, page = BOTHY_MEMORY_PAGE)
+        val imagesPlugin = ImagesPlugin(app, shownOn = BOTHY_PICTURES_SHOWN_ON, embeddedValues = { imageModel })
+        val memoryRegistrar = CapturingRegistrar()
+        val imagesRegistrar = CapturingRegistrar()
+        try {
+            memoryPlugin.register(memoryRegistrar, NoOpBridge)
+            imagesPlugin.register(imagesRegistrar, NoOpBridge)
+            val memoryDesc = memoryRegistrar.tools.flatMap { it.listTools() }.single().description
+            assertTrue(memoryDesc, memoryDesc.contains("记住/修改/忘掉关于用户本人的长期信息（用户画像，设置 → 记忆）。"))
+            val pictureDesc = imagesRegistrar.tools.flatMap { it.listTools() }.single().description
+            assertTrue(pictureDesc, pictureDesc.contains("按文字描述生成一张图片并显示在屏幕的悬浮窗上。"))
+        } finally {
+            memoryPlugin.onShutdown()
+            imagesPlugin.onShutdown()
+        }
     }
 
     @Test
     fun theProfileReachesTheEndToEndModel() {
-        AppServerTesting.install(bothyConfig())
         val memories = listOf(
             UserMemory("m1", MemoryCategory.IDENTITY, "叫我老王", MemorySource.SAID, null, 1_000L, 1_000L),
             UserMemory("m2", MemoryCategory.HOME, "开空调一般 22 度", MemorySource.SAID, null, 1_000L, 1_000L),
@@ -74,13 +72,24 @@ class UserMemoryTest {
         assertEquals("", memoryProfileText(emptyList()))
     }
 
-    private class AllOn : PluginSwitches {
-        private val off = mutableSetOf<String>()
+    private class CapturingRegistrar : PluginRegistrar {
+        val tools = mutableListOf<ToolProvider>()
+        val contributors = mutableListOf<ContextContributor>()
+        val routes = mutableListOf<ExtensionRoute>()
+        val flags = mutableListOf<String>()
 
-        override fun isOn(id: String): Boolean = id !in off
+        override fun addToolProvider(provider: ToolProvider) { tools += provider }
+        override fun addCompletionHook(hook: CompletionHook) = Unit
+        override fun addCompletionHookFactory(factory: () -> CompletionHook) = Unit
+        override fun addContextContributor(contributor: ContextContributor) { contributors += contributor }
+        override fun setCompactionStrategy(strategy: cc.noharry.agent.session.CompactionStrategy) = Unit
+        override fun addTurnLifecycleHook(hook: cc.noharry.agent.appserver.plugin.HostTurnLifecycleHook) = Unit
+        override fun addExtensionRoute(route: ExtensionRoute) { routes += route }
+        override fun addFeatureFlag(feature: String) { flags += feature }
+    }
 
-        override fun set(id: String, on: Boolean) {
-            if (on) off -= id else off += id
-        }
+    private object NoOpBridge : PluginRuntimeBridge {
+        override suspend fun contributeExtension(sessionId: SessionId, contribution: ExtensionContribution): CommitResult =
+            CommitResult.StoreBusy
     }
 }

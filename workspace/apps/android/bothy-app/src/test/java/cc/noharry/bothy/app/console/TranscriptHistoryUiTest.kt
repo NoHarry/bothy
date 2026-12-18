@@ -8,9 +8,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
 import cc.noharry.bothy.app.model.RecordedActions
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -55,7 +55,7 @@ class TranscriptHistoryUiTest {
         compose.onNodeWithText(LOAD).assertExists()
     }
 
-    private fun pageable() = ServerState(activeSessionId = "thread", protocolVersion = 2,
+    private fun pageable() = BothyState(activeSessionId = "thread", protocolVersion = 2,
         threadHasOlder = mapOf("thread" to true), items = listOf(
             ConversationItem.MessageItem(-12, TranscriptRole.STATUS, "ephemeral"),
             ConversationItem.TurnHeader(900, "You", "earlier", "earlier"),

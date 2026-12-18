@@ -5,20 +5,18 @@ import android.content.Intent
 import android.content.res.Resources
 import android.os.Handler
 import android.os.Looper
-import cc.noharry.agent.appserver.protocol.ClientRequests
-import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.FeatureRequests
 import cc.noharry.agent.appserver.protocol.FlagParams
 import cc.noharry.agent.appserver.protocol.IdsParams
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.TurnStartParams
-import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.bothy.app.a2ui.replyWords
 import cc.noharry.bothy.app.console.status
 import cc.noharry.bothy.app.frontend.AppClient
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
 import cc.noharry.bothy.protocol.PlaygroundRequests
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 import cc.noharry.bothy.protocol.VoiceRequests
 import cc.noharry.bothy.protocol.VoiceView
 import cc.noharry.bothy.protocol.VoiceWakeParams
@@ -137,7 +135,7 @@ internal object AssistantSurface {
      * The head unit shows the model's thinking whenever there is any, as a car's assistant shows how it thinks; 显示思考过程
      * is about Bothy's own card.
      */
-    fun runChanged(context: Context, next: OverlayHud, run: ServerState?) =
+    fun runChanged(context: Context, next: OverlayHud, run: BothyState?) =
         hudChanged(context, next, run?.surfaceTimeline(showThinking = true).orEmpty(), run?.currentRequest?.text)
 
     /** The run as the card shows it, with this turn's [turn] lines and the whole [fullRequest] (the card's is cut short). */
@@ -207,7 +205,7 @@ internal fun assistantPayload(
  * This turn as the surface lists it, in order: what the model thought (`think|…`, only with 显示思考过程 on), what it said
  * while working (`say|…`) and each tool (`tool|name|running`, `done` or `error`).
  */
-internal fun ServerState.surfaceTimeline(showThinking: Boolean): List<String> =
+internal fun BothyState.surfaceTimeline(showThinking: Boolean): List<String> =
     items.currentTurnItems().mapNotNull { item ->
         when (item) {
             is ConversationItem.MessageItem -> item.content.trim().takeIf { it.isNotEmpty() && !item.final }?.let { text ->
@@ -259,7 +257,7 @@ class AssistantSurfaceReceiver : BroadcastReceiver() {
             // And in a new session: what was said about the simulated car does not follow into real driving, nor back.
             AssistantSurface.COMMAND_MODE_CHANGED -> {
                 AppClient.send(context, FeatureRequests.MCP_TOOLS_CHANGED, IdsParams(AssistantSurface.PLAYGROUND_SERVERS))
-                AppClient.send(context, ClientRequests.THREAD_START, Empty)
+                AppClient.createSession(context)
                 return
             }
             null -> Unit
@@ -267,7 +265,7 @@ class AssistantSurfaceReceiver : BroadcastReceiver() {
             else -> return
         }
         intent.getStringExtra(AssistantSurface.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            AppClient.send(context, ClientRequests.TURN_START, TurnStartParams(it))
+            AppClient.startTurn(context, it)
             return
         }
         val pkg = intent.getStringExtra(AssistantSurface.EXTRA_PACKAGE)?.takeIf { intent.getBooleanExtra(AssistantSurface.EXTRA_ACTIVE, false) }

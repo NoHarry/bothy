@@ -1,12 +1,12 @@
 package cc.noharry.bothy.server.voice
 import android.content.Context
 import android.util.Log
-import cc.noharry.agent.appserver.model.ProviderConfig
 import cc.noharry.agent.appserver.protocol.ModelUsage
+import cc.noharry.agent.model.ModelVariantRegistry
 import cc.noharry.agent.spi.model.ModelEvent
 import cc.noharry.agent.spi.model.ModelMessage
 import cc.noharry.agent.spi.model.ModelRequest
-import cc.noharry.agent.model.ModelVariantRegistry
+import cc.noharry.bothy.server.model.ProviderConfig
 import cc.noharry.bothy.server.model.isOnDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

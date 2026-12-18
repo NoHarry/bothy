@@ -15,27 +15,86 @@ public final class cc/noharry/agent/appserver/a2ui/CardHooks$DefaultImpls {
 	public static fun problem (Lcc/noharry/agent/appserver/a2ui/CardHooks;Ljava/lang/String;Lcc/noharry/agent/appserver/protocol/view/WidgetCard;)Ljava/lang/String;
 }
 
-public final class cc/noharry/agent/appserver/a2ui/CardsPlugin : cc/noharry/agent/appserver/server/AppServerPlugin {
-	public fun <init> ()V
-	public fun <init> (Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun apply (Lcc/noharry/agent/appserver/server/PluginContext;)V
-	public fun clearWhileOff (Landroid/app/Application;Lcc/noharry/agent/appserver/server/DataClearing;)Z
-	public fun getId ()Ljava/lang/String;
-	public fun getNeeds ()Ljava/util/Set;
-	public fun getPreserveHostDataOnClear ()Z
-	public fun getRequired ()Z
+public final class cc/noharry/agent/appserver/a2ui/CardsPlugin : cc/noharry/agent/appserver/plugin/AppServerPlugin {
+	public static final field CARDS_READ_METHOD Ljava/lang/String;
+	public static final field Companion Lcc/noharry/agent/appserver/a2ui/CardsPlugin$Companion;
+	public static final field PLUGIN_ID Ljava/lang/String;
+	public fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getPluginId ()Ljava/lang/String;
+	public fun getTrustedPublisher ()Ljava/lang/String;
+	public fun isSigned ()Z
+	public fun onShutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun register (Lcc/noharry/agent/appserver/plugin/PluginRegistrar;Lcc/noharry/agent/appserver/plugin/PluginRuntimeBridge;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
-public final class cc/noharry/agent/appserver/a2ui/OfferOptionsKt {
-	public static final fun isBoundPick (Ljava/lang/String;)Z
-	public static final fun picksBoundCall (Ljava/lang/String;Ljava/lang/String;)Z
+public final class cc/noharry/agent/appserver/a2ui/CardsPlugin$Companion {
+}
+
+public final class cc/noharry/agent/appserver/a2ui/CardsReadParams {
+	public static final field Companion Lcc/noharry/agent/appserver/a2ui/CardsReadParams$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcc/noharry/agent/appserver/a2ui/CardsReadParams;
+	public static synthetic fun copy$default (Lcc/noharry/agent/appserver/a2ui/CardsReadParams;Ljava/lang/String;ILjava/lang/Object;)Lcc/noharry/agent/appserver/a2ui/CardsReadParams;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSessionId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class cc/noharry/agent/appserver/a2ui/CardsReadParams$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lcc/noharry/agent/appserver/a2ui/CardsReadParams$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lcc/noharry/agent/appserver/a2ui/CardsReadParams;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lcc/noharry/agent/appserver/a2ui/CardsReadParams;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class cc/noharry/agent/appserver/a2ui/CardsReadParams$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class cc/noharry/agent/appserver/a2ui/CardsReadResult {
+	public static final field Companion Lcc/noharry/agent/appserver/a2ui/CardsReadResult$Companion;
+	public fun <init> ()V
+	public fun <init> (Lcc/noharry/agent/appserver/protocol/view/Offer;Ljava/util/Map;)V
+	public synthetic fun <init> (Lcc/noharry/agent/appserver/protocol/view/Offer;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcc/noharry/agent/appserver/protocol/view/Offer;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun copy (Lcc/noharry/agent/appserver/protocol/view/Offer;Ljava/util/Map;)Lcc/noharry/agent/appserver/a2ui/CardsReadResult;
+	public static synthetic fun copy$default (Lcc/noharry/agent/appserver/a2ui/CardsReadResult;Lcc/noharry/agent/appserver/protocol/view/Offer;Ljava/util/Map;ILjava/lang/Object;)Lcc/noharry/agent/appserver/a2ui/CardsReadResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOffer ()Lcc/noharry/agent/appserver/protocol/view/Offer;
+	public final fun getOffers ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class cc/noharry/agent/appserver/a2ui/CardsReadResult$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lcc/noharry/agent/appserver/a2ui/CardsReadResult$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lcc/noharry/agent/appserver/a2ui/CardsReadResult;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lcc/noharry/agent/appserver/a2ui/CardsReadResult;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class cc/noharry/agent/appserver/a2ui/CardsReadResult$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class cc/noharry/agent/appserver/a2ui/WebPicturesKt {
 	public static final fun cardPictureSize (Landroid/content/Context;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun pagePictureUrls (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun photoSize (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static final fun webPageSearch (Landroid/content/Context;I)Lkotlin/jvm/functions/Function2;
+	public static final fun webPageSearch (Lkotlin/jvm/functions/Function3;I)Lkotlin/jvm/functions/Function2;
 }
 

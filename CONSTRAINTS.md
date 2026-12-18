@@ -11,17 +11,17 @@
 
 ## L1 — 架构规则
 - **单向分层**（`harness.yaml` `architecture.layers` + `scripts/lint_deps.py`）：
-  - 车机/平板端：`bothy-app`（L0，`cc.noharry.bothy.app`）→ `bothy-server`（L1，`cc.noharry.bothy.server`）→ `agent-app-server` → `agent-app-protocol`；`bothy-protocol`（L3，`cc.noharry.bothy.protocol`）纯 Kotlin/JVM，只依赖 `agent-app-protocol`。
-  - 独立手机端：`bothy-mobile`（L0，`cc.noharry.bothy.mobile`）→ `bothy-mobile-server`（L1，`cc.noharry.bothy.mobile.server`）→ `agent-app-server` → `agent-app-protocol`。
-- **运行时构件与版本**：`agent-app-protocol`、`agent-app-server`、`agent-app-models`、`agent-android-use` 等由运行时仓发布（`workspace/apps/android/gradle.properties` 的 `agentRuntimeVersion=1.0.0-SNAPSHOT`，`agent-bom` 对齐，`-SNAPSHOT` 默认走 `mavenLocal()`；可传 `-PagentRuntimeDir` / `-PagentRuntimeRepo` 覆盖）。1.0.0 依赖模块使用 `minSdk = 26` 且零 `coreLibraryDesugaring`（`ReleaseHardeningTest` + `MobileReleaseHardeningTest`）。
+  - 车机/平板端：`bothy-app`（L0，`cc.noharry.bothy.app`）→ `bothy-server`（L1，`cc.noharry.bothy.server`）→ `agent-app-server`（Protocol v3 + `.flog`）→ `agent-app-protocol`；`bothy-protocol`（L3，`cc.noharry.bothy.protocol`）纯 Kotlin/JVM，只依赖 `agent-app-protocol`。
+  - 独立手机端：`bothy-mobile`（L0，`cc.noharry.bothy.mobile`）→ `bothy-mobile-server`（L1，`cc.noharry.bothy.mobile.server`）→ `bothy-mobile-core`（L2，`cc.noharry.bothy.mobile.core` 共享 KMP；iOS 宿主桥 `bothy_mobile_core_ios` L1 输出 `BothyMobileCore.xcframework`）→ `agent-app-server` → `agent-app-protocol`。
+- **运行时构件与版本**：`agent-api`、`agent-models`、`agent-store`、`agent-runtime`、`agent-kit`、`agent-app-protocol`、`agent-app-server` 与 `agent-bom` 由运行时仓发布（`workspace/apps/android/gradle.properties` 的 `agentRuntimeVersion=1.0.0-SNAPSHOT`，`agent-bom` 对齐，`-SNAPSHOT` 默认走 `mavenLocal()`；可传 `-PagentRuntimeDir` / `-PagentRuntimeRepo` 覆盖；已退役 `sqlite-jdbc`、`agent-app-models`、`agent-android-use`、`agent-a2a`、`agent-exec-js`、`agent-store-file`、`agent-runtime-android`）。1.0.0 依赖模块使用 `minSdk = 26`、零 `coreLibraryDesugaring`、零 SQLite（`ReleaseHardeningTest` + `MobileReleaseHardeningTest`）。
 - **隔离边界**（`harness.yaml` `architecture.isolation` + Gradle `checkModuleBoundaries` / `checkPluginsStandAlone`）：
   - `bothy-app/src/main` 只使用 `cc.noharry.agent.appserver.protocol.*`、`bothy-protocol` 与 `BothyServer`（`install`/`connect`）。未获分层许可的 `cc.noharry.agent.*` 导入会阻断检查。各生产变体只能直接依赖 `bothy-server` 和 `bothy-protocol` 两个其他工程，含 `runtimeOnly`。服务端传递的运行时依赖不受此限制。
   - `bothy-server` 不导入 `cc.noharry.bothy.app` 与 Compose，除 `BothyServer` 外实现一律 `internal`。
-  - `bothy-mobile-server` 严禁依赖 `bothy-protocol`、`bothy-server`、`bothy-voice`、`bothy-llm`、`bothy-playground`、`agent-exec-js`、`agent-a2a`、`agent-app-plans`、`agent-app-images`，且不在 `BuildConfig` 内嵌任何开发密钥；Flutter Android 宿主源码严禁引用 `cc.noharry.agent.*`、`cc.noharry.bothy.server.*`、`cc.noharry.bothy.protocol.*`、`cc.noharry.bothy.app.*`（`MobileReleaseHardeningTest`）。
+  - `bothy-mobile-core` 与 `bothy-mobile-server` 严禁依赖 `bothy-protocol`、`bothy-server`、`bothy-voice`、`bothy-llm`、`bothy-playground`、`agent-app-plans`、`agent-app-images`、`agent-app-a2a` 或已退役的 `sqlite-jdbc`/`agent-exec-js`/`agent-a2a`/`agent-app-models`/`agent-android-use`，且不在 `BuildConfig` 内嵌任何开发密钥；Flutter Android 宿主源码严禁引用 `cc.noharry.agent.*`、`cc.noharry.bothy.server.*`、`cc.noharry.bothy.protocol.*`、`cc.noharry.bothy.app.*`（`MobileReleaseHardeningTest`）。
   - `plugins/*` 保留 `cc.noharry.agent.*` 包名与 `api/*.api`（BCV `apiCheck`），只依赖运行时构件与彼此，绝不导入 `cc.noharry.bothy` 或其他插件包。
   - `bothy-voice`、`bothy-llm`、`bothy-playground` 不依赖运行时 SDK 或本仓其他模块。
 - **API 分级与状态词汇**：主源码仅 opt-in `ExperimentalAppServerApi`、`ExperimentalAgentRuntimeApi` 与 `AppServerPluginApi`，`InternalAppServerApi` / `InternalAgentRuntimeApi` 严禁出现在任何 `src/main`（`ReleaseHardeningTest`）。宿主展示词汇留在 `bothy-protocol`；服务端只下发数据与 `Finding`，界面措辞在 `bothy-app` 中英文资源里（`FindingWordingUiTest`）。
-- **日志单一来源**：对话/插件状态统一写入 Format 4 `log.db` + `PluginFacts`；`checkNoConversationFiles` 检查 `plugins`、`bothy-server`、`bothy-mobile-server`、`bothy-app`、`bothy-voice`、`bothy-llm`、`bothy-playground` 与 Flutter Android Kotlin 源码。
+- **日志单一来源**：会话状态统一写入纯 Kotlin `SessionStore`（`.flog` 二进制帧，零 SQLite / `log.db` / 旁路会话文件）；`checkNoConversationFiles` 检查 `plugins`、`bothy-server`、`bothy-mobile-core`、`bothy-mobile-server`、`bothy-app`、`bothy-voice`、`bothy-llm`、`bothy-playground` 与 Flutter Android Kotlin 源码，仅允许经审查的 `ClassName.funcName` 级配置/密钥/缓存/资源读取豁免。
 
 ## L2 — 命名与结构规则
 - Kotlin / Java：文件名与类型 `PascalCase`（协议文件可按主题聚合多个 data class），函数/属性 `camelCase`，常量 `UPPER_SNAKE_CASE`。

@@ -15,7 +15,7 @@ import cc.noharry.agent.appserver.protocol.ModelSettingsRequests
 import cc.noharry.agent.appserver.protocol.ProviderCreateParams
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
 import cc.noharry.agent.appserver.protocol.ServiceView
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.console.ConsoleTheme
 import cc.noharry.bothy.app.frontend.LocalServer
 import cc.noharry.bothy.app.frontend.ServerAccess
@@ -39,7 +39,7 @@ class ProviderDetailUiTest {
         val server = FakeModelServer(services)
         compose.setContent {
             ConsoleTheme {
-                CompositionLocalProvider(LocalServer provides ServerAccess(ServerState(connected = true), server)) {
+                CompositionLocalProvider(LocalServer provides ServerAccess(BothyState(connected = true), server)) {
                     ProviderDetail(draft, recorded.actions, isNew = draft.id == "new", onDone = {})
                 }
             }

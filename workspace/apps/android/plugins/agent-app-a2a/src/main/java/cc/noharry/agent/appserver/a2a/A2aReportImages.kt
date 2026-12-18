@@ -2,11 +2,10 @@ package cc.noharry.agent.appserver.a2a
 import android.content.Context
 import cc.noharry.agent.a2a.ExperimentalA2aClientApi
 import cc.noharry.agent.a2a.RemoteAgentRef
-import cc.noharry.agent.appserver.runtime.imageExtension
 import cc.noharry.agent.appserver.protocol.view.GENERATED_IMAGES_DIR
-import cc.noharry.agent.appserver.server.PluginFacts
 import java.io.IOException
 import java.net.URI
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,7 +34,7 @@ internal suspend fun fetchReportPictures(
     remote: RemoteAgentRef,
     pictures: List<Pair<String, String>>,
     client: OkHttpClient = REPORT_PICTURE_CLIENT,
-    facts: PluginFacts,
+    putBlob: suspend (ByteArray, String) -> String = { bytes, _ -> sha256Hex(bytes) },
 ): List<A2aReportPicture> = withContext(Dispatchers.IO) {
     if (pictures.isEmpty()) return@withContext emptyList()
     val token = A2aTokens.read(context, remote.id)
@@ -44,10 +43,13 @@ internal suspend fun fetchReportPictures(
         val bytes = download(client, url, token) ?: return@mapNotNull null
         val extension = imageExtension(bytes)
         val mediaType = if (extension == "jpg") "image/jpeg" else "image/$extension"
-        val sha = facts.putBlob(null, bytes, mediaType)
+        val sha = putBlob(bytes, mediaType)
         A2aReportPicture("$GENERATED_IMAGES_DIR/_host/$sha.$extension", caption, sha)
     }
 }
+
+private fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 private fun download(client: OkHttpClient, url: HttpUrl, token: String): ByteArray? {
     val request = Request.Builder().url(url).apply { if (token.isNotEmpty()) header("Authorization", "Bearer $token") }.build()

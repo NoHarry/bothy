@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
 import readline from "node:readline";
-import { connect, describeItem, describeSnapshot, loadSchema } from "./bothy.mjs";
+import { connect, describeItem, describeState, loadSchema } from "./bothy.mjs";
 
-/** A server that speaks the protocol's lines: answers the handshake, a turn, and asks one approval. */
+/** A Protocol v3 server speaking line-delimited JSON-RPC without "jsonrpc". */
 function fakeServer() {
   const seen = [];
   const server = net.createServer((socket) => {
@@ -17,57 +17,75 @@ function fakeServer() {
         send({
           id: message.id,
           result: {
-            protocolVersion: 1,
-            serverInfo: { name: "bothy", version: "test" },
-            snapshot: {
-              threads: [{ sessionId: "t1", title: "去世界之窗", updatedAtEpochMillis: 1, turnCount: 1, compactedSummary: "" }],
-              activeThreadId: "t1",
-              thread: { threadId: "t1", items: [] },
-              sections: [{ type: "run", activity: "idle", isRunning: false }],
-            },
+            protocolVersion: 3,
+            serverName: "bothy",
+            serverVersion: "test",
+            approvalMode: "ASK",
+            sandboxMode: "AUTO",
           },
         });
+      } else if (message.method === "config/get") {
+        send({
+          id: message.id,
+          result: { revision: 1, providerId: "deepseek", model: "deepseek-chat", approvalMode: "ASK", sandboxMode: "AUTO", reasoningEffort: "high" },
+        });
+      } else if (message.method === "session/list") {
+        send({
+          id: message.id,
+          result: { items: [{ sessionId: "s1", title: "去世界之窗", status: "IDLE", headSeq: 1 }] },
+        });
+      } else if (message.method === "session/subscribe") {
+        send({ id: message.id, result: { sessionId: message.params.sessionId, cursorSeq: 1 } });
       } else if (message.method === "turn/start") {
-        send({ id: message.id, result: {} });
-        send({ method: "item/started", params: { threadId: "t1", item: { type: "message", id: 2, role: "ASSISTANT", content: "路线" } } });
-        send({ id: 99, method: "approval/request", params: { threadId: "t1", itemId: 3, pendingId: "p1", mode: "ASK_EVERY_TIME", toolName: "car_climate" } });
+        send({ id: message.id, result: { sessionId: message.params.sessionId, turnId: "turn-1" } });
+        send({ method: "item/started", params: { sessionId: "s1", turnId: "turn-1", cursorSeq: 2, item: { itemId: "m1", turnId: "turn-1", kind: "agent_message", status: "IN_PROGRESS", text: "路线" } } });
+        send({ id: 99, method: "approval/request", params: { sessionId: "s1", turnId: "turn-1", approvalId: "ap-1", callId: "c1", tool: "car_climate", argumentsJson: "{}", domain: "car", reason: "climate" } });
       } else if (message.id === 99) {
-        send({ method: "turn/completed", params: { threadId: "t1", requestId: "r", result: { outcome: "completed", durationMs: 1000 } } });
+        send({ method: "turn/completed", params: { sessionId: "s1", turnId: "turn-1", cursorSeq: 3, status: "COMPLETED", finalResponse: "路线" } });
       }
     });
   });
   return { server, seen };
 }
 
-test("a turn over the socket: handshake, items, an approval answered, the end", async () => {
+test("a Protocol v3 turn over the socket: handshake, items, an approval answered, completion", async () => {
   const { server, seen } = fakeServer();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const notes = [];
   let ended;
   const end = new Promise((resolve) => { ended = resolve; });
-  const { connection, result } = await connect({
+  const { connection, result: init } = await connect({
     port: server.address().port,
     approvals: true,
     onNotification: (method, params) => {
       notes.push(method);
-      if (method === "turn/completed") ended(params.result.outcome);
+      if (method === "turn/completed") ended(params.status);
     },
-    onRequest: async (method, params) => (method === "approval/request" && params.toolName === "car_climate" ? { decision: "approve" } : null),
+    onRequest: async (method, params) =>
+      method === "approval/request" && params.tool === "car_climate"
+        ? { sessionId: params.sessionId, approvalId: params.approvalId, decision: "APPROVE_ONCE" }
+        : null,
   });
-  assert.deepEqual(describeSnapshot(result).slice(0, 2), ["bothy test · protocol 1", "threads: 1 · current: 去世界之窗 (0 items)"]);
-  await connection.request("turn/start", { text: "去世界之窗" });
-  assert.equal(await end, "completed");
+  const config = await connection.request("config/get", {});
+  const sessions = await connection.request("session/list", { limit: 20 });
+  assert.deepEqual(describeState({ init, config, sessions }).slice(0, 2), [
+    "bothy test · protocol 3",
+    "sessions: 1 · latest: 去世界之窗 (IDLE)",
+  ]);
+  await connection.request("session/subscribe", { sessionId: "s1", focus: true });
+  await connection.request("turn/start", { sessionId: "s1", inputText: "去世界之窗" });
+  assert.equal(await end, "COMPLETED");
   assert.deepEqual(notes, ["item/started", "turn/completed"]);
-  assert.deepEqual(seen.find((message) => message.id === 99).result, { decision: "approve" });
+  assert.deepEqual(seen.find((message) => message.id === 99).result, { sessionId: "s1", approvalId: "ap-1", decision: "APPROVE_ONCE" });
   assert.ok(seen.every((message) => !("jsonrpc" in message)));
   connection.close();
   server.close();
 });
 
-test("items read as one line each, and quiet ones not at all", () => {
-  assert.equal(describeItem({ type: "userMessage", fullText: "开空调" }), "> 开空调");
-  assert.equal(describeItem({ type: "toolCall", toolName: "car_climate", status: "DONE" }), "  [done] car_climate");
-  assert.equal(describeItem({ type: "message", role: "THINKING", content: "先查" }), null);
+test("Protocol v3 SessionItemDto formats cleanly as one line each, quiet ones skipped", () => {
+  assert.equal(describeItem({ kind: "user_message", text: "开空调" }), "> 开空调");
+  assert.equal(describeItem({ kind: "tool_call", tool: "car_climate", status: "COMPLETED" }), "  [completed] car_climate");
+  assert.equal(describeItem({ kind: "reasoning", text: "先查" }), null);
 });
 
 test("every method the client sends or waits for is in the protocol's schema", () => {

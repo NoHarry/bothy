@@ -1,9 +1,7 @@
 package cc.noharry.bothy.server.mcp
 import android.content.Context
 import androidx.annotation.StringRes
-import cc.noharry.agent.appserver.http.AppServerHttpTransport
-import cc.noharry.agent.appserver.mcp.ScreenMcpMessages
-import cc.noharry.agent.appserver.mcp.loadMcpServers
+import cc.noharry.bothy.server.model.BothyHttpSupport
 import cc.noharry.agent.appserver.protocol.McpServer
 import cc.noharry.agent.appserver.protocol.McpServerDraft
 import cc.noharry.agent.appserver.protocol.McpServerKind
@@ -85,7 +83,7 @@ internal suspend fun probeMcpEndpoint(context: Context, endpoint: McpEndpoint): 
     val client = McpHttpClient(
         url = endpoint.url,
         headers = { endpoint.headers },
-        http = AppServerHttpTransport(app),
+        http = BothyHttpSupport.httpTransport(app),
         clientName = app.packageName,
         clientVersion = BuildConfig.VERSION_NAME,
         query = { endpoint.query },

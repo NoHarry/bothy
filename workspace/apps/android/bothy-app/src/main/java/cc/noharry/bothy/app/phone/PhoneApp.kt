@@ -22,7 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import cc.noharry.agent.appserver.protocol.A2aClientState
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.a2a.A2aClientActions
 import cc.noharry.bothy.app.a2ui.LocalPhoneA2ui
 import cc.noharry.bothy.app.console.ConsoleActions
@@ -43,7 +43,7 @@ internal enum class PhoneRoute { CHAT, PLANS, TRAJECTORY, A2A, SETTINGS }
  */
 @Composable
 internal fun PhoneApp(
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,
@@ -89,7 +89,7 @@ internal fun PhoneApp(
 @Composable
 private fun PhoneRouteContent(
     route: PhoneRoute,
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,

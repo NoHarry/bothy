@@ -11,20 +11,20 @@ public final class cc/noharry/agent/appserver/image/ImageModelConfigKt {
 }
 
 public final class cc/noharry/agent/appserver/image/ImageModelRoutesKt {
-	public static final fun imageModelRoutes (Landroid/content/Context;)Lcc/noharry/agent/appserver/server/RouteModule;
+	public static final fun imageModelExtensionRoutes (Landroid/content/Context;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun imageModelExtensionRoutes$default (Landroid/content/Context;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 }
 
-public final class cc/noharry/agent/appserver/image/ImagesPlugin : cc/noharry/agent/appserver/server/AppServerPlugin {
+public final class cc/noharry/agent/appserver/image/ImagesPlugin : cc/noharry/agent/appserver/plugin/AppServerPlugin {
 	public static final field Companion Lcc/noharry/agent/appserver/image/ImagesPlugin$Companion;
-	public fun <init> ()V
-	public fun <init> (Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun apply (Lcc/noharry/agent/appserver/server/PluginContext;)V
-	public fun clearWhileOff (Landroid/app/Application;Lcc/noharry/agent/appserver/server/DataClearing;)Z
-	public fun getId ()Ljava/lang/String;
-	public fun getNeeds ()Ljava/util/Set;
-	public fun getPreserveHostDataOnClear ()Z
-	public fun getRequired ()Z
+	public static final field PLUGIN_ID Ljava/lang/String;
+	public fun <init> (Landroid/content/Context;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Landroid/content/Context;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getPluginId ()Ljava/lang/String;
+	public fun getTrustedPublisher ()Ljava/lang/String;
+	public fun isSigned ()Z
+	public fun onShutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun register (Lcc/noharry/agent/appserver/plugin/PluginRegistrar;Lcc/noharry/agent/appserver/plugin/PluginRuntimeBridge;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class cc/noharry/agent/appserver/image/ImagesPlugin$Companion {

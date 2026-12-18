@@ -13,8 +13,6 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.*
 import cc.noharry.agent.appserver.protocol.*
 import cc.noharry.agent.appserver.protocol.OverlayCommand
-import cc.noharry.agent.appserver.protocol.TurnInterruptParams
-import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.view.*
 import cc.noharry.bothy.app.a2a.*
 import cc.noharry.bothy.app.a2ui.*
@@ -55,7 +53,7 @@ class OverlayService : Service(), OverlayBubble.Listener {
     private lateinit var useStage: AndroidUseStage
     private lateinit var voice: OverlayVoice
     private val mascot = MascotPose()
-    private var latestState: ServerState? = null
+    private var latestState: BothyState? = null
     private var renderScheduled: Boolean = false
     private var placedLandscape: Boolean? = null
     private var hud by mutableStateOf<OverlayHud?>(null)
@@ -129,7 +127,7 @@ class OverlayService : Service(), OverlayBubble.Listener {
             closedRun = hud?.phase == OverlayPhase.LIVE
             collapse()
         },
-        onStop = { if (clientView()) OverlayConnection.send(FeatureRequests.A2A_CLIENT_CANCEL, Empty) else OverlayConnection.send(ClientRequests.TURN_INTERRUPT, TurnInterruptParams()) },
+        onStop = { if (clientView()) OverlayConnection.send(FeatureRequests.A2A_CLIENT_CANCEL, Empty) else OverlayConnection.interruptTurn() },
         onToggleInput = {
             showInput = !showInput
             syncCardFocus()
@@ -701,7 +699,7 @@ class OverlayService : Service(), OverlayBubble.Listener {
     }
 
     private fun route(text: String) {
-        if (clientView()) submitClientPrompt(text) else OverlayConnection.send(ClientRequests.TURN_START, TurnStartParams(text))
+        if (clientView()) submitClientPrompt(text) else OverlayConnection.startTurn(text)
         scheduleRender(force = true)
     }
 

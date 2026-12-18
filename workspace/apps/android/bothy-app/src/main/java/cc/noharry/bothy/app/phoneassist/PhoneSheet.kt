@@ -47,7 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.frontend.LocalServer
 import cc.noharry.bothy.app.overlay.OverlayComposeOwner
@@ -60,7 +60,7 @@ import kotlin.math.roundToInt
 
 /** What the phone's sheet shows; [PhoneAssistantService] writes it on the main thread. */
 internal class PhoneSheetModel {
-    var state by mutableStateOf(ServerState(connected = false))
+    var state by mutableStateOf(BothyState(connected = false))
     var hud by mutableStateOf<OverlayHud?>(null)
 
     /** The input box is open: typing instead of speaking, or adding to the task going on. */

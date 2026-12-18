@@ -1,6 +1,6 @@
 package cc.noharry.bothy.app.phone
 
-import cc.noharry.agent.appserver.protocol.isTurnStart
+import cc.noharry.bothy.protocol.isTurnStart
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -49,9 +49,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
@@ -71,7 +71,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * further; back from it returns here.
  */
 @Composable
-internal fun PhoneTrajectory(state: ServerState, actions: ConsoleActions, turn: Long?, onBack: () -> Unit) {
+internal fun PhoneTrajectory(state: BothyState, actions: ConsoleActions, turn: Long?, onBack: () -> Unit) {
     var full by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = full) { full = false }
     val steps = remember(state.items, turn) { turnSteps(state.items, turn) }

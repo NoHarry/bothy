@@ -1,8 +1,6 @@
 package cc.noharry.agent.appserver.plans
 import android.content.Context
 import android.util.Log
-import cc.noharry.agent.appserver.console.singleLine
-import cc.noharry.agent.appserver.mcp.mcpResourceClient
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FindingCode
@@ -10,21 +8,15 @@ import cc.noharry.agent.appserver.protocol.Plan
 import cc.noharry.agent.appserver.protocol.PlanAction
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.text
-import cc.noharry.agent.appserver.runtime.modelText
-import cc.noharry.agent.appserver.tools.SchemaValidation
-import cc.noharry.agent.appserver.tools.validateInputSchema
 import cc.noharry.agent.spi.ToolDescriptor
-import cc.noharry.agent.mcp.McpRpcResponse
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.put
 
 /** A rule of [AutomationPolicy] about one tool pattern, with the reason the user hears. */
 data class PolicyRule(
@@ -115,8 +107,8 @@ internal fun resolvePlanAction(
     val tool = descriptor.name
     refuse(tool)
     val args = arguments ?: JsonObject(emptyMap())
-    (validateInputSchema(descriptor.inputSchemaJson, args.toString()) as? SchemaValidation.Invalid)?.let {
-        throw IllegalArgumentException(modelText("$tool 的参数不对：${it.message}", "$tool's arguments are wrong: ${it.message}"))
+    validateSimpleSchema(descriptor.inputSchemaJson, args.toString())?.let {
+        throw IllegalArgumentException(modelText("$tool 的参数不对：$it", "$tool's arguments are wrong: $it"))
     }
     val words = label?.let(::singleLine)?.takeIf(String::isNotEmpty)?.take(MAX_ACTION_LABEL_CHARS)
     return PlanAction(server, tool, args, words ?: descriptor.title?.takeIf(String::isNotBlank) ?: tool)
@@ -143,26 +135,19 @@ internal suspend fun runPlanActions(
  * The failure in a `tools/call` answer, or null when it went through (no error, no isError, status code 0 if any); the
  * server's own message when it gives one.
  */
-internal fun planActionProblem(response: McpRpcResponse): Finding? {
-    if (!response.ok) return response.errorMessage?.let(::text) ?: finding(FindingCode.PLANS_PROBLEM_NO_ANSWER)
-    val data = response.dataJson ?: return finding(FindingCode.PLANS_PROBLEM_NO_RESULT)
-    (data["error"] as? JsonObject)?.let { return it.text("message")?.let(::text) ?: finding(FindingCode.PLANS_PROBLEM_ERROR) }
-    val result = data["result"] as? JsonObject ?: return finding(FindingCode.PLANS_PROBLEM_NO_RESULT)
+internal fun planActionProblem(ok: Boolean, errorMessage: String?, data: JsonObject?): Finding? {
+    if (!ok) return errorMessage?.let(::text) ?: finding(FindingCode.PLANS_PROBLEM_NO_ANSWER)
+    val root = data ?: return finding(FindingCode.PLANS_PROBLEM_NO_RESULT)
+    (root["error"] as? JsonObject)?.let { return it.text("message")?.let(::text) ?: finding(FindingCode.PLANS_PROBLEM_ERROR) }
+    val result = root["result"] as? JsonObject ?: return finding(FindingCode.PLANS_PROBLEM_NO_RESULT)
     val status = (result["structuredContent"] as? JsonObject)?.get("status") as? JsonObject
     val code = (status?.get("code") as? JsonPrimitive)?.intOrNull
     val failed = (result["isError"] as? JsonPrimitive)?.booleanOrNull == true || (code != null && code != 0)
     return if (failed) status?.text("message")?.let(::text) ?: finding(FindingCode.PLANS_PROBLEM_REFUSED) else null
 }
 
-/** One direct call; the durable claim and result are owned by [PlanEffects]. */
-internal suspend fun callPlanAction(app: Context, action: PlanAction): Finding? {
-    val client = mcpResourceClient(app, action.server) ?: return finding(FindingCode.PLANS_PROBLEM_OFFLINE, action.server)
-    return planActionProblem(client.sendRequest(TOOLS_CALL, buildJsonObject { put("name", action.tool); put("arguments", action.arguments) }))
-}
-
 private fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
 
-private const val TOOLS_CALL = "tools/call"
 private const val POLICY_FILE = "automation-policy.json"
 private const val MAX_ACTION_LABEL_CHARS = 20
 internal const val MAX_PLAN_ACTIONS = 5

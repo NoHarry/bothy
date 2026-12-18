@@ -171,4 +171,41 @@ class FullScreenTuiModelTest {
         assertEquals(TuiKeyEvent.Up, TuiKeyReader.readNext(reader, 50L))
         assertEquals(TuiKeyEvent.PageUp, TuiKeyReader.readNext(reader, 50L))
     }
+
+    @Test
+    fun multilineToolCommandNeverLeaksNewlinesIntoFrameRows() {
+        val model = newModel(ready = true)
+        val args = """{"command":"node -e \"const s=fs.readFileSync('pelican-bike.html');\nconsole.log(s.length)\""}"""
+        model.onTraceEvent(TuiTraceEvent.ToolStarted("t-1", "exec_command", args))
+        model.onTraceEvent(TuiTraceEvent.ToolCompleted("t-1", "exec_command", args, """{"ok":true}""", "COMPLETED"))
+        val frame = model.renderFrame(96, 22)
+        assertEquals(22, frame.rows.size)
+        frame.rows.forEachIndexed { idx, row ->
+            assertFalse("Row $idx must not contain raw LF", '\n' in row)
+            assertFalse("Row $idx must not contain raw CR", '\r' in row)
+            assertEquals("Row $idx must match exact screen width", 96, TuiTheme.visibleWidth(row))
+        }
+        val composerTop = TuiTheme.stripAnsi(frame.rows[frame.rows.size - 5])
+        assertTrue("Composer top border must stay intact: '$composerTop'", composerTop.trim().startsWith("╭") && composerTop.trim().endsWith("╮"))
+    }
+
+    @Test
+    fun applyConfigSyncsReasoningEffortLive() {
+        val model = newModel(ready = true)
+        val base = ConfigSnapshotDto(
+            revision = 2L, providerId = "deepseek", model = "deepseek-chat",
+            baseUrl = "https://api.deepseek.com/v1", wire = "chat_completions",
+            approvalMode = ApprovalMode.APPROVE_ALL, hasApiKey = true, reasoningEffort = "high",
+        )
+        model.applyConfig(base, updatePolicy = true)
+        assertEquals("high", model.reasoningEffort)
+        assertEquals(ApprovalMode.APPROVE_ALL, model.approvalMode)
+        val highPlain = model.renderFrame(100, 22).rows.joinToString("\n") { TuiTheme.stripAnsi(it) }
+        assertTrue("Header/footer should show effort high:\n$highPlain", "effort high" in highPlain)
+
+        model.applyConfig(base.copy(revision = 3L, reasoningEffort = null), updatePolicy = false)
+        assertEquals(null, model.reasoningEffort)
+        val autoPlain = model.renderFrame(100, 22).rows.joinToString("\n") { TuiTheme.stripAnsi(it) }
+        assertTrue("Header/footer should reset to effort auto:\n$autoPlain", "effort auto" in autoPlain)
+    }
 }

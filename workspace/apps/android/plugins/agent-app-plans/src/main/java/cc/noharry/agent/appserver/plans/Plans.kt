@@ -1,9 +1,7 @@
 package cc.noharry.agent.appserver.plans
-import cc.noharry.agent.appserver.console.singleLine
 import cc.noharry.agent.appserver.protocol.CalendarDate
 import cc.noharry.agent.appserver.protocol.DEFAULT_WATCH_POLL_MS
 import cc.noharry.agent.appserver.protocol.UtcOffset
-import cc.noharry.agent.appserver.tools.sensitiveIn
 import cc.noharry.agent.appserver.protocol.Plan
 import cc.noharry.agent.appserver.protocol.PlanAction
 import cc.noharry.agent.appserver.protocol.PlanFiring
@@ -13,7 +11,6 @@ import cc.noharry.agent.appserver.protocol.WatchMode
 import cc.noharry.agent.appserver.protocol.WatchOp
 import cc.noharry.agent.appserver.protocol.repeatAt
 import cc.noharry.agent.appserver.protocol.view.valueText
-import cc.noharry.agent.appserver.runtime.modelText
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate

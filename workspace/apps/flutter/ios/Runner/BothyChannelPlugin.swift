@@ -1,31 +1,30 @@
+import BothyMobileCore
 import Flutter
 import Foundation
+import UIKit
 
-/// Phase 0 iOS stub plugin for the Bothy Mobile protocol, protocol_control, and device channels.
-///
-/// Embedded iOS runtime support arrives with the Phase 3 KMP backend; until then, JSON-RPC requests
-/// receive a structured `-32003` error (`IOS_RUNTIME_PENDING`, non-retryable), `protocol_control`
-/// returns monotonically increasing connection generations matching Android's contract, and
-/// `getDeviceStatus` reports iOS capability flags.
+/// Embedded iOS KMP 1.0 plugin bridging Flutter's protocol, protocol_control, and device channels
+/// to `BothyIosMobileBridge` (`IosAppServerHost` + `.flog` + `IosKeychainStore` + `CoreModelsPlugin`).
 public final class BothyChannelPlugin: NSObject, FlutterPlugin {
   private static let protocolChannelName = "cc.noharry.bothy.mobile/protocol"
   private static let protocolControlChannelName = "cc.noharry.bothy.mobile/protocol_control"
   private static let deviceChannelName = "cc.noharry.bothy.mobile/device"
-  private static let iosPendingCode = -32003
-  private static let iosPendingErrorCode = "IOS_RUNTIME_PENDING"
-  private static let iosPendingMessage =
-    "IOS_RUNTIME_PENDING: Embedded iOS runtime awaits Phase 3 KMP backend; " +
-    "use Debug TCP transport for simulator UI testing."
+  private static let profileFolderName = "bothy-mobile-profile"
+  private static let backgroundDrainTimeoutMs: Int64 = 4_500
 
+  private static let sharedBridge: BothyIosMobileBridge = createSharedBridge()
+
+  private let bridge: BothyIosMobileBridge
   private let protocolChannel: FlutterBasicMessageChannel
   private let protocolControlChannel: FlutterMethodChannel
-  private var generationCounter: Int = 0
-  private var activeGeneration: Int?
+  private var activeGeneration: Int64?
 
   private init(
+    bridge: BothyIosMobileBridge,
     protocolChannel: FlutterBasicMessageChannel,
     protocolControlChannel: FlutterMethodChannel
   ) {
+    self.bridge = bridge
     self.protocolChannel = protocolChannel
     self.protocolControlChannel = protocolControlChannel
     super.init()
@@ -47,112 +46,156 @@ public final class BothyChannelPlugin: NSObject, FlutterPlugin {
       binaryMessenger: messenger
     )
     let instance = BothyChannelPlugin(
+      bridge: sharedBridge,
       protocolChannel: protocolChannel,
       protocolControlChannel: protocolControlChannel
     )
     registrar.addMethodCallDelegate(instance, channel: deviceChannel)
-    protocolControlChannel.setMethodCallHandler { [weak instance] call, result in
-      guard let instance else {
-        result(FlutterError(code: "DETACHED", message: "Plugin detached.", details: nil))
-        return
+    instance.bindHandlers()
+  }
+
+  /// Drains active turns and closes `.flog`/`.lock` descriptors before iOS suspends (`0xdead10cc`).
+  public static func prepareForBackground(application: UIApplication) {
+    var taskId: UIBackgroundTaskIdentifier = .invalid
+    taskId = application.beginBackgroundTask(withName: "bothy-flog-drain") {
+      if taskId != .invalid {
+        application.endBackgroundTask(taskId)
+        taskId = .invalid
       }
-      instance.handleControlCall(call, result: result)
     }
-    protocolChannel.setMessageHandler { [weak instance] message, reply in
-      guard let instance else {
-        reply("error:detached")
-        return
+    sharedBridge.prepareForBackground(timeoutMillis: backgroundDrainTimeoutMs) { _ in
+      DispatchQueue.main.async {
+        if taskId != .invalid {
+          application.endBackgroundTask(taskId)
+          taskId = .invalid
+        }
       }
-      guard
-        let frame = message as? String,
-        !frame.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      else {
-        reply("error:empty_frame")
-        return
-      }
-      guard instance.activeGeneration != nil else {
-        reply("error:not_connected")
-        return
-      }
-      reply("ok")
-      instance.handleProtocolFrame(frame)
     }
+  }
+
+  /// Re-opens turn admission after the iOS app returns to the foreground.
+  public static func resumeFromBackground() {
+    sharedBridge.resumeFromBackground()
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "getDeviceStatus":
-      result([
-        "platform": "ios",
-        "androidUseSupported": false,
-        "deviceToolsSupported": false,
-      ])
+      result(bridge.deviceStatus())
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func bindHandlers() {
+    protocolControlChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(FlutterError(code: "DETACHED", message: "Plugin detached.", details: nil))
+        return
+      }
+      self.handleControlCall(call, result: result)
+    }
+    protocolChannel.setMessageHandler { [weak self] message, reply in
+      guard let self else {
+        reply("error:detached")
+        return
+      }
+      self.handleProtocolMessage(message, reply: reply)
     }
   }
 
   private func handleControlCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "connect":
-      generationCounter += 1
-      activeGeneration = generationCounter
-      result(generationCounter)
+      let gen = openBridgeConnection()
+      activeGeneration = gen
+      result(Int(gen))
     case "disconnect":
       let requestedGen = Self.extractGeneration(call.arguments)
       if let requestedGen, requestedGen != activeGeneration {
         result(false)
         return
       }
+      let targetGen = requestedGen ?? activeGeneration ?? -1
       activeGeneration = nil
-      result(true)
+      result(bridge.disconnect(generation: targetGen))
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  private static func extractGeneration(_ arguments: Any?) -> Int? {
+  private func openBridgeConnection() -> Int64 {
+    var assignedGeneration: Int64 = 0
+    assignedGeneration = bridge.connect(
+      onFrame: { [weak self] frame in
+        DispatchQueue.main.async {
+          guard let self, self.activeGeneration == assignedGeneration else { return }
+          self.protocolChannel.sendMessage(frame)
+        }
+      },
+      onClosed: { [weak self] reason in
+        DispatchQueue.main.async {
+          guard let self, self.activeGeneration == assignedGeneration else { return }
+          self.activeGeneration = nil
+          self.protocolControlChannel.invokeMethod(
+            "onDisconnected",
+            arguments: ["generation": Int(assignedGeneration), "reason": reason]
+          )
+        }
+      }
+    )
+    return assignedGeneration
+  }
+
+  private func handleProtocolMessage(_ message: Any?, reply: @escaping FlutterReply) {
+    guard
+      let frame = message as? String,
+      !frame.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else {
+      reply("error:empty_frame")
+      return
+    }
+    guard let gen = activeGeneration else {
+      reply("error:not_connected")
+      return
+    }
+    reply(bridge.sendFrame(generation: gen, frame: frame))
+  }
+
+  private static func extractGeneration(_ arguments: Any?) -> Int64? {
     if let number = arguments as? NSNumber {
-      return number.intValue
+      return number.int64Value
     }
     if let map = arguments as? [String: Any], let number = map["generation"] as? NSNumber {
-      return number.intValue
+      return number.int64Value
     }
     return nil
   }
 
-  private func handleProtocolFrame(_ frame: String) {
-    guard
-      let frameGeneration = activeGeneration,
-      let data = frame.data(using: .utf8),
-      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let method = json["method"] as? String,
-      !method.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      let id = json["id"],
-      !(id is NSNull)
-    else {
-      return
-    }
-    let errorPayload: [String: Any] = [
-      "id": id,
-      "error": [
-        "code": Self.iosPendingCode,
-        "message": Self.iosPendingMessage,
-        "data": [
-          "code": Self.iosPendingErrorCode,
-          "retryable": false,
-        ],
-      ],
-    ]
-    guard
-      let responseData = try? JSONSerialization.data(withJSONObject: errorPayload),
-      let responseText = String(data: responseData, encoding: .utf8)
-    else {
-      return
-    }
-    DispatchQueue.main.async { [weak self] in
-      guard let self, self.activeGeneration == frameGeneration else { return }
-      self.protocolChannel.sendMessage(responseText)
-    }
+  private static func createSharedBridge() -> BothyIosMobileBridge {
+    let profileUrl = resolveExcludedProfileDirectory()
+    #if targetEnvironment(simulator)
+    let allowFallback = true
+    #else
+    let allowFallback = false
+    #endif
+    return BothyIosMobileBridge(
+      profileRoot: profileUrl.path,
+      keychainService: BothyIosMobileBridge.companion.DEFAULT_KEYCHAIN_SERVICE,
+      keychainAccessGroup: nil,
+      allowKeychainFallback: allowFallback
+    )
+  }
+
+  private static func resolveExcludedProfileDirectory() -> URL {
+    let fm = FileManager.default
+    let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      ?? fm.temporaryDirectory
+    var profileUrl = base.appendingPathComponent(profileFolderName, isDirectory: true)
+    try? fm.createDirectory(at: profileUrl, withIntermediateDirectories: true)
+    var resourceValues = URLResourceValues()
+    resourceValues.isExcludedFromBackup = true
+    try? profileUrl.setResourceValues(resourceValues)
+    return profileUrl
   }
 }

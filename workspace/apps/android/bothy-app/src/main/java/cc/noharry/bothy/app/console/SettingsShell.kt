@@ -36,7 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.a2a.A2aProfilesPane
 import cc.noharry.bothy.app.console.ui.SelectableOptionRow
@@ -69,7 +69,7 @@ internal enum class SettingsSection(@StringRes val label: Int) {
 }
 
 @Composable
-internal fun SettingsShell(state: ServerState, actions: ConsoleActions, onBack: () -> Unit, modifier: Modifier) {
+internal fun SettingsShell(state: BothyState, actions: ConsoleActions, onBack: () -> Unit, modifier: Modifier) {
     var sectionName by rememberSaveable { mutableStateOf(SettingsSection.GENERAL.name) }
     // A phone lists the sections and opens one at a time (owner 2026-11-02: 做一套手机适配的界面).
     var opened by rememberSaveable { mutableStateOf(false) }
@@ -117,7 +117,7 @@ private fun SettingsSectionList(selected: SettingsSection?, modifier: Modifier, 
 @Composable
 internal fun SettingsSectionContent(
     section: SettingsSection,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     openSection: (SettingsSection) -> Unit,
 ) {
@@ -147,7 +147,7 @@ internal fun SettingsSectionContent(
 }
 
 @Composable
-private fun SettingsModelsContent(state: ServerState, actions: ConsoleActions) {
+private fun SettingsModelsContent(state: BothyState, actions: ConsoleActions) {
     var pageName by rememberSaveable { mutableStateOf(SettingsPage.PROVIDERS.name) }
     var profileId by rememberSaveable { mutableStateOf<String?>(null) }
     val navigation = SettingsNavigationState(SettingsPage.valueOf(pageName), profileId)
@@ -188,7 +188,7 @@ private fun SettingsCapabilitiesContent() {
 }
 
 @Composable
-private fun SettingsConnectionsContent(state: ServerState, actions: ConsoleActions) {
+private fun SettingsConnectionsContent(state: BothyState, actions: ConsoleActions) {
     var tab by rememberSaveable { mutableStateOf("MCP") }
     Column(Modifier.fillMaxSize()) {
         SettingsTabs(listOf("MCP", "A2A"), tab) { tab = it }

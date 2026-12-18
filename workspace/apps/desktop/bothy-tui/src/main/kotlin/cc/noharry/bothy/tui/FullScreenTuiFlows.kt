@@ -104,7 +104,6 @@ internal class FullScreenTuiFlows(
                         val cfg = session.getConfig(); val ws = session.refreshWorkspaceStatus()
                         postUi {
                             model.applyConfig(cfg, updatePolicy = false)
-                            model.reasoningEffort = ws?.reasoningEffort
                             model.appendInfoCard("Configuration (rev ${cfg.revision})", model.buildConfigCardLines(cfg, ws))
                         }
                     }
@@ -129,11 +128,10 @@ internal class FullScreenTuiFlows(
             val ws = session.refreshWorkspaceStatus()
             postUi {
                 model.applyConfig(cfg, updatePolicy = false)
-                model.reasoningEffort = ws?.reasoningEffort
                 val status = if (model.modelReady) "READY" else "NOT READY"
                 val sess = model.sessionTitle ?: "new chat"
                 model.appendNotice(
-                    "$status · ${cfg.providerId}/${cfg.model} [${cfg.wire} · effort=${ws?.reasoningEffort ?: "auto"}] · $sess",
+                    "$status · ${cfg.providerId}/${cfg.model} [${cfg.wire} · effort=${cfg.reasoningEffort ?: ws?.reasoningEffort ?: "auto"}] · $sess",
                     if (model.modelReady) NoticeKind.OK else NoticeKind.WARN,
                 )
             }
@@ -142,7 +140,7 @@ internal class FullScreenTuiFlows(
 
     fun launchNewSession() {
         scope.launch {
-            val created = session.createAndFocusSession(approvalMode = model.approvalMode)
+            val created = session.createAndFocusSession(approvalMode = null)
             postUi {
                 model.resetSessionState(created.sessionId, title = null)
                 model.clearTranscript()
@@ -315,11 +313,10 @@ internal class FullScreenTuiFlows(
     private fun applyReasoningEffort(raw: String) {
         scope.launch {
             try {
-                val updated = session.setConfigOption("reasoning", raw)
-                val ws = session.refreshWorkspaceStatus()
+                val updated = session.setConfigOption("reasoningEffort", raw)
+                session.refreshWorkspaceStatus()
                 postUi {
                     model.applyConfig(updated, updatePolicy = false)
-                    model.reasoningEffort = ws?.reasoningEffort ?: raw.takeUnless { it.equals("default", true) }
                     model.appendNotice("Reasoning effort → ${model.reasoningEffort ?: "auto"}", NoticeKind.OK)
                 }
             } catch (e: Exception) {

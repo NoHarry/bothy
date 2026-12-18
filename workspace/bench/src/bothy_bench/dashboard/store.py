@@ -128,7 +128,7 @@ SUITE_CATALOG: list[dict[str, Any]] = [
         "inspect_task": "bothy_bench/android_world",
         "title": "AndroidWorld (116 题 · google-research/android_world)",
         "target_env": "device",
-        "description": "google-research/android_world 官方 116 道真实 Android GUI 操控任务（24 个开源 App），由 Bothy agent-android-use 执行 + 官方 is_successful(env) 终态判分。",
+        "description": "google-research/android_world 官方 116 道真实 Android GUI 操控任务（24 个开源 App），由 Bothy agent-kit AndroidUsePlugin 执行 + 官方 is_successful(env) 终态判分。",
         "slices": [
             {"id": "all", "label": "All 完整 116 题", "count": 116},
             {"id": "core30", "label": "Core 均匀抽样 (30 题)", "count": 30},

@@ -99,7 +99,7 @@ class ThreadDrawer extends StatelessWidget {
                           for (final thread in group.threads)
                             _ThreadTile(
                               thread: thread,
-                              selected: thread.sessionId == state.activeThreadId,
+                              selected: thread.sessionId == state.focusedSessionId,
                               running: state.isThreadRunning(thread.sessionId),
                               hasApproval:
                                   state.threadHasPendingApproval(thread.sessionId),

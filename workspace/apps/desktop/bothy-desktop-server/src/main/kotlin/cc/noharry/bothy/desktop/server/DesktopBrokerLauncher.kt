@@ -5,6 +5,7 @@
 
 package cc.noharry.bothy.desktop.server
 
+import cc.noharry.agent.appserver.protocol.ApprovalMode
 import cc.noharry.agent.appserver.protocol.ApprovalRequestParams
 import cc.noharry.agent.appserver.protocol.ApprovalRespondParams
 import cc.noharry.agent.appserver.protocol.ConnectionCeilingDto
@@ -150,7 +151,8 @@ object DesktopBrokerLauncher {
     }
 
     private fun buildCeiling(overrides: DesktopConfigOverrides, cfg: DesktopHostConfig) = ConnectionCeilingDto(
-        interactive = !overrides.headless, maxApprovalMode = cfg.approvalMode,
+        interactive = !overrides.headless,
+        maxApprovalMode = if (overrides.headless) cfg.approvalMode else ApprovalMode.APPROVE_ALL,
         allowShell = cfg.enableShellTools, allowFileEdit = cfg.enablePatchTool, minSandboxMode = effectiveClientSandbox(cfg.sandboxMode),
     )
 

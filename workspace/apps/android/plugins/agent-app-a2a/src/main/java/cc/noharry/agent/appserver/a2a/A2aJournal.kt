@@ -1,66 +1,128 @@
-@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
-
 package cc.noharry.agent.appserver.a2a
 
 import android.content.Context
 import cc.noharry.agent.appserver.protocol.DelegationStage
 import cc.noharry.agent.appserver.protocol.DelegationView
-import cc.noharry.agent.appserver.server.PluginFacts
 import java.io.File
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.*
 
-/** A2A effects and reports commit before tool results or delivery. The view and polling jobs are disposable. */
-internal class A2aJournal(private val facts: PluginFacts) {
-    val view = facts.projection(A2aProjection)
+internal data class A2aEntry(
+    val delegation: A2aDelegation,
+    val view: DelegationView,
+    val open: Boolean = true,
+    val question: A2aPendingQuestion? = null,
+    val reportNumber: Int = 0,
+)
+
+internal data class A2aLoggedReport(
+    val deliveryKey: String,
+    val taskId: String,
+    val kind: String,
+    val stage: DelegationStage,
+    val report: A2aReport,
+    val pictures: List<String> = emptyList(),
+)
+
+internal data class A2aLogState(
+    val entries: Map<String, A2aEntry> = emptyMap(),
+    val reports: Map<String, A2aLoggedReport> = emptyMap(),
+    val deliveredKeys: Set<String> = emptySet(),
+) {
+    fun questions(agentLabel: String, nowMillis: Long): List<A2aPendingQuestion> =
+        entries.values.mapNotNull { entry ->
+            entry.question?.takeIf { it.agentLabel == agentLabel && nowMillis - it.askedAtEpochMillis <= PENDING_QUESTION_TTL_MS }
+        }.sortedBy { it.askedAtEpochMillis }
+}
+
+/** Coroutine-safe in-memory delegation journal (zero SQLite / legacy PluginFacts). */
+internal class A2aJournal {
     private val lock = Mutex()
+    private var current = A2aLogState()
 
-    suspend fun read(): A2aLogState = materializeA2aState(facts, view.host())
+    suspend fun read(): A2aLogState = lock.withLock { current }
 
     suspend fun delegated(delegation: A2aDelegation): A2aEntry = lock.withLock {
-        appendA2aFact(facts, "delegated", delegation.json(), key = a2aFactKey("task", delegation.taskId))
-        checkNotNull(read().entries[delegation.taskId])
+        current.entries[delegation.taskId]?.let { return@withLock it }
+        val view = DelegationView(
+            taskId = delegation.taskId,
+            profileId = delegation.profileId,
+            agentLabel = delegation.agentLabel,
+            request = delegation.instruction,
+            stage = DelegationStage.DELIVERED,
+            startedAtEpochMillis = delegation.startedAtEpochMillis,
+            updatedAtEpochMillis = delegation.startedAtEpochMillis,
+        )
+        val entry = A2aEntry(delegation = delegation, view = view, open = true)
+        current = current.copy(entries = current.entries + (delegation.taskId to entry))
+        entry
     }
 
     suspend fun answered(taskId: String) = lock.withLock {
-        if (read().entries[taskId]?.question != null) facts.append(null, "answered", buildJsonObject { put("taskId", taskId) })
+        val entry = current.entries[taskId] ?: return@withLock
+        if (entry.question == null) return@withLock
+        current = current.copy(entries = current.entries + (taskId to entry.copy(question = null)))
     }
 
-    /** Repeated identical polls do not append. Time alone is not a state change. */
     suspend fun state(taskId: String, view: DelegationView, open: Boolean) = lock.withLock {
-        val previous = read().entries[taskId] ?: return@withLock
+        val previous = current.entries[taskId] ?: return@withLock
         if (previous.open == open && previous.view.copy(updatedAtEpochMillis = 0) == view.copy(updatedAtEpochMillis = 0)) return@withLock
-        appendA2aFact(facts, "state", buildJsonObject {
-            put("taskId", taskId); put("state", view.stage.name); put("open", open)
-            put("at", view.updatedAtEpochMillis)
-            put("view", Json.encodeToJsonElement(DelegationView.serializer(), view))
-            putJsonObject("about") { put("thread", previous.delegation.threadId) }
-        })
+        current = current.copy(entries = current.entries + (taskId to previous.copy(view = view, open = open)))
     }
 
-    suspend fun report(taskId: String, kind: String, report: A2aReport, view: DelegationView,
-        stage: DelegationStage, question: String, pictures: List<String>,
+    suspend fun report(
+        taskId: String,
+        kind: String,
+        report: A2aReport,
+        view: DelegationView,
+        stage: DelegationStage,
+        question: String,
+        pictures: List<String>,
     ): A2aLoggedReport = lock.withLock {
-        val state = read()
-        val entry = checkNotNull(state.entries[taskId])
-        if (!entry.open) state.reports.values.lastOrNull { it.taskId == taskId }?.let { return@withLock it }
+        val entry = checkNotNull(current.entries[taskId])
+        if (!entry.open) current.reports.values.lastOrNull { it.taskId == taskId }?.let { return@withLock it }
         val number = entry.reportNumber + 1
         val deliveryKey = "a2a:$taskId:$number"
-        appendA2aFact(facts, "report", buildJsonObject {
-            put("taskId", taskId); put("number", number); put("kind", kind); put("stage", stage.name)
-            put("display", report.display); put("model", report.model); put("question", question); put("deliveryKey", deliveryKey)
-            put("view", Json.encodeToJsonElement(DelegationView.serializer(), view))
-            putJsonArray("pictures") { pictures.forEach { add(it) } }
-            putJsonObject("about") { put("thread", entry.delegation.threadId) }
-        }, key = a2aFactKey("report", taskId, number))
-        checkNotNull(read().reports[deliveryKey])
+        val pendingQuestion = if (stage == DelegationStage.ASKING && question.isNotBlank()) {
+            A2aPendingQuestion(entry.delegation.agentLabel, taskId, question, view.updatedAtEpochMillis)
+        } else null
+        val updatedEntry = entry.copy(
+            view = view,
+            open = false,
+            question = pendingQuestion,
+            reportNumber = number,
+        )
+        val logged = A2aLoggedReport(
+            deliveryKey = deliveryKey,
+            taskId = taskId,
+            kind = kind,
+            stage = stage,
+            report = report.copy(taskId = taskId, deliveryKey = deliveryKey, threadId = entry.delegation.threadId),
+            pictures = pictures,
+        )
+        current = current.copy(
+            entries = current.entries + (taskId to updatedEntry),
+            reports = current.reports + (deliveryKey to logged),
+        )
+        logged
+    }
+
+    suspend fun markDelivered(taskId: String) = lock.withLock {
+        val matching = current.reports.values.filter { it.taskId == taskId }
+        if (matching.isEmpty()) return@withLock
+        val nextDelivered = current.deliveredKeys + matching.map { it.deliveryKey }
+        val entry = current.entries[taskId]
+        val finalStage = matching.last().stage
+        val nextEntries = if (entry != null) {
+            current.entries + (taskId to entry.copy(view = entry.view.copy(stage = finalStage)))
+        } else current.entries
+        current = current.copy(entries = nextEntries, deliveredKeys = nextDelivered)
     }
 }
 
+private const val PENDING_QUESTION_TTL_MS = 30 * 60 * 1_000L
 private val legacyDelegationFiles = Any()
 
-/** Only this plugin's old conversation copies go; profiles and access credentials are configuration. */
 internal fun clearA2aLegacyFiles(context: Context, listArchive: (File) -> Array<File>? = { it.listFiles() }): Boolean = synchronized(legacyDelegationFiles) {
     val root = context.noBackupFilesDir
     val archive = File(root, "legacy-0.5")

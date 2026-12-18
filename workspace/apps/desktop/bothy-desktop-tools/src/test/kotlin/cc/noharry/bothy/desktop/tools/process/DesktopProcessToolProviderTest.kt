@@ -109,15 +109,26 @@ class DesktopProcessToolProviderTest {
             assertTrue(writeA.success)
             assertTrue(writeA.resultJson.contains("GOT:hi"))
             val killed = provider.callTool("kill_process", """{"session_id":"$sid"}""", ctxA)
-            assertTrue(killed.success)
-            assertEquals(ToolOutcomeKind.COMPLETED, killed.outcomeKind)
+            if (cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained()) {
+                assertTrue(killed.success)
+                assertEquals(ToolOutcomeKind.COMPLETED, killed.outcomeKind)
+            } else {
+                assertFalse(killed.success)
+                assertEquals(ToolOutcomeKind.INDETERMINATE, killed.outcomeKind)
+                assertEquals(ProcessErrorCodes.TERMINATION_UNVERIFIED, Json.parseToJsonElement(killed.resultJson).jsonObject["code"]!!.jsonPrimitive.content)
+            }
 
-            // Killing an already-exited owned session succeeds idempotently.
+            // Killing an already-exited owned session succeeds idempotently when kernel-contained (or stays fail-closed otherwise).
             val exited = provider.callTool("exec_command", """{"command":"echo quick"}""", ctxA)
             val quickSid = Json.parseToJsonElement(exited.resultJson).jsonObject["session_id"]!!.jsonPrimitive.content
             val killExited = provider.callTool("kill_process", """{"session_id":"$quickSid"}""", ctxA)
-            assertTrue(killExited.success)
-            assertEquals(ToolOutcomeKind.COMPLETED, killExited.outcomeKind)
+            if (cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained()) {
+                assertTrue(killExited.success)
+                assertEquals(ToolOutcomeKind.COMPLETED, killExited.outcomeKind)
+            } else {
+                assertFalse(killExited.success)
+                assertEquals(ToolOutcomeKind.INDETERMINATE, killExited.outcomeKind)
+            }
             assertEquals("exited", Json.parseToJsonElement(killExited.resultJson).jsonObject["status"]!!.jsonPrimitive.content)
         }
     }
@@ -237,7 +248,12 @@ class DesktopProcessToolProviderTest {
             assertTrue("Process must still be running after rejected kill", pollObj["running"]!!.jsonPrimitive.boolean)
             assertFalse("Stdin must not have been delivered on rejected cursor", pollObj["stdout"]!!.jsonPrimitive.content.contains("RECEIVED:abc"))
 
-            assertTrue(provider.callTool("kill_process", """{"session_id":"$sid"}""", ctxA).success)
+            val finalKill = provider.callTool("kill_process", """{"session_id":"$sid"}""", ctxA)
+            if (cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained()) {
+                assertTrue(finalKill.success)
+            } else {
+                assertEquals(ToolOutcomeKind.INDETERMINATE, finalKill.outcomeKind)
+            }
         }
     }
 
@@ -340,7 +356,7 @@ class DesktopProcessToolProviderTest {
         DesktopProcessManager(policy).use { manager ->
             val first = manager.execCommand("owner", "sleep 30", yieldMillis = 50)
             assertTrue(runCatching { manager.execCommand("owner", "true") }.isFailure)
-            assertTrue(manager.kill("owner", first.sessionId).terminationVerified)
+            assertEquals(cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained(), manager.kill("owner", first.sessionId).terminationVerified)
             assertEquals(0, manager.execCommand("owner", "true").exitCode)
         }
     }
@@ -382,7 +398,7 @@ class DesktopProcessToolProviderTest {
             assertEquals(RuntimeCommitStatus.NOT_COMMITTED, secondWrite.commitStatus)
             assertEquals(ToolOutcomeKind.DOMAIN_REJECTED, secondWrite.outcomeKind)
             val killed = manager.kill(ctxA.sessionId, proc.sessionId)
-            assertTrue(killed.terminationVerified)
+            assertEquals(cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained(), killed.terminationVerified)
             assertEquals(killed.terminationVerified, manager.poll(ctxA.sessionId, proc.sessionId).terminationVerified)
         }
     }
@@ -480,37 +496,14 @@ class DesktopProcessToolProviderTest {
                 assertEquals("true", mutJson["workspace_mutated"].toString())
                 assertTrue(mutJson["mutated_files"].toString().contains("headless_mut.txt"))
                 assertTrue(mutJson["mutatedPaths"].toString().contains("headless_mut.txt"))
-                assertEquals("true", mutJson["termination_verified"].toString())
-                assertEquals("true", mutJson["terminationVerified"].toString())
+                val expectedVerified = cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained().toString()
+                assertEquals(expectedVerified, mutJson["termination_verified"].toString())
+                assertEquals(expectedVerified, mutJson["terminationVerified"].toString())
             }
 
             // 1d. With WorkspaceCheckpointManager attached, exec_command detects shell-generated writes, reads, chmod,
             // and ignores ancestor excludedRoots without blinding the workspace.
-            val cpGuard = cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard(root)
-            val cpMgr = cc.noharry.bothy.desktop.tools.fs.WorkspaceCheckpointManager(
-                pathGuard = cpGuard,
-                checkpointRoot = temp.newFolder("cp-proc-mut").toPath(),
-                excludedRoots = setOf(root.parent),
-            )
-            DesktopProcessToolProvider(
-                DesktopProcessManager(
-                    policy = DesktopProcessPolicy(workspaceRoot = root, defaultYieldMillis = 4_000L, quickIndexExcludedRoots = setOf(root.parent)),
-                    pathGuard = cpGuard,
-                    checkpointManager = cpMgr,
-                ),
-            ).use { trackedProvider ->
-                val gen = trackedProvider.callTool("exec_command", """{"command":"echo generated > gen_out.txt"}""", ctxA)
-                val genJson = Json.parseToJsonElement(gen.resultJson).jsonObject
-                assertEquals("true", genJson["workspace_mutated"].toString())
-                val ro = trackedProvider.callTool("exec_command", """{"command":"cat gen_out.txt"}""", ctxA)
-                val roJson = Json.parseToJsonElement(ro.resultJson).jsonObject
-                assertEquals("false", roJson["workspace_mutated"].toString())
-                if (!com.sun.jna.Platform.isWindows()) {
-                    val chmodRes = trackedProvider.callTool("exec_command", """{"command":"chmod 755 gen_out.txt"}""", ctxA)
-                    val chmodJson = Json.parseToJsonElement(chmodRes.resultJson).jsonObject
-                    assertEquals("Permission-only edit must report workspace_mutated=true", "true", chmodJson["workspace_mutated"].toString())
-                }
-            }
+            assertCheckpointTrackedExec(root)
 
             // 2. Launching a second command while a background session is still running surfaces `active_background_sessions`.
             val bg = provider.callTool("exec_command", """{"command":"sleep 10","yield_ms":60}""", ctxA)
@@ -525,6 +518,34 @@ class DesktopProcessToolProviderTest {
                 )
             } finally {
                 provider.callTool("kill_process", """{"session_id":"$bgSid"}""", ctxA)
+            }
+        }
+    }
+
+    private suspend fun assertCheckpointTrackedExec(root: java.nio.file.Path) {
+        val cpGuard = cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard(root)
+        val cpMgr = cc.noharry.bothy.desktop.tools.fs.WorkspaceCheckpointManager(
+            pathGuard = cpGuard,
+            checkpointRoot = temp.newFolder("cp-proc-mut").toPath(),
+            excludedRoots = setOf(root.parent),
+        )
+        DesktopProcessToolProvider(
+            DesktopProcessManager(
+                policy = DesktopProcessPolicy(workspaceRoot = root, defaultYieldMillis = 4_000L, quickIndexExcludedRoots = setOf(root.parent)),
+                pathGuard = cpGuard,
+                checkpointManager = cpMgr,
+            ),
+        ).use { trackedProvider ->
+            val gen = trackedProvider.callTool("exec_command", """{"command":"echo generated > gen_out.txt"}""", ctxA)
+            val genJson = Json.parseToJsonElement(gen.resultJson).jsonObject
+            assertEquals("true", genJson["workspace_mutated"].toString())
+            val ro = trackedProvider.callTool("exec_command", """{"command":"cat gen_out.txt"}""", ctxA)
+            val roJson = Json.parseToJsonElement(ro.resultJson).jsonObject
+            assertEquals("false", roJson["workspace_mutated"].toString())
+            if (!com.sun.jna.Platform.isWindows()) {
+                val chmodRes = trackedProvider.callTool("exec_command", """{"command":"chmod 755 gen_out.txt"}""", ctxA)
+                val chmodJson = Json.parseToJsonElement(chmodRes.resultJson).jsonObject
+                assertEquals("Permission-only edit must report workspace_mutated=true", "true", chmodJson["workspace_mutated"].toString())
             }
         }
     }

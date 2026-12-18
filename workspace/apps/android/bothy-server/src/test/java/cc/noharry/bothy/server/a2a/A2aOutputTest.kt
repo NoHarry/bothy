@@ -2,7 +2,7 @@
 
 package cc.noharry.bothy.server.a2a
 import cc.noharry.bothy.server.runtime.*
-import cc.noharry.agent.appserver.runtime.RuntimeRunScope
+import cc.noharry.bothy.server.voice.tts.RuntimeRunScope
 import cc.noharry.agent.spi.*
 import cc.noharry.agent.spi.reliability.*
 import cc.noharry.bothy.server.voice.BothyVoice

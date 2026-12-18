@@ -14,7 +14,6 @@ import cc.noharry.agent.appserver.protocol.view.WidgetCard
 import cc.noharry.agent.appserver.protocol.view.iconKnown
 import cc.noharry.agent.appserver.protocol.view.offerKey
 import cc.noharry.agent.appserver.protocol.view.parseJsonObject
-import cc.noharry.agent.appserver.runtime.modelText
 import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToLong
@@ -332,7 +331,7 @@ internal val SHOW_CARD_DESCRIPTION_EN = """
 """.trimIndent().replace("\n", " ")
 
 /** A schema's descriptions in English for a persona that is not Chinese: [english] maps each Chinese description to its English. */
-internal fun String.inModelWords(english: Map<String, String>): String = modelText(
+internal fun String.inModelWords(english: Map<String, String>): String = cardText(
     chinese = this,
     english = english.entries.fold(this) { schema, (chinese, words) -> schema.replace("\"description\":\"$chinese\"", "\"description\":\"$words\"") },
 )

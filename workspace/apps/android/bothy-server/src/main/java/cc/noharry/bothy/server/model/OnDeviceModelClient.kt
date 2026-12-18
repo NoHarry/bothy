@@ -2,8 +2,6 @@
 
 package cc.noharry.bothy.server.model
 
-import cc.noharry.agent.appserver.model.withMadeUpCallsSearched
-import cc.noharry.agent.appserver.model.withTextToolCalls
 import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
 import cc.noharry.agent.spi.model.ModelClient
 import cc.noharry.agent.spi.model.ModelClientException

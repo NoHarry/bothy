@@ -2,13 +2,13 @@ package cc.noharry.bothy.app.frontend
 
 import android.content.Context
 import android.widget.Toast
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.isTurnStart
-import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcErrorCodes
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
 import cc.noharry.bothy.app.R
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.isTurnStart
 
 /**
  * The device's storage would not take a write: a request the server refused with [JsonRpcErrorCodes.STORAGE_FAILED]
@@ -34,14 +34,10 @@ internal object StorageFailures {
 
     fun isStorageRefusal(refused: JsonRpcException): Boolean = refused.code == JsonRpcErrorCodes.STORAGE_FAILED
 
-    /** [state] with its storage and ended-turn rows, the selected thread's and the followed ones', worded as [words]. */
-    fun worded(state: ServerState, words: Words): ServerState {
-        val threads = state.threads.takeIf { all -> all.values.any(::needsWords) }
-        if (threads == null && !needsWords(state.items)) return state
-        return state.copy(
-            items = wordedItems(state.items, words),
-            threads = threads?.mapValues { (_, items) -> wordedItems(items, words) } ?: state.threads,
-        )
+    /** [state] with its storage and ended-turn rows worded as [words]. */
+    fun worded(state: BothyState, words: Words): BothyState {
+        if (!needsWords(state.items)) return state
+        return state.copy(items = wordedItems(state.items, words))
     }
 
     private fun needsWords(items: List<ConversationItem>): Boolean = items.any { isStorageRow(it) || isProcessEndedRow(it) }

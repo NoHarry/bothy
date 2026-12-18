@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import cc.noharry.agent.appserver.protocol.A2aProfileDraft
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
-import cc.noharry.agent.appserver.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.McpServerDraft
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.ModelProvider
@@ -40,7 +40,7 @@ import cc.noharry.agent.appserver.protocol.ProviderEditState
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
 import cc.noharry.agent.appserver.protocol.SessionPolicy
 import cc.noharry.agent.appserver.protocol.UserQuestion
-import cc.noharry.agent.appserver.protocol.foldedByDefault
+import cc.noharry.bothy.protocol.foldedByDefault
 
 /**
  * Bothy's console look, after a mountain shelter at dusk:

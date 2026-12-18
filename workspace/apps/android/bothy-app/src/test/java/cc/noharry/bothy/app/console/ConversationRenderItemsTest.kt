@@ -2,10 +2,10 @@ package cc.noharry.bothy.app.console
 import android.app.Application
 import android.content.res.Resources
 import androidx.test.core.app.ApplicationProvider
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.foldedByDefault
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.foldedByDefault
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

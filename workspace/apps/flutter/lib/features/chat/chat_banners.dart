@@ -8,7 +8,7 @@ import '../../protocol/interaction_models.dart';
 import '../../state/bothy_state.dart';
 import '../../state/bothy_store.dart';
 
-/// Connection status banner (connecting, iOS runtime pending, or error/disconnected).
+/// Connection status banner (connecting or error/disconnected).
 class ChatConnectionBanner extends StatelessWidget {
   const ChatConnectionBanner({
     super.key,
@@ -42,39 +42,6 @@ class ChatConnectionBanner extends StatelessWidget {
             Text(
               strings.connectingServer,
               style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
-      );
-    }
-
-    if (state.isIosRuntimePending) {
-      return Container(
-        width: double.infinity,
-        color: colors.activitySoft,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            Icon(Icons.phone_iphone_rounded, color: colors.activity, size: 20),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    strings.iosRuntimePendingTitle,
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  Text(
-                    strings.iosRuntimePendingBody,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-            TextButton(
-              onPressed: onOpenAppearance,
-              child: Text(strings.openSettings),
             ),
           ],
         ),

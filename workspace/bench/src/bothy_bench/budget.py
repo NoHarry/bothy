@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-# Official prices per 1M tokens in CNY (aligned with agent-app-models/services.json).
+# Official prices per 1M tokens in CNY (aligned with agent-models/services.json).
 PRICE_PROFILES_CNY: dict[str, dict[str, float]] = {
     "deepseek-flash": {"uncached_input": 2.0, "cache_read": 0.04, "output": 8.0},
     "deepseek-flash-offpeak": {"uncached_input": 1.0, "cache_read": 0.02, "output": 4.0},

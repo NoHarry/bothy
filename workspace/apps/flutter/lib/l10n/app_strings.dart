@@ -48,11 +48,6 @@ class AppStrings {
   String get connectingServer => _t('正在连接 Bothy 服务…', 'Connecting to Bothy server…');
   String get disconnectedBanner => _t('服务连接已断开', 'Disconnected from server');
   String get connectionFailed => _t('连接失败', 'Connection failed');
-  String get iosRuntimePendingTitle => _t('iOS 内置服务尚未就绪', 'Embedded iOS Runtime Pending');
-  String get iosRuntimePendingBody => _t(
-        'iOS KMP 后端将在 Phase 3 合入。请在「外观与语言」中开启调试 TCP 传输连接本地服务。',
-        'The embedded iOS KMP backend arrives in Phase 3. Switch to Debug TCP transport in Appearance & Language to test against a local server.',
-      );
 
   // --- Chat & Composer ---
   String get newChat => _t('新对话', 'New chat');

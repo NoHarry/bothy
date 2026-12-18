@@ -52,10 +52,10 @@ internal class TuiConfigCommands(
             console.selectOption("Select Reasoning Effort", items, placeholder = "Effort [number or value, Enter to cancel]: ") ?: return
         }
         try {
-            val updated = session.setConfigOption("reasoning", chosen)
+            val updated = session.setConfigOption("reasoningEffort", chosen)
             session.refreshWorkspaceStatus()
             onConfigUpdated(updated)
-            console.printlnStyled("${theme.ok("✓")} Reasoning effort: ${theme.accentBold(sanitizeTerminalText(chosen))}")
+            console.printlnStyled("${theme.ok("✓")} Reasoning effort: ${theme.accentBold(sanitizeTerminalText(updated.reasoningEffort ?: "auto"))}")
         } catch (e: Exception) {
             console.printlnStyled(theme.err("✗ Failed to set reasoning effort: ${sanitizeTerminalText(e.message ?: e::class.simpleName.orEmpty())}"))
         }
@@ -269,6 +269,7 @@ internal class TuiConfigCommands(
             "sandbox", "sandboxmode" -> "sandboxMode" to rawValue.trim().uppercase()
             "shell", "shellenabled" -> "shellEnabled" to rawValue.trim().lowercase()
             "edit", "fileedit", "fileeditenabled" -> "fileEditEnabled" to rawValue.trim().lowercase()
+            "reasoning", "effort", "thinking", "reasoningeffort" -> "reasoningEffort" to rawValue.trim()
             else -> rawKey.trim() to rawValue.trim()
         }
     }

@@ -1,97 +1,166 @@
-@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
-
 package cc.noharry.bothy.mobile.server
 
+import android.app.Application
+import android.content.Context
+import cc.noharry.agent.androiduse.appserver.AndroidUsePlugin
+import cc.noharry.agent.appserver.AndroidAppServerHost
 import cc.noharry.agent.appserver.a2ui.CardsPlugin
+import cc.noharry.agent.appserver.core.AppServerConfig
 import cc.noharry.agent.appserver.memory.MemoryPlugin
+import cc.noharry.agent.appserver.memory.UserMemoryStore
+import cc.noharry.agent.appserver.models.CoreModelsPlugin
 import cc.noharry.agent.appserver.pages.PagesPlugin
-import cc.noharry.agent.appserver.protocol.ConfirmationMode
-import cc.noharry.agent.appserver.runtime.BuiltInFeatures
-import cc.noharry.agent.appserver.runtime.Persona
-import cc.noharry.agent.appserver.runtime.RunAddOns
-import cc.noharry.agent.appserver.runtime.RunFacts
-import cc.noharry.agent.appserver.server.AppServerConfig
-import cc.noharry.agent.appserver.tools.isTransaction
-import cc.noharry.agent.spi.RuntimeHook
-import cc.noharry.agent.spi.ToolDescriptor
+import cc.noharry.agent.appserver.protocol.InitializeParams
+import cc.noharry.agent.appserver.protocol.SessionListParams
+import cc.noharry.agent.appserver.protocol.client.AppClient
+import cc.noharry.agent.device.appserver.DeviceToolsPlugin
+import cc.noharry.bothy.mobile.core.MOBILE_INITIAL_APPROVAL_MODE
+import cc.noharry.bothy.mobile.core.MOBILE_MEMORY_PAGE
+import cc.noharry.bothy.mobile.core.MOBILE_PAGES_RULE
+import cc.noharry.bothy.mobile.core.MOBILE_SCENE
+import cc.noharry.bothy.mobile.core.MOBILE_SERVER_NAME
+import cc.noharry.bothy.mobile.core.MOBILE_SERVER_VERSION
+import cc.noharry.bothy.mobile.core.MOBILE_SYSTEM_INSTRUCTIONS
+import cc.noharry.bothy.mobile.core.MobileCatalogPlugin
+import cc.noharry.bothy.mobile.core.MobileConfigPersistence
+import cc.noharry.bothy.mobile.core.MobileRawFileStore
+import cc.noharry.bothy.mobile.core.MobileSecretStore
+import cc.noharry.bothy.mobile.core.mobileProfilePolicy
+import java.io.File
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 
-internal const val MOBILE_SERVER_NAME = "bothy-mobile"
-internal const val MOBILE_SCENE = "mobile"
-internal const val MOBILE_MEMORY_PAGE = "Settings → Memory"
+internal const val MOBILE_PROFILE_DIR: String = "bothy-mobile-profile"
+internal val MOBILE_PLUGIN_IDS: List<String> = listOf(
+    "models", "mobile-core", "android-use", "device-tools", "cards", "pages", "memory",
+)
 
 /**
- * Builds the standalone [AppServerConfig] for Bothy Mobile.
- *
- * Manifest-discovered plugins (`agent-app-models`, `agent-android-use`, `agent-device-capabilities`)
- * load automatically alongside the listed cards, drawn pages, and memory plugins.
+ * Installs the standalone KMP 1.0 [AndroidAppServerHost] for Bothy Mobile with `.flog` storage,
+ * shared `:bothy-mobile-core` catalog/persona/policy, screen automation, device tools, cards,
+ * drawn pages, and user memory.
  */
-internal fun mobileConfig(): AppServerConfig = AppServerConfig(
-    name = MOBILE_SERVER_NAME,
-    persona = MobilePersona,
-    approvals = ConfirmationMode.ASK_EVERY_TIME,
-    simulatedBackend = false,
-    debugSockets = BuildConfig.DEBUG,
-    allowUnsignedPackages = BuildConfig.DEBUG,
-    diagnostics = BuildConfig.DEBUG,
-    builtIns = BuiltInFeatures(
-        fileWriting = true,
-        web = true,
-        scripts = false,
-        subagents = false,
-    ),
-    plugins = listOf(
-        CardsPlugin(),
-        PagesPlugin(whenToDraw = listOf(MOBILE_PAGES_RULE)),
-        MemoryPlugin(page = MOBILE_MEMORY_PAGE),
-    ),
-    runs = MobileRuns,
-    scene = MOBILE_SCENE,
-)
-
-/** Clean bilingual mobile persona for 小博 (replies in whichever language the user writes). */
-internal val MobilePersona = Persona(
-    name = "小博",
-    identity = "You are 小博 (Xiaobo), a capable mobile personal AI assistant inside Bothy. " +
-        "Reply concisely in the user's language (Chinese or English). " +
-        "Help the user accomplish tasks with the available phone, web, calendar, notification, media, " +
-        "and screen-automation tools. Do not present yourself as a generic cloud chatbot or model provider. " +
-        "Never expose API keys, tokens, or secrets.",
-    language = null,
-)
-
-/** Pure mobile [RunAddOns]: transaction guard, tool hints, and web-search guidance. */
-internal object MobileRuns : RunAddOns {
-    override fun systemRules(facts: RunFacts): List<String> =
-        listOfNotNull(MOBILE_WEB_SEARCH_RULE.takeIf { facts.webSearch })
-
-    override fun runHooks(facts: RunFacts): List<RuntimeHook> = listOf(
-        MobileActionGate(
-            userInput = facts.userInput,
-            child = facts.child,
-            previousQuestion = facts.previousQuestion,
-        ),
+internal fun installMobileHost(app: Application): AndroidAppServerHost {
+    AndroidUsePlugin.bindContext(app)
+    DeviceToolsPlugin.bindContext(app)
+    val hostRef = AtomicReference<AndroidAppServerHost?>(null)
+    val persistence = MobileConfigPersistence(
+        fileStore = AndroidRawConfigFileStore(File(app.filesDir, "bothy-mobile-config.json")),
+        secretStore = AndroidNoBackupSecretStore(File(app.noBackupFilesDir, "bothy-mobile-secrets")),
     )
-
-    override fun describeTool(tool: ToolDescriptor): ToolDescriptor =
-        if (isTransaction(tool.name)) {
-            tool.copy(description = "${tool.description} $MOBILE_TRANSACTION_HINT")
-        } else {
-            tool
-        }
+    val catalogPlugin = MobileCatalogPlugin(
+        pluginIdsSupplier = { MOBILE_PLUGIN_IDS },
+        registerAppInFront = false,
+        onClearData = { also -> clearMobileData(app, hostRef.get(), also) },
+    )
+    val plugins = listOf(
+        CoreModelsPlugin,
+        catalogPlugin,
+        AndroidUsePlugin,
+        DeviceToolsPlugin,
+        CardsPlugin(app),
+        PagesPlugin(app, whenToDraw = listOf(MOBILE_PAGES_RULE)),
+        MemoryPlugin(app, page = MOBILE_MEMORY_PAGE),
+    )
+    val host = AndroidAppServerHost.install(
+        context = app,
+        serverName = MOBILE_SERVER_NAME,
+        profileName = MOBILE_PROFILE_DIR,
+        profilePolicy = mobileProfilePolicy(allowUnsignedPackages = BuildConfig.DEBUG),
+        plugins = plugins,
+        discoverManifestPlugins = false,
+        configure = { base ->
+            AppServerConfig(
+                store = base.store,
+                clientFactory = base.clientFactory,
+                serverName = MOBILE_SERVER_NAME,
+                serverVersion = MOBILE_SERVER_VERSION,
+                profileId = "mobile-android",
+                profilePolicy = base.profilePolicy,
+                initialApprovalMode = MOBILE_INITIAL_APPROVAL_MODE,
+                officialEndpoints = CoreModelsPlugin.officialEndpoints(),
+                configFileReader = persistence::readConfigBytes,
+                configFileWriter = persistence::writeConfigBytes,
+                systemInstructions = MOBILE_SYSTEM_INSTRUCTIONS,
+                plugins = base.plugins,
+            )
+        },
+    )
+    hostRef.set(host)
+    return host
 }
 
-internal const val MOBILE_PAGES_RULE =
-    "When the user is viewing the chat screen and the answer is long (over ~350 characters), compares multiple items, " +
-        "or presents structured steps, numbers, schedules, itineraries, briefings, or analyses, state the takeaway " +
-        "briefly and draw a clean visual page with show_html instead of a wall of plain text. " +
-        "Keep short replies, casual chat, and copyable plain text as normal text."
+private suspend fun clearMobileData(
+    context: Context,
+    host: AndroidAppServerHost?,
+    also: List<String>,
+): Boolean {
+    if (host != null) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val client = AppClient(host.openInProcessChannel(connectionId = "mobile-data-clear"), scope)
+        try {
+            client.initialize(InitializeParams(clientName = "bothy-mobile-clear", clientVersion = MOBILE_SERVER_VERSION))
+            val page = client.listSessions(SessionListParams(limit = 200))
+            page.items.forEach { summary ->
+                runCatching { client.deleteSession(summary.sessionId) }
+            }
+        } finally {
+            client.close()
+            scope.cancel()
+        }
+    }
+    if ("memory" in also) {
+        runCatching { UserMemoryStore.clear(context) }
+    }
+    return true
+}
 
-internal const val MOBILE_WEB_SEARCH_RULE =
-    "For weather, live events, news, opening hours, and current prices, search the web directly in your first step " +
-        "instead of searching for local tools or files. Batch related verification searches in parallel before giving " +
-        "a single clear answer."
+internal fun mobileServerScene(): String = MOBILE_SCENE
+internal fun mobileSystemInstructions(): String = MOBILE_SYSTEM_INSTRUCTIONS
 
-internal const val MOBILE_TRANSACTION_HINT =
-    "This tool places a real order or payment: preview the store, items, and total price for the user first, " +
-        "offer confirm and cancel choices (binding this call to the confirm choice), and wait for explicit confirmation " +
-        "before calling. Never claim an order is placed before this call succeeds."
+private class AndroidRawConfigFileStore(private val file: File) : MobileRawFileStore {
+    override suspend fun readBytes(): ByteArray? = withContext(Dispatchers.IO) {
+        if (!file.isFile) null else runCatching { file.readBytes() }.getOrNull()
+    }
+
+    override suspend fun writeBytes(bytes: ByteArray) = withContext(Dispatchers.IO) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(file)) {
+            file.writeBytes(bytes)
+            tmp.delete()
+        }
+    }
+}
+
+private class AndroidNoBackupSecretStore(private val dir: File) : MobileSecretStore {
+    override fun getString(account: String): String? {
+        val target = secretFile(account)
+        return if (target.isFile) runCatching { target.readText() }.getOrNull() else null
+    }
+
+    override fun putString(account: String, value: String) {
+        dir.mkdirs()
+        val target = secretFile(account)
+        val tmp = File(dir, "${target.name}.tmp")
+        tmp.writeText(value)
+        if (!tmp.renameTo(target)) {
+            target.writeText(value)
+            tmp.delete()
+        }
+    }
+
+    override fun delete(account: String) {
+        secretFile(account).delete()
+    }
+
+    private fun secretFile(account: String): File {
+        val safe = account.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        return File(dir, "$safe.key")
+    }
+}

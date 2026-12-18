@@ -1,45 +1,103 @@
 package cc.noharry.agent.appserver.a2ui
 
 import android.content.Context
+import cc.noharry.agent.appserver.plugin.AppServerPlugin
+import cc.noharry.agent.appserver.plugin.HostTurnLifecycleHook
+import cc.noharry.agent.appserver.plugin.PluginRegistrar
+import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
 import cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi
 import cc.noharry.agent.appserver.protocol.ServerFeatures
-import cc.noharry.agent.appserver.server.AppServerPlugin
-import cc.noharry.agent.appserver.server.PluginContext
+import cc.noharry.agent.appserver.protocol.jsonrpc.ProtocolJson
+import cc.noharry.agent.appserver.protocol.view.Offer
+import cc.noharry.agent.appserver.rpc.ExtensionRoute
+import cc.noharry.agent.session.ExtensionContribution
+import cc.noharry.agent.session.ExtensionEventRecord
+import cc.noharry.agent.session.SessionId
+import cc.noharry.agent.spi.ToolProvider
+import java.util.Locale
+import java.util.UUID
+import kotlinx.serialization.Serializable
 
 /**
- * Cards and offers, for a host that lists it among its plugins: show_card and the offer tools in a run that has backend
- * tools for them to call, a picked option standing in for its checked call, and what the last reply showed published
- * to the clients. [hooks] are what the host does with a card ([CardHooks]).
+ * Canonical KMP 1.0 [AppServerPlugin] (`cards`) registering `show_card` and offer controls (`offer_options`,
+ * `offer_slider`, `offer_switch`, `offer_choice`), durable `.flog` offer extension records, and `cards/read`.
  */
 @ExperimentalAppServerApi
-class CardsPlugin(private val hooks: (Context) -> CardHooks = { CardHooks.NONE }) : AppServerPlugin {
-    override val id: String = "cards"
+class CardsPlugin(
+    private val context: Context,
+    private val bindableProviders: () -> List<ToolProvider> = { emptyList() },
+    private val hooks: (Context) -> CardHooks = { CardHooks.NONE },
+) : AppServerPlugin {
+    override val pluginId: String = PLUGIN_ID
 
-    override fun apply(ctx: PluginContext) {
-        val log = OffersLog(ctx.facts)
-        ctx.offer(ServerFeatures.CARDS)
-        // Cards and options only show something: they never ask, are the main agent's, and are no service it used.
-        ctx.ownToolServer(CARD_TOOL_SERVER, mainAgentOnly = true) { _, _ -> false }
-        ctx.tools { context, mounted ->
-            if (mounted.isEmpty()) emptyList() else listOf(OfferToolProvider(BindableTools(mounted), cards = hooks(context), persist = log::update))
+    private val appContext: Context = context.applicationContext ?: context
+
+    override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
+        registrar.addFeatureFlag(ServerFeatures.CARDS)
+        registrar.addToolProvider(
+            OfferToolProvider(
+                bindable = BindableTools(bindableProviders),
+                cards = hooks(appContext),
+                persist = { sessionId, turnId, nowMillis, change ->
+                    val updated = OfferStore.update(sessionId, turnId, nowMillis, change)
+                    contributeOffer(runtimeBridge, sessionId, updated)
+                    updated
+                },
+            ),
+        )
+        registrar.addTurnLifecycleHook(
+            object : HostTurnLifecycleHook {
+                override suspend fun beforeSessionDelete(sessionId: SessionId) {
+                    OfferStore.removeSession(sessionId.value)
+                }
+            },
+        )
+        registrar.addExtensionRoute(
+            ExtensionRoute(CARDS_READ_METHOD, pluginId) { raw, _ ->
+                val params = raw?.let { ProtocolJson.decodeFromJsonElement(CardsReadParams.serializer(), it) }
+                val offer = params?.sessionId?.let { OfferStore.latest(it) }
+                ProtocolJson.encodeToJsonElement(CardsReadResult.serializer(), CardsReadResult(offer, OfferStore.latestOffers.value))
+            },
+        )
+    }
+
+    override suspend fun onShutdown() {
+        OfferStore.clear()
+    }
+
+    private suspend fun contributeOffer(bridge: PluginRuntimeBridge, sessionId: String, offer: Offer) {
+        if (sessionId.isBlank()) return
+        val payload = ProtocolJson.encodeToString(Offer.serializer(), offer)
+        runCatching {
+            bridge.contributeExtension(
+                sessionId = SessionId(sessionId),
+                contribution = ExtensionContribution(
+                    operationId = "cards-${UUID.randomUUID()}",
+                    streamId = sessionId,
+                    events = listOf(ExtensionEventRecord(namespace = PLUGIN_ID, eventType = "offer_updated", payloadJson = payload)),
+                ),
+            )
         }
-        // Outermost, so a picked option's tool is offered first.
-        ctx.wrapTools { BoundCallHints(it) }
-        ctx.prepareInput { sessionId, text, previous ->
-            // A pick of an option registered with an offer tool carries its checked call instead of a bare ordinal.
-            log.prepareInput(sessionId, text, previous)
-        }
-        val following = log.view.follow { id, state ->
-            if (id != null) OfferStore.restore(id, state.offered(), state.pick)
-        }
-        ctx.onStop { following.close(); OfferStore.clear() }
-        ctx.publish {
-            follow(OfferStore.latestOffers) { copy(offers = it) }
-            // Turned off, what its last reply showed leaves the screens with it.
-            ctx.onStop { update { copy(offers = emptyMap()) } }
-        }
+    }
+
+    companion object {
+        const val PLUGIN_ID: String = "cards"
+        const val CARDS_READ_METHOD: String = "cards/read"
     }
 }
 
-/** The tool server of the card and option tools, as their names read (`mcp__app_ui__show_card`). */
+@ExperimentalAppServerApi
+@Serializable
+data class CardsReadParams(val sessionId: String? = null)
+
+@ExperimentalAppServerApi
+@Serializable
+data class CardsReadResult(
+    val offer: Offer? = null,
+    val offers: Map<String, Offer> = emptyMap(),
+)
+
+internal fun cardText(chinese: String, english: String): String =
+    if (Locale.getDefault().language.equals("zh", ignoreCase = true)) chinese else english
+
 internal const val CARD_TOOL_SERVER = "app_ui"

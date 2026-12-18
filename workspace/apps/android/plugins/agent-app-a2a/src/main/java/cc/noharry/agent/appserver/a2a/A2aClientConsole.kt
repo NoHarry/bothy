@@ -10,7 +10,6 @@ import cc.noharry.agent.a2a.server.A2aRequest
 import cc.noharry.agent.appserver.protocol.A2aClientState
 import cc.noharry.agent.appserver.protocol.A2aInputSource
 import cc.noharry.agent.appserver.protocol.DEBUG_A2A_CLIENT_DEFAULT_ENDPOINT
-import cc.noharry.agent.appserver.runtime.RunAnnouncer
 import java.net.URI
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -34,7 +33,7 @@ object A2aClientConsole {
     private val listeners = linkedSetOf<(A2aClientState) -> Unit>()
     private var session: A2aClientSession? = null
     private var client: cc.noharry.agent.a2a.A2aClient? = null
-    private var announcer: RunAnnouncer? = null
+    private var announcer: A2aAnnouncer? = null
     @Volatile private var enabled: Boolean? = null
     @Volatile private var speakExternal: Boolean? = null
 
@@ -180,8 +179,8 @@ object A2aClientConsole {
     }
 
     /** The voice the remote agent's speech is said in, whenever speech is set up (not only with 播报 on). */
-    private fun announcer(context: Context): RunAnnouncer? = announcer
-        ?: A2aRuntime.voice()?.deviceAnnouncer(context, scope, followsSwitch = false) { message ->
+    private fun announcer(context: Context): A2aAnnouncer? = announcer
+        ?: A2aRuntime.voice()?.createAnnouncer(context, scope) { message ->
             if (message.startsWith("TTS failed")) session?.updateState { it.notice(message, error = true) }
         }?.also { announcer = it }
 

@@ -90,6 +90,6 @@ bothy update "C:\Users\你的用户名\Downloads\bothy-latest.tgz"
 bothy update ~/Downloads/bothy-latest.tgz
 ```
 
-路径会记住到 `~/.bothy/update.json`；下次覆盖下载同名 `bothy-latest.tgz` 后，直接敲 **`bothy update`** 即可自动比对包内版本号并升级（完整保留 `config.json`、`AGENTS.md` 与 `data/log.db`，并自动更新 `config.example.json`）。
+路径会记住到 `~/.bothy/update.json`；下次覆盖下载同名 `bothy-latest.tgz` 后，直接敲 **`bothy update`** 即可自动比对包内版本号并升级（完整保留 `config.json`、`AGENTS.md` 与 `data/` 下的 `.flog` 会话数据，并自动更新 `config.example.json`）。
 
 卸载：`npm uninstall -g bothy`

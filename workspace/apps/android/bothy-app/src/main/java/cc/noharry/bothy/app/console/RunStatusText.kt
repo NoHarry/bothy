@@ -8,7 +8,7 @@ import androidx.compose.ui.res.stringResource
 import cc.noharry.agent.appserver.protocol.RunOutcome
 import cc.noharry.agent.appserver.protocol.RunResult
 import cc.noharry.agent.appserver.protocol.SubagentRunState
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.ToolCallStatus
 import cc.noharry.agent.appserver.protocol.view.BLOCKED_SUMMARY
 import cc.noharry.agent.appserver.protocol.view.PARTIAL_SUMMARY
 import cc.noharry.bothy.app.R

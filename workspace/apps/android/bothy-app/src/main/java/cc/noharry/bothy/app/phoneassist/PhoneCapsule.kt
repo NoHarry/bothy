@@ -1,6 +1,6 @@
 package cc.noharry.bothy.app.phoneassist
 
-import cc.noharry.agent.appserver.protocol.isTurnStart
+import cc.noharry.bothy.protocol.isTurnStart
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.PixelFormat
@@ -42,9 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.overlay.OverlayComposeOwner
 import cc.noharry.bothy.app.overlay.OverlayTaskSignal
@@ -60,14 +60,14 @@ import kotlin.math.roundToInt
  * delegation or a subagent ([overlayFoldedSignal]); null when nothing is. While 小博 operates the screen ([usingScreen])
  * only the run shows.
  */
-internal fun phoneSignal(resources: Resources, state: ServerState, usingScreen: Boolean): OverlayTaskSignal? =
+internal fun phoneSignal(resources: Resources, state: BothyState, usingScreen: Boolean): OverlayTaskSignal? =
     phoneRunSignal(resources, state, usingScreen) ?: overlayFoldedSignal(resources, state.delegations).takeIf { !usingScreen }
 
 /**
  * The run going on: the kind of work and how many steps so far ([usingScreen]: it is operating the screen), over the
  * request it works on. Null when no run goes on.
  */
-internal fun phoneRunSignal(resources: Resources, state: ServerState, usingScreen: Boolean): OverlayTaskSignal? {
+internal fun phoneRunSignal(resources: Resources, state: BothyState, usingScreen: Boolean): OverlayTaskSignal? {
     if (!state.isRunning) return null
     val calls = state.items.currentTurnItems().filterIsInstance<ConversationItem.ToolCallItem>().filter { it.toolName != FINISH_TOOL }
     val running = calls.lastOrNull { it.status == ToolCallStatus.RUNNING }

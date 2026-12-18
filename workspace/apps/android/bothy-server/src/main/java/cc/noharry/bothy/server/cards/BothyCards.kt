@@ -26,7 +26,7 @@ internal class BothyCards(
     override fun problem(runId: String, card: WidgetCard): String? = tripTiming.problem(runId, card)
 
     override suspend fun finish(card: WidgetCard): WidgetCard {
-        val search = if (card.layout == CardLayout.TRIP) webPageSearch(context, PHOTO_SEARCH_RESULTS) else null
+        val search = if (card.layout == CardLayout.TRIP) webPageSearch(null, PHOTO_SEARCH_RESULTS) else null
         val started = System.currentTimeMillis()
         val pictured = search?.let { pages ->
             card.withPlacePhotos { queries ->

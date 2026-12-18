@@ -81,7 +81,7 @@ class WorkspacePathGuard internal constructor(
         target
     }
     val canonicalRoot: Path = Files.createDirectories(resolvedInputRoot).toRealPath()
-    internal val usePortableFs: Boolean = forcePortableMode || Platform.isWindows()
+    internal val usePortableFs: Boolean = forcePortableMode || Platform.isWindows() || !supportsSecureDirectoryStream()
     private val rootFileKey = readFileKey(canonicalRoot)
     internal val protectedSubtrees: Set<Path> = validateAndNormalizeProtectedRoots(protectedRoots, canonicalRoot)
 
@@ -1168,9 +1168,10 @@ class WorkspacePathGuard internal constructor(
             throw IOException("Refusing POSIX restore without captured permissions for '${relativeDisplay(path)}'.")
         }
         val options = setOf(CREATE_NEW, WRITE, NOFOLLOW_LINKS)
+        val attrs = if (permissions == null || Platform.isWindows()) emptyArray() else arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         var created = false
         try {
-            Files.newByteChannel(path, options).use { channel ->
+            Files.newByteChannel(path, options, *attrs).use { channel ->
                 created = true
                 val buffer = ByteBuffer.wrap(bytes)
                 while (buffer.hasRemaining()) channel.write(buffer)
@@ -1238,9 +1239,8 @@ class WorkspacePathGuard internal constructor(
     ) = at(source) { from, src ->
         if (from == null) {
             check(usePortableFs) { "Mutation requires SecureDirectoryStream." }
-            at(destination) { _, _ ->
-                movePortable(source, destination, replace, expectedKey, destinationKey, portableSwapPath)
-            }
+            val hasHooks = testWindowsReplaceOverride != null || testAfterPortableMove1 != null || testAfterPortableMove2 != null || testAfterPortableMove3 != null
+            at(destination) { _, _ -> if (!MacPosixFs.tryAtomicMove(canonicalRoot, rootFileKey, source, destination, replace, expectedKey, destinationKey, forcePortableMode, hasHooks) { p, k, m -> val a = attributes(null, p); if (!a.isRegularFile || fileIdentity(p, a) != k) throw WorkspacePathException(WorkspacePathCodes.PATH_CONFLICT, m) }) movePortable(source, destination, replace, expectedKey, destinationKey, portableSwapPath) }
             return@at
         }
         at(destination) { to, dst ->

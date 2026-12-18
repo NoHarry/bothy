@@ -1,9 +1,9 @@
 package cc.noharry.bothy.app.frontend
 
 import android.content.Context
-import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
 import cc.noharry.agent.appserver.protocol.jsonrpc.RequestMethod
+import cc.noharry.bothy.protocol.BothyState
 
 /**
  * The connection for what talks to the server without a screen of its own: receivers a head unit or adb sends to,
@@ -14,7 +14,7 @@ internal object AppClient {
 
     @Volatile private var front: FrontEndClient? = null
 
-    fun state(context: Context): ServerState = connection(context).state
+    fun state(context: Context): BothyState = connection(context).state
 
     fun <P, R> send(
         context: Context,
@@ -23,6 +23,10 @@ internal object AppClient {
         onRefused: (JsonRpcException) -> Unit = {},
         onAnswer: (R) -> Unit = {},
     ) = connection(context).send(method, params, onRefused, onAnswer)
+
+    fun createSession(context: Context) = connection(context).createSession()
+
+    fun startTurn(context: Context, text: String) = connection(context).startTurn(text)
 
     private fun connection(context: Context): FrontEndClient = front ?: synchronized(this) {
         front ?: FrontEndClient(context.applicationContext, CLIENT_NAME).also {

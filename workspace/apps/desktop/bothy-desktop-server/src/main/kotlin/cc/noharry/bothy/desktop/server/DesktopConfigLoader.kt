@@ -22,6 +22,7 @@ import java.util.Locale
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -81,9 +82,9 @@ object DesktopConfigLoader {
         val sandbox = DesktopPolicyParsers.parseSandboxMode(overrides.sandboxMode ?: envLookup("BOTHY_SANDBOX") ?: fileObj.optStr("sandboxMode") ?: fileObj.optStr("sandbox"))
         val mSpec = providers[canonicalProviderKey(model.protocol)]?.models?.get(model.model)
         val budget = DesktopBudgetConfig(
-            maxModelRounds = overrides.maxModelRounds ?: fileObj.optInt("maxModelRounds") ?: 40,
-            maxToolCallsPerTurn = overrides.maxToolCallsPerTurn ?: fileObj.optInt("maxToolCallsPerTurn") ?: 80,
-            maxWallClockMillis = overrides.maxWallClockMillis ?: fileObj.optLong("maxWallClockMillis") ?: 600_000L,
+            maxModelRounds = overrides.maxModelRounds ?: fileObj.optInt("maxModelRounds"),
+            maxToolCallsPerTurn = overrides.maxToolCallsPerTurn ?: fileObj.optInt("maxToolCallsPerTurn"),
+            maxWallClockMillis = overrides.maxWallClockMillis ?: fileObj.optLong("maxWallClockMillis"),
             contextWindowTokens = DesktopPolicyParsers.inferContextWindowTokens(
                 model.protocol, model.model, overrides.contextWindowTokens ?: fileObj.optLong("contextWindowTokens") ?: mSpec?.contextLimit,
             ),
@@ -121,6 +122,7 @@ object DesktopConfigLoader {
             putJsonObject("headers") { reloaded.model.headers.forEach { (k, v) -> put(k, v) } }
             put("approvalMode", reloaded.approvalMode.name); put("sandboxMode", reloaded.sandboxMode.name)
             put("shellEnabled", reloaded.enableShellTools); put("fileEditEnabled", reloaded.enablePatchTool)
+            put("reasoningEffort", reloaded.model.reasoningEffort?.let(::JsonPrimitive) ?: JsonNull)
             putJsonObject("providers") {
                 reloaded.providers.forEach { (pid, spec) ->
                     val pWire = resolveEffectiveWire(spec.id, spec.api)
@@ -157,6 +159,7 @@ object DesktopConfigLoader {
             snap.optStr("sandboxMode")?.let { put("sandboxMode", it) }
             snap["shellEnabled"]?.jsonPrimitive?.booleanOrNull?.let { put("shellEnabled", it) }
             snap["fileEditEnabled"]?.jsonPrimitive?.booleanOrNull?.let { put("fileEditEnabled", it) }
+            snap.optStr("reasoningEffort")?.let { put("reasoningEffort", it) }
             if (mergedProviders.isNotEmpty()) put("provider", mergedProviders)
         }
         writeAtomicConfig(configFile, prettyJson.encodeToString(JsonObject.serializer(), merged) + "\n")
@@ -391,6 +394,6 @@ object DesktopConfigLoader {
         return prim.booleanOrNull ?: throw IllegalArgumentException("Field '$k' must be boolean.")
     }
 
-    private val PROFILE_OWNED_KEYS = setOf("activeProviderId", "baseUrl", "wire", "model", "apiKey", "headers", "approvalMode", "sandboxMode", "shellEnabled", "fileEditEnabled", "providers")
-    private val MERGED_TOP_KEYS = setOf("model", "approvalMode", "sandboxMode", "shellEnabled", "fileEditEnabled", "provider")
+    private val PROFILE_OWNED_KEYS = setOf("activeProviderId", "baseUrl", "wire", "model", "apiKey", "headers", "approvalMode", "sandboxMode", "shellEnabled", "fileEditEnabled", "reasoningEffort", "providers")
+    private val MERGED_TOP_KEYS = setOf("model", "approvalMode", "sandboxMode", "shellEnabled", "fileEditEnabled", "reasoningEffort", "provider")
 }

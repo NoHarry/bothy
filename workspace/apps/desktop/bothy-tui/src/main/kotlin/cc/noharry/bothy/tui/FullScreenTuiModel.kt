@@ -77,6 +77,7 @@ internal class FullScreenTuiModel(
         activeProvider = config.providerId
         activeModel = config.model
         activeWire = config.wire
+        reasoningEffort = config.reasoningEffort
         modelReady = config.model.isNotBlank() && (config.hasApiKey || isLocalOrMock(config))
         sandboxStatus = when (config.sandboxMode) {
             SandboxMode.OFF -> "unsandboxed"

@@ -1,7 +1,9 @@
 package cc.noharry.bothy.server.voice.realtime
 
-import cc.noharry.agent.appserver.protocol.*
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.agent.appserver.protocol.CurrentRequest
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -32,7 +34,7 @@ class RealtimeRunReplyTest {
         assertNull(RealtimeWaits.replyFor("old"))
     }
 
-    private fun state(runId: String, running: Boolean) = ServerState(
+    private fun state(runId: String, running: Boolean) = BothyState(
         isRunning = running, currentRequest = CurrentRequest(runId, "request"),
         items = listOf(ConversationItem.TurnHeader(1, "request", "request", "request"),
             ConversationItem.MessageItem(2, TranscriptRole.ASSISTANT, "Earlier commentary")),

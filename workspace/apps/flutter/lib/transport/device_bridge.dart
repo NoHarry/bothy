@@ -7,6 +7,7 @@ const String kDeviceChannelName = 'cc.noharry.bothy.mobile/device';
 class DeviceStatus {
   const DeviceStatus({
     this.platform = 'unknown',
+    this.embeddedRuntime = false,
     this.androidUseSupported = false,
     this.deviceToolsSupported = false,
     this.accessibilityEnabled = false,
@@ -18,6 +19,7 @@ class DeviceStatus {
   });
 
   final String platform;
+  final bool embeddedRuntime;
   final bool androidUseSupported;
   final bool deviceToolsSupported;
   final bool accessibilityEnabled;
@@ -39,6 +41,7 @@ class DeviceStatus {
 
     return DeviceStatus(
       platform: raw['platform']?.toString() ?? 'unknown',
+      embeddedRuntime: readBool('embeddedRuntime'),
       androidUseSupported: readBool('androidUseSupported'),
       deviceToolsSupported: readBool('deviceToolsSupported'),
       accessibilityEnabled: readBool('accessibilityEnabled'),

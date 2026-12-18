@@ -1,101 +1,71 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
 package cc.noharry.bothy.server.tools
+
 import android.content.Context
-import cc.noharry.agent.runtime.RuntimeInspection
-import cc.noharry.agent.ToolCatalogEntry
-import cc.noharry.agent.device.appserver.DEVICE_CALENDAR_TOOL_SERVER
-import cc.noharry.agent.device.appserver.DEVICE_MEDIA_TOOL_SERVER
-import cc.noharry.agent.device.appserver.DEVICE_NOTIFICATIONS_TOOL_SERVER
-import cc.noharry.agent.appserver.mcp.DEBUG_MCP_PROVIDER_TOOLS_JSON
-import cc.noharry.agent.appserver.mcp.McpToolCatalogs
-import cc.noharry.agent.appserver.mcp.ToolsJsonMcpProvider
-import cc.noharry.agent.appserver.mcp.loadMcpProviders
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.McpProviderState
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.listing
 import cc.noharry.agent.appserver.protocol.parts
-import cc.noharry.agent.appserver.tools.LastPrompt
 import cc.noharry.agent.device.DeviceCalendarMcpProvider
 import cc.noharry.agent.device.DeviceMediaMcpProvider
 import cc.noharry.agent.device.DeviceNotificationMcpProvider
-import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
-import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
-import cc.noharry.agent.spi.ToolCallContext
-import cc.noharry.agent.spi.ToolCallResult
-import cc.noharry.agent.spi.ToolDescriptor
+import cc.noharry.agent.device.appserver.DEVICE_CALENDAR_TOOL_SERVER
+import cc.noharry.agent.device.appserver.DEVICE_MEDIA_TOOL_SERVER
+import cc.noharry.agent.device.appserver.DEVICE_NOTIFICATIONS_TOOL_SERVER
 import cc.noharry.agent.spi.ToolProvider
-import cc.noharry.agent.spi.mcp.McpClientProvider
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.server.evidence.CheckResult
 import cc.noharry.bothy.server.evidence.CheckState
+import cc.noharry.bothy.server.mcp.DEBUG_MCP_PROVIDER_TOOLS_JSON
+import cc.noharry.bothy.server.mcp.loadMcpProviders
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
 /**
- * 检查 → 工具目录 (owner 2026-10-13): each switched-on MCP source with its tool count, the groups the prompt lists them
- * in (one line per `command_<domain>_` prefix or MCP server), and the size of the last prompt this app sent. A car's
- * prompt grows with those groups: one device's grew past the old hard limit, and its upload could not say from what.
+ * 检查 → 工具目录: lists each enabled MCP/device tool source and its discovered tool count + prompt groups.
  */
-@OptIn(ExperimentalAgentRuntimeApi::class)
 internal suspend fun checkToolCatalog(context: Context): CheckResult {
-    val sources = loadMcpProviders(context).filter { it.enabled }.map { it.label to catalogSource(context, it) }
-    val catalog = RuntimeInspection.toolCatalog(sources.mapNotNull { it.second.provider })
-    val refs = catalog.tools
-    val groups = catalog.domains
-    val shownGroups = listing(groups.take(MAX_LISTED_GROUPS).map { finding(BothyFindingCode.TOOLS_GROUP_LINE, it.id, it.toolCount) })
-    val listed = if (groups.size > MAX_LISTED_GROUPS) Finding(BothyFindingCode.TOOLS_GROUPS_MORE, more = listOf(shownGroups)) else shownGroups
+    val enabled = loadMcpProviders(context).filter { it.enabled }
+    val counts = enabled.map { p -> p to countProviderTools(context, p) }
+    val sourceFindings = counts.map { (p, count) ->
+        val desc = if (count < 0) finding(BothyFindingCode.TOOLS_SOURCE_UNREACHABLE)
+        else Finding(BothyFindingCode.TOOLS_COUNT, listOf(count.toString()), count = count)
+        Finding(BothyFindingCode.TOOLS_SOURCE_LINE, listOf(p.label), listOf(desc))
+    }
+    val groups = counts.filter { it.second > 0 }.map { (p, count) ->
+        Finding(BothyFindingCode.TOOLS_GROUP_LINE, listOf(p.id, count.toString()))
+    }
     val found = listOfNotNull(
-        if (sources.isEmpty()) {
-            finding(BothyFindingCode.TOOLS_NO_SOURCES)
-        } else {
-            listing(sources.map { (label, source) -> Finding(BothyFindingCode.TOOLS_SOURCE_LINE, listOf(label), listOf(source.describe(refs))) })
-        },
-        groups.takeIf { it.isNotEmpty() }
-            ?.let { Finding(BothyFindingCode.TOOLS_GROUPS, listOf(it.size.toString()), listOf(listed), count = it.size) },
-        LastPrompt.stats?.finding() ?: finding(BothyFindingCode.TOOLS_NO_PROMPT_YET),
+        if (sourceFindings.isEmpty()) finding(BothyFindingCode.TOOLS_NO_SOURCES) else listing(sourceFindings),
+        if (groups.isNotEmpty()) Finding(BothyFindingCode.TOOLS_GROUPS, listOf(groups.size.toString()), listOf(listing(groups)), count = groups.size) else null,
+        if (LastPrompt.text.isBlank()) finding(BothyFindingCode.TOOLS_NO_PROMPT_YET) else null,
     )
     val state = when {
-        sources.any { it.second.failed } -> CheckState.WARN
-        LastPrompt.stats?.let { it.overBudget || it.shortened } == true -> CheckState.WARN
-        sources.isEmpty() -> CheckState.OFF
+        counts.any { it.second < 0 } -> CheckState.WARN
+        counts.isEmpty() -> CheckState.OFF
         else -> CheckState.OK
     }
     return CheckResult(state, parts(*found.toTypedArray()))
 }
 
-/** One MCP source as the check sees it: the tools to count, or why there are none. */
-private class CatalogSource(val provider: ToolProvider? = null, val note: Finding? = null, val failed: Boolean = false) {
-    fun describe(refs: List<ToolCatalogEntry>): Finding =
-        note ?: refs.count { it.provider === provider }.let { Finding(BothyFindingCode.TOOLS_COUNT, listOf(it.toString()), count = it) }
+private suspend fun countProviderTools(context: Context, provider: McpProviderState): Int = when (provider.id) {
+    DEBUG_MCP_PROVIDER_TOOLS_JSON -> countPackagedToolsJson(context)
+    DEVICE_CALENDAR_TOOL_SERVER -> runCatching { DeviceCalendarMcpProvider(context).listTools().size }.getOrDefault(-1)
+    DEVICE_NOTIFICATIONS_TOOL_SERVER -> runCatching {
+        DeviceNotificationMcpProvider(context, channelName = context.applicationInfo.loadLabel(context.packageManager).toString()).listTools().size
+    }.getOrDefault(-1)
+    DEVICE_MEDIA_TOOL_SERVER -> runCatching { DeviceMediaMcpProvider(context).listTools().size }.getOrDefault(-1)
+    else -> 0
 }
 
-private suspend fun catalogSource(context: Context, provider: McpProviderState): CatalogSource {
-    provider.server?.let { server ->
-        val tools = McpToolCatalogs.tools(context, server)
-        return if (tools.isEmpty()) {
-            CatalogSource(note = finding(BothyFindingCode.TOOLS_SOURCE_UNREACHABLE), failed = true)
-        } else {
-            CatalogSource(CatalogSnapshot(server.id, tools))
-        }
-    }
-    return when (provider.id) {
-        DEBUG_MCP_PROVIDER_TOOLS_JSON -> CatalogSource(ToolsJsonMcpProvider.fromAssets(context))
-        DEVICE_CALENDAR_TOOL_SERVER -> CatalogSource(DeviceCalendarMcpProvider(context))
-        DEVICE_NOTIFICATIONS_TOOL_SERVER -> CatalogSource(DeviceNotificationMcpProvider(context, channelName = context.applicationInfo.loadLabel(context.packageManager).toString()))
-        DEVICE_MEDIA_TOOL_SERVER -> CatalogSource(DeviceMediaMcpProvider(context))
-        else -> CatalogSource(note = finding(BothyFindingCode.TOOLS_SOURCE_UNKNOWN), failed = true)
-    }
-}
-
-/** A server's catalog already fetched (the app's cache), listed under its server id so it groups as it does in a run. */
-private class CatalogSnapshot(override val serverId: String, private val tools: List<ToolDescriptor>) : McpClientProvider {
-    @OptIn(ExperimentalAgentRuntimeApi::class)
-    override val providerConcurrency: ProviderConcurrencyDeclaration = ProviderConcurrencyDeclaration.serialized()
-
-    override suspend fun listTools(): List<ToolDescriptor> = tools
-
-    override suspend fun callTool(toolName: String, argumentsJson: String, context: ToolCallContext): ToolCallResult =
-        ToolCallResult(success = false, resultJson = "{}")
-}
-
-private const val MAX_LISTED_GROUPS = 8
+private fun countPackagedToolsJson(context: Context): Int = runCatching {
+    val raw = context.assets.open("mcp/tools.json").bufferedReader().use { it.readText() }
+    val elem = Json.parseToJsonElement(raw)
+    (elem as? kotlinx.serialization.json.JsonArray)?.size
+        ?: elem.jsonObject["result"]?.jsonObject?.get("tools")?.jsonArray?.size
+        ?: elem.jsonObject["tools"]?.jsonArray?.size
+        ?: 0
+}.getOrDefault(0)

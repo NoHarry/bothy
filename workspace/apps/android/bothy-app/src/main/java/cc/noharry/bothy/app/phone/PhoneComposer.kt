@@ -41,7 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
@@ -66,7 +66,7 @@ internal fun PhoneComposer(
     text: String,
     onTextChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
 ) {
     val colors = ConsoleColors
@@ -105,7 +105,7 @@ internal fun PhoneComposer(
  * A warning approval turns its dot amber.
  */
 @Composable
-private fun ModelChip(state: ServerState, actions: ConsoleActions) {
+private fun ModelChip(state: BothyState, actions: ConsoleActions) {
     val colors = ConsoleColors
     var open by remember { mutableStateOf(false) }
     val editor = state.configEditor

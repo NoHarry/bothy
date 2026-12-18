@@ -27,7 +27,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.ContextUsage
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.formatContextTokens
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleColors
@@ -36,7 +36,7 @@ import cc.noharry.bothy.app.console.color
 import cc.noharry.bothy.app.console.ui.PopupMenu
 
 @Composable
-internal fun ContextUsageIndicator(state: ServerState) {
+internal fun ContextUsageIndicator(state: BothyState) {
     val profile = state.configEditor
     val identity = listOf(profile.profileId, profile.provider, profile.endpoint, profile.baseUrl, profile.model)
     var expanded by remember(identity, state.activeSessionId) { mutableStateOf(false) }

@@ -5,8 +5,6 @@ import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.SaveResult
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.text
-import cc.noharry.agent.appserver.server.RouteModule
-import cc.noharry.agent.appserver.server.RouteTable
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.VoiceRequests
 import cc.noharry.bothy.protocol.VoiceUsageData
@@ -18,8 +16,8 @@ import cc.noharry.bothy.server.voice.clearWakeMigrationNotice
 import cc.noharry.bothy.server.voice.tts.TtsActivity
 
 /** The mic beside Send: tap on and off, or hold to talk; and the strip's own notices. */
-internal class VoiceControlRoutes(private val app: Context) : RouteModule {
-    override fun RouteTable.install() {
+internal class VoiceControlRoutes(private val app: Context) : BothyRouteModule {
+    override fun BothyRouteTable.install() {
         on(VoiceRequests.TOGGLE) { done { VoiceController.toggle(app) } }
         on(VoiceRequests.STOP) { done { VoiceController.stop() } }
         on(VoiceRequests.BEGIN_PRESS) {

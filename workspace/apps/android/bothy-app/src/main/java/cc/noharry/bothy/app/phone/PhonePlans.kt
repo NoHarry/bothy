@@ -64,7 +64,7 @@ import cc.noharry.agent.appserver.protocol.FeatureRequests
 import cc.noharry.agent.appserver.protocol.Plan
 import cc.noharry.agent.appserver.protocol.PlanDraft
 import cc.noharry.agent.appserver.protocol.PlanTrigger
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.nextDueMillis
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.BothyAlertDialog
@@ -88,7 +88,7 @@ import java.time.format.TextStyle
  * due; ended ones last.
  */
 @Composable
-internal fun PhonePlans(state: ServerState, actions: ConsoleActions, onBack: () -> Unit) {
+internal fun PhonePlans(state: BothyState, actions: ConsoleActions, onBack: () -> Unit) {
     val context = LocalContext.current
     val plans = state.plans
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }

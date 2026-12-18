@@ -157,7 +157,8 @@ class DesktopProfileHost private constructor(
             val onTreeDeletedRef = AtomicReference<(String) -> Unit>({})
             val wrappedStore = DeleteCallbackSessionStore(rawFlog) { onTreeDeletedRef.get().invoke(it) }
             val primaryRef = AtomicReference<WorkspaceResources?>(); val worktreeRef = AtomicReference<DesktopWorktreeManager?>()
-            val swarmProviderRef = AtomicReference<ToolProvider?>(); val extraCloseables = mutableListOf<AutoCloseable>()
+            val serverRef = AtomicReference<AppServer?>(); val swarmProviderRef = AtomicReference<ToolProvider?>()
+            val extraCloseables = mutableListOf<AutoCloseable>()
             val checkpointExt = DesktopCheckpointExtension(
                 wrappedStore, pathGuard, canonicalWs, canonicalStorage, protectedRoots, canonicalHome, config.headless,
                 { primaryRef.get()?.hasRunningProcesses() == true }, { primaryRef.get()?.killSessionsFor(it) },
@@ -173,8 +174,8 @@ class DesktopProfileHost private constructor(
                 val enforcedSandbox = resolveEnforcedSandboxMode(config.sandboxMode, sandbox.capabilities())
                 val profileId = "ws-" + sha256(canonicalWs.toString()).take(12); val secrets = collectSecrets(config, envLookup)
                 val ceiling = AgentHostProfileCeiling(config.enablePatchTool, config.enableShellTools, allowSpawn = true, maxSpawnDepth = 2)
-                val kitPlugin = DesktopKitPlugin(wrappedStore, canonicalWs, canonicalStorage, canonicalHome, pathGuard, ceiling, profileId, config.budget, config.model.reasoningEffort, built.mcpIds, resolvedRuntimeVersion(), { secrets }, { swarmProviderRef.get() })
-                val server = AppServer(buildServerConfig(config, overrides, wrappedStore, canonicalWs, profileId, agents, built, enforcedSandbox, checkpointExt, kitPlugin, worktreeMgr, envLookup, modelHttpTransport, allowUnconfiguredModel))
+                val kitPlugin = DesktopKitPlugin(wrappedStore, canonicalWs, canonicalStorage, canonicalHome, pathGuard, ceiling, profileId, config.budget, { serverRef.get()?.currentConfig()?.reasoningEffort ?: config.model.reasoningEffort }, built.mcpIds, resolvedRuntimeVersion(), { secrets }, { swarmProviderRef.get() })
+                val server = AppServer(buildServerConfig(config, overrides, wrappedStore, canonicalWs, profileId, agents, built, enforcedSandbox, checkpointExt, kitPlugin, worktreeMgr, envLookup, modelHttpTransport, allowUnconfiguredModel)).also(serverRef::set)
                 worktreeMgr.bindServer(server); swarmProviderRef.set(server.swarmToolProvider)
                 server.start()
                 if (secrets.isNotEmpty()) extraCloseables += server.registerSecrets(explicitShortLiterals = true) { secrets }
@@ -212,6 +213,7 @@ class DesktopProfileHost private constructor(
                 store = store, clientFactory = DesktopWireModelClientFactory(config.model.mockScript, allowUnconfiguredModel),
                 serverName = "bothy-desktop-server", serverVersion = "1.0.0", profileId = profileId,
                 profilePolicy = toProfilePolicy(config, canonicalWs, enforcedSandbox),
+                initialApprovalMode = config.approvalMode,
                 initialProviderId = DesktopConfigLoader.canonicalProviderKey(config.model.protocol),
                 initialBaseUrl = baseUrl, initialWire = wire, initialModel = config.model.model,
                 initialApiKey = config.model.explicitApiKey, initialHeaders = config.model.headers,
@@ -224,6 +226,7 @@ class DesktopProfileHost private constructor(
                 toolProviders = built.providers, plugins = listOf(CoreModelsPlugin, checkpointExt, kitPlugin, worktreeMgr),
                 enforcedSandboxMode = enforcedSandbox, providerTrustLevels = built.trustLevels,
                 requiredProviderIds = built.requiredIds, trustedAutoApproveProviderIds = built.trustedAutoApproveIds,
+                defaultMaxRounds = config.budget.maxModelRounds,
                 defaultMaxToolCallsPerTurn = config.budget.maxToolCallsPerTurn,
                 defaultReasoningEffort = config.model.reasoningEffort, maxHistoryChars = computeMaxHistoryChars(config.budget),
                 maxSubagentDepth = 2, maxConcurrentSubagents = 6,
@@ -271,8 +274,12 @@ class DesktopProfileHost private constructor(
         }
 
         private fun toProfilePolicy(config: DesktopHostConfig, canonicalWs: Path, enforcedSandbox: ServerSandboxMode): ProfilePermissionPolicy = ProfilePermissionPolicy(
-            maxApprovalPolicy = when (config.approvalMode) {
-                ApprovalMode.DENY_ALL -> ApprovalPolicy.DENY_ALL; ApprovalMode.ASK -> ApprovalPolicy.ASK; ApprovalMode.APPROVE_ALL -> ApprovalPolicy.APPROVE_ALL
+            maxApprovalPolicy = if (config.headless) {
+                when (config.approvalMode) {
+                    ApprovalMode.DENY_ALL -> ApprovalPolicy.DENY_ALL; ApprovalMode.ASK -> ApprovalPolicy.ASK; ApprovalMode.APPROVE_ALL -> ApprovalPolicy.APPROVE_ALL
+                }
+            } else {
+                ApprovalPolicy.APPROVE_ALL
             },
             shellEnabled = config.enableShellTools, fileEditEnabled = config.enablePatchTool,
             sandboxMode = enforcedSandbox, workspaceRoot = canonicalWs.toString(),

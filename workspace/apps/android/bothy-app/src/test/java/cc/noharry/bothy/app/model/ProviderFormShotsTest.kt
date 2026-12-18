@@ -19,7 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.console.ConsoleTheme
 import cc.noharry.bothy.app.console.Dimens
@@ -49,7 +49,7 @@ class ProviderFormShotsTest {
         val server = FakeModelServer(listOf(DEEPSEEK, MOONSHOT, OPENROUTER))
         compose.setContent {
             ConsoleTheme {
-                CompositionLocalProvider(LocalServer provides ServerAccess(ServerState(connected = true), server)) {
+                CompositionLocalProvider(LocalServer provides ServerAccess(BothyState(connected = true), server)) {
                     Box(Modifier.fillMaxSize().background(ConsoleColors.bg).padding(Dimens.spaceMd).testTag("form")) {
                         ProviderDetail(draft, RecordedActions().actions, isNew = draft.id == "new", onDone = {})
                     }

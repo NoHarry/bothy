@@ -1,5 +1,4 @@
 package cc.noharry.bothy.server.tools
-import cc.noharry.agent.appserver.tools.isServiceTool
 import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.agent.spi.HookContext
 import cc.noharry.agent.spi.HookDecision

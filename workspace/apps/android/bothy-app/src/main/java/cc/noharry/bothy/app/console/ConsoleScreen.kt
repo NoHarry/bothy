@@ -53,7 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.A2aClientState
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.a2a.A2aClientActions
 import cc.noharry.bothy.app.a2a.A2aClientLayout
@@ -69,7 +69,7 @@ import cc.noharry.bothy.app.trajectory.TrajectoryScreen
 
 @Composable
 internal fun ConsoleScreen(
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,
@@ -262,7 +262,7 @@ private val BRAND_MARK_SIZE = 32.dp
 
 @Composable
 internal fun HostChrome(
-    state: ServerState,
+    state: BothyState,
     view: ConsoleView,
     onViewChange: (ConsoleView) -> Unit,
     statusLine: String = appStatusLine(state),
@@ -382,7 +382,7 @@ private fun ConsoleViewSegment(
 }
 
 @Composable
-internal fun appStatusLine(state: ServerState): String {
+internal fun appStatusLine(state: BothyState): String {
     val run = when {
         state.isRunning -> stringResource(R.string.console_status_running)
         else -> state.lastRun?.let { runResultText(it) } ?: stringResource(R.string.console_ready)
@@ -423,7 +423,7 @@ internal fun consoleViewFor(saved: String, clientMode: Boolean): ConsoleView = w
  */
 @Composable
 private fun TrajectoryLayout(
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     policy: ConsoleLayoutPolicy,
     view: ConsoleView,
@@ -473,7 +473,7 @@ private fun TrajectoryLayout(
 
 @Composable
 private fun CompactLayout(
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,
@@ -528,7 +528,7 @@ private fun CompactLayout(
 
 @Composable
 private fun CompactPane(
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,
@@ -579,7 +579,7 @@ private fun compactNavigationDestination(
 
 @Composable
 private fun MediumLayout(
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,
@@ -654,7 +654,7 @@ private fun mediumNavigationDestination(
 
 @Composable
 private fun ExpandedLayout(
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,
@@ -773,7 +773,7 @@ private fun BoardCollapsedStrip(
 @Composable
 private fun MainPane(
     page: ConsolePage,
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,

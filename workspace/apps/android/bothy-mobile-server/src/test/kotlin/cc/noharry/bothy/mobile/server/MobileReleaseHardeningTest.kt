@@ -1,9 +1,11 @@
 package cc.noharry.bothy.mobile.server
 
-import cc.noharry.agent.appserver.protocol.ConfirmationMode
+import cc.noharry.agent.appserver.protocol.ApprovalMode
 import cc.noharry.bothy.hardening.hasMinSdk26
 import cc.noharry.bothy.hardening.isProductionSourceSet
 import cc.noharry.bothy.hardening.stripKotlinComments
+import cc.noharry.bothy.mobile.core.MOBILE_INITIAL_APPROVAL_MODE
+import cc.noharry.bothy.mobile.core.mobileProfilePolicy
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,7 +15,7 @@ import org.junit.Test
 /** Verifies Bothy Mobile server and Flutter Android host dependency, manifest, and backup hygiene. */
 class MobileReleaseHardeningTest {
     @Test
-    fun buildFileExcludesCarVoiceLlmAndEmbeddedKeys() {
+    fun buildFileExcludesCarVoiceLlmSqliteAndEmbeddedKeys() {
         val buildText = stripKotlinComments(File("build.gradle.kts").readText())
         FORBIDDEN_DEPS.forEach { dep ->
             assertFalse("bothy-mobile-server must not depend on $dep", buildText.contains(dep))
@@ -21,9 +23,11 @@ class MobileReleaseHardeningTest {
         FORBIDDEN_BUILD_KEY_TOKENS.forEach { token ->
             assertFalse("bothy-mobile-server must not embed keys via $token", buildText.contains(token))
         }
-        assertTrue(buildText.contains("cc.noharry:agent-android-use"))
-        assertTrue(buildText.contains("project(\":agent-device-capabilities\")"))
-        assertTrue(buildText.contains("cc.noharry:agent-app-models"))
+        assertTrue(buildText.contains("""project(":bothy-mobile-core")"""))
+        assertTrue(buildText.contains("cc.noharry:agent-kit"))
+        assertTrue(buildText.contains("cc.noharry:agent-models"))
+        assertTrue(buildText.contains("cc.noharry:agent-store"))
+        assertTrue(buildText.contains("""project(":agent-device-capabilities")"""))
     }
 
     @Test
@@ -38,17 +42,15 @@ class MobileReleaseHardeningTest {
     }
 
     @Test
-    fun mobileConfigUsesSafeConfirmationDefaultAndCleanPersona() {
-        val config = mobileConfig()
-        assertEquals(ConfirmationMode.ASK_EVERY_TIME, config.approvals)
-        assertFalse(config.simulatedBackend)
-        assertFalse(config.builtIns.scripts)
-        assertFalse(config.builtIns.subagents)
-        assertTrue(config.builtIns.fileWriting)
-        assertTrue(config.builtIns.web)
-        assertEquals("mobile", config.scene)
-        assertFalse(config.persona.identity.contains("debug console", ignoreCase = true))
-        assertFalse(config.persona.identity.contains("车机"))
+    fun mobileConfigUsesSafeApprovalDefaultAndCleanPersona() {
+        val policy = mobileProfilePolicy(allowUnsignedPackages = false)
+        assertEquals(ApprovalMode.ASK, MOBILE_INITIAL_APPROVAL_MODE)
+        assertFalse(policy.shellEnabled)
+        assertTrue(policy.fileEditEnabled)
+        assertFalse(policy.allowUnsignedPackages)
+        assertEquals("mobile", mobileServerScene())
+        assertFalse(mobileSystemInstructions().contains("debug console", ignoreCase = true))
+        assertFalse(mobileSystemInstructions().contains("车机"))
     }
 
     @Test
@@ -177,8 +179,11 @@ class MobileReleaseHardeningTest {
             "bothy-server",
             "agent-exec-js",
             "agent-a2a",
+            "agent-app-models",
+            "agent-android-use",
             "agent-app-plans",
             "agent-app-images",
+            "sqlite-jdbc",
         )
         val FORBIDDEN_BUILD_KEY_TOKENS = listOf(
             "ENV_OPENAI_API_KEY",

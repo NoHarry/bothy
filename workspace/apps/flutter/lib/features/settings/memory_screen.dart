@@ -8,11 +8,24 @@ import '../../protocol/settings_models.dart';
 import '../../state/bothy_store.dart';
 import 'settings_action_feedback.dart';
 
-/// Memory management screen (`memory/setEnabled`, `memory/write`, `memory/delete`, `memory/clear`).
-class MemoryScreen extends StatelessWidget {
+/// Memory management screen (`memory/read`, `memory/setEnabled`, `memory/write`, `memory/delete`, `memory/clear`).
+class MemoryScreen extends StatefulWidget {
   const MemoryScreen({super.key, required this.store});
 
   final BothyStore store;
+
+  @override
+  State<MemoryScreen> createState() => _MemoryScreenState();
+}
+
+class _MemoryScreenState extends State<MemoryScreen> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.store.refreshMemory());
+  }
+
+  BothyStore get store => widget.store;
 
   @override
   Widget build(BuildContext context) {

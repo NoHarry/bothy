@@ -1,9 +1,6 @@
 package cc.noharry.bothy.server.tools
 
-import cc.noharry.agent.appserver.a2ui.isBoundPick
-import cc.noharry.agent.appserver.a2ui.picksBoundCall
 import cc.noharry.agent.appserver.plans.isPlanRun
-import cc.noharry.agent.appserver.tools.isTransaction
 import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.agent.spi.HookContext
 import cc.noharry.agent.spi.HookDecision
@@ -61,6 +58,16 @@ internal fun saysYes(reply: String): Boolean {
     val words = reply.lowercase().filter(Char::isLetterOrDigit)
     return words.isNotEmpty() && YES_ONLY.matches(words)
 }
+
+private const val BOUND_PICK_MARK = "绑定的操作已由宿主按工具定义核对"
+private const val BOUND_PICK_MARK_EN = "The host checked the bound actions against the tools' definitions"
+private const val BOUND_PICK_MARK_KMP = "Execute bound calls:"
+
+private fun String.isBoundPick(): Boolean =
+    BOUND_PICK_MARK in this || BOUND_PICK_MARK_EN in this || BOUND_PICK_MARK_KMP in this
+
+private fun String.picksBoundCall(qualifiedName: String): Boolean =
+    isBoundPick() && ("调用 $qualifiedName" in this || "call $qualifiedName " in this || "- $qualifiedName " in this)
 
 private val ORDER_TOPIC = Regex("下单|付款|支付|订单|买单|结账")
 // Only these words, in any order (after dropping punctuation): a reply with anything else in it is not a plain yes.

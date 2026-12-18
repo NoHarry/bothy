@@ -3,15 +3,13 @@ package cc.noharry.bothy.server.server
 import android.content.Context
 import android.content.SharedPreferences
 import cc.noharry.agent.androiduse.AndroidUseAccessibility
-import cc.noharry.agent.appserver.model.ProviderConfig
+import cc.noharry.bothy.server.model.ProviderConfig
 import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.SaveResult
 import cc.noharry.agent.appserver.protocol.text
 import cc.noharry.agent.appserver.protocol.ProviderSaveParams
 import cc.noharry.agent.appserver.protocol.SettingsRequests
-import cc.noharry.agent.appserver.server.RouteModule
-import cc.noharry.agent.appserver.server.RouteTable
 import cc.noharry.agent.device.DeviceMediaMcpProvider
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.CheckLine
@@ -25,8 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The first launch's setup: whether it shows, the keys it saves, and what it reads back. */
-internal class OnboardingRoutes(private val app: Context) : RouteModule {
-    override fun RouteTable.install() {
+internal class OnboardingRoutes(private val app: Context) : BothyRouteModule {
+    override fun BothyRouteTable.install() {
         on(OnboardingRequests.READ) {
             withContext(Dispatchers.IO) {
                 OnboardingView(

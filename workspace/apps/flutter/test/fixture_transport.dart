@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:bothy_mobile/transport/bothy_transport.dart';
 import 'package:bothy_mobile/transport/device_bridge.dart';
 
-/// Deterministic in-memory [BothyTransport] for protocol, store, and widget tests.
+/// Deterministic in-memory [BothyTransport] for Protocol v3 RPC, store, and widget tests.
 class FixtureTransport implements BothyTransport {
   FixtureTransport({this.onRequest});
 
@@ -19,10 +19,7 @@ class FixtureTransport implements BothyTransport {
       <String, Completer<Map<String, Object?>>>{};
   bool _closed = false;
 
-  /// Optional artificial delay or error when `send` is invoked.
   Future<void> Function(String frame)? sendHook;
-
-  /// Optional artificial delay or error when `close` is invoked.
   Future<void> Function()? closeHook;
 
   @override
@@ -34,10 +31,8 @@ class FixtureTransport implements BothyTransport {
   @override
   bool get isClosed => _closed;
 
-  /// Number of unsettled reverse-RPC requests waiting for a client reply.
   int get pendingReverseWaiterCount => _reverseWaiters.length;
 
-  /// Pushes a server notification frame to the client.
   void emitNotification(String method, Map<String, Object?> params) {
     if (_closed) return;
     _incoming.add(
@@ -45,7 +40,6 @@ class FixtureTransport implements BothyTransport {
     );
   }
 
-  /// Sends a server-initiated reverse RPC request and returns the client's raw response map.
   Future<Map<String, Object?>> sendReverseRequest({
     required Object id,
     required String method,
@@ -64,7 +58,6 @@ class FixtureTransport implements BothyTransport {
     return completer.future;
   }
 
-  /// Pushes a raw JSON frame directly to the client.
   void emitRaw(String frame) {
     if (_closed) return;
     _incoming.add(frame);
@@ -75,15 +68,12 @@ class FixtureTransport implements BothyTransport {
     if (_closed) {
       throw const TransportException('FixtureTransport is closed.');
     }
-    if (sendHook != null) {
-      await sendHook!(frame);
-    }
+    if (sendHook != null) await sendHook!(frame);
     final decoded = jsonDecode(frame) as Map<String, Object?>;
     sentMessages.add(decoded);
 
     final method = decoded['method'];
     final id = decoded['id'];
-
     if (method is String) {
       sentMethods.add(method);
       if (id != null && onRequest != null) {
@@ -91,43 +81,7 @@ class FixtureTransport implements BothyTransport {
         final params = rawParams is Map<Object?, Object?>
             ? rawParams.map((Object? k, Object? v) => MapEntry('$k', v))
             : const <String, Object?>{};
-        scheduleMicrotask(() async {
-          if (_closed) return;
-          try {
-            final result = await onRequest!(method, params);
-            if (_closed) return;
-            if (result is FixtureRpcError) {
-              _incoming.add(
-                jsonEncode(<String, Object?>{
-                  'id': id,
-                  'error': <String, Object?>{
-                    'code': result.code,
-                    'message': result.message,
-                    if (result.data != null) 'data': result.data,
-                  },
-                }),
-              );
-            } else {
-              _incoming.add(
-                jsonEncode(<String, Object?>{
-                  'id': id,
-                  'result': result ?? const <String, Object?>{},
-                }),
-              );
-            }
-          } catch (error) {
-            if (_closed) return;
-            _incoming.add(
-              jsonEncode(<String, Object?>{
-                'id': id,
-                'error': <String, Object?>{
-                  'code': -32603,
-                  'message': error.toString(),
-                },
-              }),
-            );
-          }
-        });
+        scheduleMicrotask(() => _dispatchRequest(id, method, params));
       }
       return;
     }
@@ -135,18 +89,56 @@ class FixtureTransport implements BothyTransport {
     if (id != null) {
       final key = id is String ? 's:$id' : 'n:$id';
       final waiter = _reverseWaiters.remove(key);
-      if (waiter != null && !waiter.isCompleted) {
-        waiter.complete(decoded);
+      if (waiter != null && !waiter.isCompleted) waiter.complete(decoded);
+    }
+  }
+
+  Future<void> _dispatchRequest(
+    Object id,
+    String method,
+    Map<String, Object?> params,
+  ) async {
+    if (_closed) return;
+    try {
+      final result = await onRequest!(method, params);
+      if (_closed) return;
+      if (result is FixtureRpcError) {
+        _incoming.add(
+          jsonEncode(<String, Object?>{
+            'id': id,
+            'error': <String, Object?>{
+              'code': result.code,
+              'message': result.message,
+              if (result.data != null) 'data': result.data,
+            },
+          }),
+        );
+      } else {
+        _incoming.add(
+          jsonEncode(<String, Object?>{
+            'id': id,
+            'result': result ?? const <String, Object?>{},
+          }),
+        );
       }
+    } catch (error) {
+      if (_closed) return;
+      _incoming.add(
+        jsonEncode(<String, Object?>{
+          'id': id,
+          'error': <String, Object?>{
+            'code': -32603,
+            'message': error.toString(),
+          },
+        }),
+      );
     }
   }
 
   @override
   Future<void> close() async {
     if (_closed) return;
-    if (closeHook != null) {
-      await closeHook!();
-    }
+    if (closeHook != null) await closeHook!();
     if (_closed) return;
     _closed = true;
     if (!_done.isCompleted) _done.complete();
@@ -168,6 +160,7 @@ class FakeDeviceBridge implements DeviceBridge {
   FakeDeviceBridge({
     this.status = const DeviceStatus(
       platform: 'android',
+      embeddedRuntime: true,
       androidUseSupported: true,
       deviceToolsSupported: true,
       accessibilityEnabled: false,
@@ -181,10 +174,6 @@ class FakeDeviceBridge implements DeviceBridge {
     this.openNotificationListenerResult = true,
     this.requestCalendarResult = true,
     this.requestNotificationResult = true,
-    this.openAccessibilityError,
-    this.openNotificationListenerError,
-    this.requestCalendarError,
-    this.requestNotificationError,
   });
 
   DeviceStatus status;
@@ -192,162 +181,147 @@ class FakeDeviceBridge implements DeviceBridge {
   bool openNotificationListenerResult;
   bool requestCalendarResult;
   bool requestNotificationResult;
-  Object? openAccessibilityError;
-  Object? openNotificationListenerError;
-  Object? requestCalendarError;
-  Object? requestNotificationError;
-  int statusCalls = 0;
-  final List<String> actions = <String>[];
+
+  int accessibilityOpenCount = 0;
+  int notificationListenerOpenCount = 0;
+  int calendarRequestCount = 0;
+  int notificationRequestCount = 0;
 
   @override
-  Future<DeviceStatus> getDeviceStatus() async {
-    statusCalls++;
-    return status;
-  }
+  Future<DeviceStatus> getDeviceStatus() async => status;
 
   @override
   Future<bool> openAccessibilitySettings() async {
-    actions.add('openAccessibilitySettings');
-    if (openAccessibilityError != null) throw openAccessibilityError!;
+    accessibilityOpenCount++;
     return openAccessibilityResult;
   }
 
   @override
   Future<bool> openNotificationListenerSettings() async {
-    actions.add('openNotificationListenerSettings');
-    if (openNotificationListenerError != null) {
-      throw openNotificationListenerError!;
-    }
+    notificationListenerOpenCount++;
     return openNotificationListenerResult;
   }
 
   @override
   Future<bool> requestCalendarPermissions() async {
-    actions.add('requestCalendarPermissions');
-    if (requestCalendarError != null) throw requestCalendarError!;
-    if (requestCalendarResult) {
-      status = DeviceStatus(
-        platform: status.platform,
-        androidUseSupported: status.androidUseSupported,
-        deviceToolsSupported: status.deviceToolsSupported,
-        accessibilityEnabled: status.accessibilityEnabled,
-        accessibilityConnected: status.accessibilityConnected,
-        notificationListenerEnabled: status.notificationListenerEnabled,
-        calendarPermissionGranted: true,
-        notificationPermissionGranted: status.notificationPermissionGranted,
-        androidApiLevel: status.androidApiLevel,
-      );
-    }
+    calendarRequestCount++;
     return requestCalendarResult;
   }
 
   @override
   Future<bool> requestNotificationPermission() async {
-    actions.add('requestNotificationPermission');
-    if (requestNotificationError != null) throw requestNotificationError!;
+    notificationRequestCount++;
     return requestNotificationResult;
   }
 }
 
-/// Builds a standard `initialize` response map for tests.
+/// Builds a canonical Protocol v3 `initialize` result payload.
 Map<String, Object?> sampleInitializeResult({
-  String activeThreadId = 'thread-1',
-  List<Map<String, Object?>> threads = const <Map<String, Object?>>[],
-  List<Map<String, Object?>> items = const <Map<String, Object?>>[],
-  bool hasOlder = false,
-  List<String> features = const <String>[
-    'androidUse',
-    'cards',
-    'deviceMedia',
-    'fileWriting',
-    'memory',
-    'web',
-  ],
-  List<Map<String, Object?>> sections = const <Map<String, Object?>>[],
-}) {
-  return <String, Object?>{
-    'protocolVersion': 2,
-    'serverInfo': <String, Object?>{
-      'name': 'bothy-mobile',
-      'version': '1.0.0',
+  String serverName = 'bothy-mobile-server',
+  String serverVersion = '1.0.0',
+  int configRevision = 1,
+  String approvalMode = 'ASK',
+  String sandboxMode = 'READ_ONLY',
+  List<String> features = const <String>['memory', 'cards', 'web'],
+}) =>
+    <String, Object?>{
+      'protocolVersion': 3,
+      'serverName': serverName,
+      'serverVersion': serverVersion,
+      'configRevision': configRevision,
+      'approvalMode': approvalMode,
+      'sandboxMode': sandboxMode,
+      'shellEnabled': false,
+      'fileEditEnabled': false,
       'features': features,
-    },
-    'snapshot': <String, Object?>{
-      'threads': threads,
-      'activeThreadId': activeThreadId,
-      'thread': <String, Object?>{
-        'threadId': activeThreadId,
-        'items': items,
-        'hasOlder': hasOlder,
+      'capabilities': <String, Object?>{
+        'streaming': true,
+        'approvals': true,
+        'questions': true,
       },
-      'sections': sections,
-      'threadsLoading': false,
-    },
-  };
-}
-
-/// Concise transcript `toolCall` row builder for approval and transcript tests.
-Map<String, Object?> toolCallItemJson({
-  required int id,
-  required String toolName,
-  String? toolCallId,
-  String? turnId = 'turn-1',
-  String? argumentsJson,
-  String status = 'RUNNING',
-  int startedAt = 1000,
-  int? finishedAt,
-}) =>
-    <String, Object?>{
-      'type': 'toolCall',
-      'id': id,
-      'toolCallId': ?toolCallId,
-      'turnId': ?turnId,
-      'toolName': toolName,
-      'argumentsJson': ?argumentsJson,
-      'status': status,
-      'startedAt': startedAt,
-      'finishedAt': ?finishedAt,
     };
 
-/// Concise transcript `approval` row builder for approval lifecycle tests.
-Map<String, Object?> approvalItemJson({
-  required int id,
-  required String pendingId,
-  String? turnId = 'turn-1',
-  String domain = 'files',
-  String mode = 'ASK_EVERY_TIME',
-  String status = 'PENDING',
-  int createdAt = 1001,
+/// Builds a canonical Protocol v3 `config/get` snapshot payload.
+Map<String, Object?> sampleConfigSnapshot({
+  int revision = 1,
+  String providerId = 'deepseek',
+  String wire = 'chat_completions',
+  String baseUrl = 'https://api.deepseek.com',
+  String model = 'deepseek-chat',
+  bool hasApiKey = true,
+  String approvalMode = 'ASK',
+  String sandboxMode = 'READ_ONLY',
+  String? reasoningEffort,
 }) =>
     <String, Object?>{
-      'type': 'approval',
-      'id': id,
-      'turnId': ?turnId,
-      'pendingId': pendingId,
-      'domain': domain,
-      'mode': mode,
-      'status': status,
-      'createdAt': createdAt,
+      'revision': revision,
+      'providerId': providerId,
+      'wire': wire,
+      'baseUrl': baseUrl,
+      'model': model,
+      'hasApiKey': hasApiKey,
+      'approvalMode': approvalMode,
+      'sandboxMode': sandboxMode,
+      'shellEnabled': false,
+      'fileEditEnabled': false,
+      'reasoningEffort': ?reasoningEffort,
     };
 
-/// Concise reverse RPC `approval/request` params builder for tests.
-Map<String, Object?> reverseApprovalParams({
-  required String pendingId,
-  String threadId = 't1',
-  int itemId = 10,
-  String domain = 'files',
-  String mode = 'ASK_EVERY_TIME',
-  String toolName = '',
-  String? argumentsJson,
-  bool alwaysAsk = false,
+/// Builds a canonical Protocol v3 `SessionSummaryDto` map.
+Map<String, Object?> sampleSessionSummary({
+  required String sessionId,
+  String title = 'New session',
+  int updatedAtEpochMillis = 1700000000000,
+  int headSeq = 1,
+  String status = 'IDLE',
 }) =>
     <String, Object?>{
-      'threadId': threadId,
+      'sessionId': sessionId,
+      'title': title,
+      'createdAtEpochMillis': updatedAtEpochMillis - 1000,
+      'updatedAtEpochMillis': updatedAtEpochMillis,
+      'headSeq': headSeq,
+      'status': status,
+    };
+
+/// Builds a canonical Protocol v3 `SessionItemDto` map.
+Map<String, Object?> sampleSessionItem({
+  required String itemId,
+  String turnId = 'turn-1',
+  required String kind,
+  required String text,
+  String status = 'COMPLETED',
+  String? tool,
+  String? argumentsJson,
+  String? output,
+  String? errorCode,
+  Map<String, String> metadata = const <String, String>{},
+}) =>
+    <String, Object?>{
       'itemId': itemId,
-      'pendingId': pendingId,
-      'domain': domain,
-      'mode': mode,
-      if (toolName.isNotEmpty) 'toolName': toolName,
+      'turnId': turnId,
+      'kind': kind,
+      'status': status,
+      'text': text,
+      'tool': ?tool,
       'argumentsJson': ?argumentsJson,
-      if (alwaysAsk) 'alwaysAsk': true,
+      'output': ?output,
+      'errorCode': ?errorCode,
+      if (metadata.isNotEmpty) 'metadata': metadata,
+    };
+
+/// Builds a canonical Protocol v3 `session/read` result payload.
+Map<String, Object?> sampleSessionRead({
+  required Map<String, Object?> summary,
+  List<Map<String, Object?>> items = const <Map<String, Object?>>[],
+  int cursorSeq = 1,
+  bool hasMore = false,
+  String? activeTurnId,
+}) =>
+    <String, Object?>{
+      'summary': summary,
+      'items': items,
+      'cursorSeq': cursorSeq,
+      'hasMore': hasMore,
+      'activeTurnId': ?activeTurnId,
     };

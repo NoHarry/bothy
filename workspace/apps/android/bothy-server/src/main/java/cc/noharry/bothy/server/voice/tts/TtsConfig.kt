@@ -1,9 +1,9 @@
 package cc.noharry.bothy.server.voice.tts
 import android.content.Context
 import androidx.annotation.StringRes
-import cc.noharry.agent.appserver.model.ProviderConfig
-import cc.noharry.agent.appserver.model.orDefault
-import cc.noharry.agent.appserver.model.toStreamOverride
+import cc.noharry.bothy.server.model.ProviderConfig
+import cc.noharry.bothy.server.model.orDefault
+import cc.noharry.bothy.server.model.toStreamOverride
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FindingKind
 import cc.noharry.agent.appserver.protocol.finding

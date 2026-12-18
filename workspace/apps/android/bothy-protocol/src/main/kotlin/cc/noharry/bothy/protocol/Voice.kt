@@ -191,7 +191,7 @@ object VoiceRequests {
     /** A line for the voice strip (a front end's own hint, such as the microphone being refused). */
     val NOTICE = RequestMethod("voice/notice", TextParams.serializer(), Empty.serializer())
 
-    /** Daily voice-model usage counters (voice.judge / voice.realtime / voice.ack), stored peripherally outside log.db (D11). */
+    /** Daily voice-model usage counters (voice.judge / voice.realtime / voice.ack), stored peripherally outside the `.flog` session store (D11). */
     val USAGE_READ = RequestMethod("voice/usage/read", Empty.serializer(), VoiceUsageData.serializer())
 }
 

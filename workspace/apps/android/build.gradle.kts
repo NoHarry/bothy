@@ -3,7 +3,9 @@
 plugins {
     id("com.android.application") version "9.4.1" apply false
     id("com.android.library") version "9.4.1" apply false
+    id("com.android.kotlin.multiplatform.library") version "9.4.1" apply false
     id("org.jetbrains.kotlin.jvm") version "2.4.21" apply false
+    id("org.jetbrains.kotlin.multiplatform") version "2.4.21" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
     id("org.jetbrains.kotlin.plugin.serialization") version "2.4.21" apply false
     // Its task types dump and check the plugins' public API (registerApiChecks, below).
@@ -150,20 +152,21 @@ fun collectBoundaryViolations(): List<String> {
         ":agent-app-plans", ":agent-app-images", ":agent-app-a2a",
     )
     val mobileForbiddenArtifacts = setOf(
-        "cc.noharry:agent-exec-js", "cc.noharry:agent-a2a",
         "cc.noharry:agent-app-plans", "cc.noharry:agent-app-images", "cc.noharry:agent-app-a2a",
     )
-    project(":bothy-mobile-server").configurations.filter {
-        it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath"))
-    }.forEach { cfg ->
-        resolvedBoundaryIds(cfg).filter { it in mobileForbiddenProjects || it in mobileForbiddenArtifacts }
-            .distinct().forEach { violations += ":bothy-mobile-server (${cfg.name}) -> $it" }
+    listOf(":bothy-mobile-core", ":bothy-mobile-server").forEach { mobilePath ->
+        project(mobilePath).configurations.filter {
+            it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath") || it.name.endsWith("CompileKlibraries"))
+        }.forEach { cfg ->
+            resolvedBoundaryIds(cfg).filter { it in mobileForbiddenProjects || it in mobileForbiddenArtifacts }
+                .distinct().forEach { violations += "$mobilePath (${cfg.name}) -> $it" }
+        }
     }
 
     val appAllowedProjects = setOf(":bothy-app", ":bothy-server", ":bothy-protocol")
     val appMainCompileForbidden = setOf(
-        "cc.noharry:agent-runtime", "cc.noharry:agent-app-server", "cc.noharry:agent-app-models",
-        "cc.noharry:agent-android-use", "cc.noharry:agent-exec-js", "cc.noharry:agent-a2a",
+        "cc.noharry:agent-runtime", "cc.noharry:agent-app-server", "cc.noharry:agent-models",
+        "cc.noharry:agent-store", "cc.noharry:agent-kit",
     )
     appClasspaths.forEach { (compile, runtime) ->
         resolvedBoundaryIds(compile).filter { id ->

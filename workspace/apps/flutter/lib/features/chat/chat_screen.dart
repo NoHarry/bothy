@@ -62,7 +62,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final state = widget.store.state;
     _lastConnectionGeneration = state.connectionGeneration;
     _lastSelectionEpoch = widget.store.selectionEpoch;
-    _lastThreadId = state.activeThreadId;
+    _lastThreadId = state.focusedSessionId;
     _lastTranscriptRevision = widget.store.transcriptRevision;
     widget.store.addListener(_onStoreChanged);
     _scrollController.addListener(_onScroll);
@@ -70,7 +70,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _pendingInitialScroll = true;
       _scheduleScrollToBottom(
         generation: state.connectionGeneration,
-        threadId: state.activeThreadId,
+        threadId: state.focusedSessionId,
         selectionEpoch: widget.store.selectionEpoch,
         remainingRetries: 4,
       );
@@ -105,7 +105,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _loadOlderPreservingScroll() async {
-    final startThreadId = widget.store.state.activeThreadId;
+    final startThreadId = widget.store.state.focusedSessionId;
     final startGeneration = widget.store.state.connectionGeneration;
     final startSelectionEpoch = widget.store.selectionEpoch;
     final beforeMax = _scrollController.hasClients
@@ -115,14 +115,14 @@ class _ChatScreenState extends State<ChatScreen> {
         _scrollController.hasClients ? _scrollController.position.pixels : 0.0;
     final loaded = await widget.store.loadOlder();
     if (!loaded || !mounted) return;
-    if (widget.store.state.activeThreadId != startThreadId ||
+    if (widget.store.state.focusedSessionId != startThreadId ||
         widget.store.state.connectionGeneration != startGeneration ||
         widget.store.selectionEpoch != startSelectionEpoch) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
-      if (widget.store.state.activeThreadId != startThreadId ||
+      if (widget.store.state.focusedSessionId != startThreadId ||
           widget.store.state.connectionGeneration != startGeneration ||
           widget.store.selectionEpoch != startSelectionEpoch) {
         return;
@@ -146,12 +146,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final selectionEpoch = widget.store.selectionEpoch;
     final switchedContext =
         state.connectionGeneration != _lastConnectionGeneration ||
-        state.activeThreadId != _lastThreadId ||
+        state.focusedSessionId != _lastThreadId ||
         selectionEpoch != _lastSelectionEpoch;
 
     if (switchedContext) {
       _lastConnectionGeneration = state.connectionGeneration;
-      _lastThreadId = state.activeThreadId;
+      _lastThreadId = state.focusedSessionId;
       _lastSelectionEpoch = selectionEpoch;
       _lastTranscriptRevision = revision;
       _isNearBottom = true;
@@ -160,7 +160,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (state.items.isNotEmpty) {
         _scheduleScrollToBottom(
           generation: state.connectionGeneration,
-          threadId: state.activeThreadId,
+          threadId: state.focusedSessionId,
           selectionEpoch: selectionEpoch,
           remainingRetries: 4,
         );
@@ -170,7 +170,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (_pendingInitialScroll && state.items.isNotEmpty && !_userScrolledAway) {
         _scheduleScrollToBottom(
           generation: state.connectionGeneration,
-          threadId: state.activeThreadId,
+          threadId: state.focusedSessionId,
           selectionEpoch: selectionEpoch,
           remainingRetries: 4,
         );
@@ -186,7 +186,7 @@ class _ChatScreenState extends State<ChatScreen> {
             !_userScrolledAway) {
           _scheduleScrollToBottom(
             generation: state.connectionGeneration,
-            threadId: state.activeThreadId,
+            threadId: state.focusedSessionId,
             selectionEpoch: selectionEpoch,
             remainingRetries: 1,
           );
@@ -265,7 +265,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted || _userScrolledAway) return;
       final state = widget.store.state;
       if (state.connectionGeneration != generation ||
-          state.activeThreadId != threadId ||
+          state.focusedSessionId != threadId ||
           widget.store.selectionEpoch != selectionEpoch) {
         return;
       }

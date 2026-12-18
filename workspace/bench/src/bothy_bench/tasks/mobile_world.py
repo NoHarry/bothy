@@ -123,7 +123,7 @@ def mobile_world(
     artifacts_dir: str | None = None,
     turn_timeout_seconds: float = 300.0,
 ) -> Task:
-    """MobileWorld / AndroidWorld & Bothy-GUI screen-operation benchmark with agent-android-use telemetry."""
+    """MobileWorld / AndroidWorld & Bothy-GUI screen-operation benchmark with AndroidUsePlugin telemetry."""
     samples = _load_external_mobile(Path(dataset_path)) if dataset_path else _builtin_gui_samples(suite)
     return Task(
         dataset=MemoryDataset(samples=samples, name=f"mobile-world-{suite}"),

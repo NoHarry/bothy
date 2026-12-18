@@ -30,7 +30,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
@@ -41,7 +41,7 @@ import cc.noharry.bothy.app.session.sessionTitleText
  * on the right once something was asked. The model is the composer's ([PhoneComposer]).
  */
 @Composable
-internal fun PhoneTopBar(state: ServerState, actions: ConsoleActions, onMenu: () -> Unit) {
+internal fun PhoneTopBar(state: BothyState, actions: ConsoleActions, onMenu: () -> Unit) {
     BarRow {
         RoundButton(Icons.Filled.Menu, stringResource(R.string.console_open_menu), onMenu)
         BarTitle(phoneTitle(state), subtitle = null, Modifier.weight(1f))
@@ -109,7 +109,7 @@ internal fun RoundButton(icon: Painter, label: String, onClick: () -> Unit) {
 
 /** The open session's title, or "New chat" until something is asked in it. */
 @Composable
-private fun phoneTitle(state: ServerState): String {
+private fun phoneTitle(state: BothyState): String {
     val session = state.sessions.firstOrNull { it.sessionId == state.activeSessionId }?.takeIf { it.turnCount > 0 || state.items.isNotEmpty() }
     return session?.title?.takeIf { it.isNotBlank() }?.let { sessionTitleText(it) } ?: stringResource(R.string.console_new_chat)
 }

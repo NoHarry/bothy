@@ -10,7 +10,6 @@ import cc.noharry.agent.a2a.A2aValue
 import cc.noharry.agent.a2a.ExperimentalA2aClientApi
 import cc.noharry.agent.a2a.server.A2aOutput
 import cc.noharry.agent.appserver.protocol.A2aInputSource
-import cc.noharry.agent.appserver.runtime.modelText
 
 /** Message metadata a PC debug tool sets so client mode mirrors its request; external clients never set it. */
 internal const val DEBUG_A2A_MIRROR_METADATA = "debugMirror"

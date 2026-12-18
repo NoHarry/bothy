@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Unset git hook environment variables so Flutter's internal SDK version check inspects
+# the Flutter SDK git repository rather than the outer repo during git pre-push hooks.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
+
 # Portable verification runner for Bothy Mobile (Flutter Phone Edition).
 # Resolves `flutter` from PATH, uses the tracked Android workspace Gradle wrapper
 # (working cleanly on a fresh checkout without untracked flutter/android/gradlew),

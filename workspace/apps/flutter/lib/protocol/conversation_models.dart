@@ -8,6 +8,18 @@ const String kShowHtmlTool = 'show_html';
 final RegExp kDrawnPagePattern =
     RegExp(r'^drawn-pages/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\.html$');
 
+/// Stable positive 31-bit integer ID derived from a Protocol v3 string `itemId`.
+int stableItemIntId(String rawId) {
+  final parsed = int.tryParse(rawId);
+  if (parsed != null && parsed > 0) return parsed;
+  var hash = 2166136261;
+  for (final codeUnit in rawId.codeUnits) {
+    hash ^= codeUnit;
+    hash = (hash * 16777619) & 0x7fffffff;
+  }
+  return hash == 0 ? 1 : hash;
+}
+
 /// Wire enum (UPPERCASE): `ASSISTANT` | `THINKING` | `RUNTIME` | `STATUS` | `ERROR` | `NOTICE`.
 enum TranscriptRole {
   assistant('ASSISTANT'),
@@ -41,14 +53,16 @@ enum ToolCallStatus {
 
   static ToolCallStatus fromWire(String? value) {
     final upper = value?.toUpperCase();
-    for (final status in values) {
-      if (status.wire == upper) return status;
-    }
-    return ToolCallStatus.unknown;
+    return switch (upper) {
+      'RUNNING' || 'IN_PROGRESS' || 'PENDING' => ToolCallStatus.running,
+      'DONE' || 'COMPLETED' => ToolCallStatus.done,
+      'FAILED' || 'DECLINED' || 'CANCELLED' => ToolCallStatus.failed,
+      _ => ToolCallStatus.unknown,
+    };
   }
 }
 
-/// Wire enum (UPPERCASE): `ASK_EVERY_TIME` | `ALLOW_CONFIRMED_DOMAINS` | `ALLOW_ALL_SESSION` | `DENY_ALL`.
+/// UI confirmation mode mapped cleanly to Protocol v3 `ApprovalMode`.
 enum ConfirmationMode {
   askEveryTime('ASK_EVERY_TIME'),
   allowConfirmedDomains('ALLOW_CONFIRMED_DOMAINS'),
@@ -60,14 +74,16 @@ enum ConfirmationMode {
 
   static ConfirmationMode fromWire(String? value) {
     final upper = value?.toUpperCase();
-    for (final mode in values) {
-      if (mode.wire == upper) return mode;
-    }
-    return ConfirmationMode.askEveryTime;
+    return switch (upper) {
+      'DENY_ALL' => ConfirmationMode.denyAll,
+      'APPROVE_ALL' || 'ALLOW_ALL_SESSION' => ConfirmationMode.allowAllSession,
+      'ALLOW_CONFIRMED_DOMAINS' => ConfirmationMode.allowConfirmedDomains,
+      _ => ConfirmationMode.askEveryTime,
+    };
   }
 }
 
-/// Wire enum (UPPERCASE): `PENDING` | `APPROVED` | `DENIED` | ...
+/// Confirmation item status (`PENDING` | `APPROVED` | `DENIED` | ...).
 enum ConfirmationStatus {
   pending('PENDING'),
   approved('APPROVED'),
@@ -83,52 +99,79 @@ enum ConfirmationStatus {
 
   static ConfirmationStatus fromWire(String? value) {
     final upper = value?.toUpperCase();
-    for (final status in values) {
-      if (status.wire == upper) return status;
-    }
-    return ConfirmationStatus.pending;
+    return switch (upper) {
+      'APPROVED' || 'APPROVE_ONCE' || 'APPROVE_SESSION' || 'COMPLETED' =>
+        ConfirmationStatus.approved,
+      'DENIED' || 'DENY' || 'DECLINED' => ConfirmationStatus.denied,
+      'AUTO_APPROVED' => ConfirmationStatus.autoApproved,
+      'AUTO_DENIED' => ConfirmationStatus.autoDenied,
+      'CONSUMED' => ConfirmationStatus.consumed,
+      'EXPIRED' => ConfirmationStatus.expired,
+      'FAILED' || 'CANCELLED' => ConfirmationStatus.failed,
+      _ => ConfirmationStatus.pending,
+    };
   }
 }
 
-/// Wire enum (lowercase): `approve` | `deny`.
+/// Protocol v3 wire enum: `APPROVE_ONCE` | `APPROVE_SESSION` | `DENY`.
 enum ApprovalDecision {
-  approve('approve'),
-  deny('deny');
+  approveOnce('APPROVE_ONCE'),
+  approveSession('APPROVE_SESSION'),
+  deny('DENY');
 
   const ApprovalDecision(this.wire);
   final String wire;
+
+  static const ApprovalDecision approve = ApprovalDecision.approveOnce;
+
+  bool get isApprove =>
+      this == ApprovalDecision.approveOnce ||
+      this == ApprovalDecision.approveSession;
 }
 
+/// Canonical Protocol v3 `SessionSummaryDto`.
 class SessionSummary {
   const SessionSummary({
     required this.sessionId,
     required this.title,
     required this.updatedAtEpochMillis,
-    this.turnCount = 0,
-    this.compactedSummary = '',
-    this.lifecycleStatus = 'IDLE',
-    this.completionOutcome = 'UNKNOWN',
-    this.logHealth = 'UNKNOWN',
+    this.createdAtEpochMillis = 0,
+    this.headSeq = 0,
+    this.pinned = false,
+    this.status = 'IDLE',
+    this.parentSessionId,
+    this.alias,
+    this.workspaceId,
+    this.pendingChildReports = 0,
   });
 
   final String sessionId;
   final String title;
   final int updatedAtEpochMillis;
-  final int turnCount;
-  final String compactedSummary;
-  final String lifecycleStatus;
-  final String completionOutcome;
-  final String logHealth;
+  final int createdAtEpochMillis;
+  final int headSeq;
+  final bool pinned;
+  final String status;
+  final String? parentSessionId;
+  final String? alias;
+  final String? workspaceId;
+  final int pendingChildReports;
+
+  String get lifecycleStatus => status;
+  bool get isRunning => status.toUpperCase() == 'RUNNING';
 
   factory SessionSummary.fromJson(Map<String, Object?> json) => SessionSummary(
         sessionId: json['sessionId']?.toString() ?? '',
         title: json['title']?.toString() ?? '',
         updatedAtEpochMillis: asInt(json['updatedAtEpochMillis']) ?? 0,
-        turnCount: asInt(json['turnCount']) ?? 0,
-        compactedSummary: json['compactedSummary']?.toString() ?? '',
-        lifecycleStatus: json['lifecycleStatus']?.toString() ?? 'IDLE',
-        completionOutcome: json['completionOutcome']?.toString() ?? 'UNKNOWN',
-        logHealth: json['logHealth']?.toString() ?? 'UNKNOWN',
+        createdAtEpochMillis: asInt(json['createdAtEpochMillis']) ?? 0,
+        headSeq: asInt(json['headSeq']) ?? 0,
+        pinned: json['pinned'] == true,
+        status: json['status']?.toString() ?? 'IDLE',
+        parentSessionId: json['parentSessionId']?.toString(),
+        alias: json['alias']?.toString(),
+        workspaceId: json['workspaceId']?.toString(),
+        pendingChildReports: asInt(json['pendingChildReports']) ?? 0,
       );
 }
 
@@ -140,11 +183,17 @@ class ShownPage {
   final String title;
 }
 
-/// One server-ordered row in a thread transcript. Item IDs are opaque (never sort numerically).
+/// One server-ordered row in a session transcript decoded from Protocol v3 `SessionItemDto`.
 sealed class ConversationItem {
-  const ConversationItem({required this.id, this.turnId, this.at});
+  const ConversationItem({
+    required this.id,
+    this.rawItemId = '',
+    this.turnId,
+    this.at,
+  });
 
   final int id;
+  final String rawItemId;
   final String? turnId;
   final int? at;
 
@@ -153,31 +202,146 @@ sealed class ConversationItem {
             role == TranscriptRole.status ||
             role == TranscriptRole.runtime,
         ToolCallItem() || RuntimePhaseItem() => true,
-        UserMessageItem() || ApprovalItem() || UnknownConversationItem() => false,
+        UserMessageItem() || ApprovalItem() || UnknownConversationItem() =>
+          false,
       };
 
   static ConversationItem fromJson(Map<String, Object?> json) {
-    final type = json['type']?.toString() ?? '';
-    return switch (type) {
-      'userMessage' => UserMessageItem.fromJson(json),
-      'message' => MessageItem.fromJson(json),
-      'toolCall' => ToolCallItem.fromJson(json),
-      'approval' => ApprovalItem.fromJson(json),
-      'runtimePhase' => RuntimePhaseItem.fromJson(json),
+    final rawId = json['itemId']?.toString() ?? '';
+    final id = rawId.isNotEmpty
+        ? stableItemIntId(rawId)
+        : (asInt(json['id']) ?? 0);
+    final kind = (json['kind']?.toString() ?? '').toUpperCase();
+    final turnId = json['turnId']?.toString();
+    final meta = asJsonMap(json['metadata']);
+    return switch (kind) {
+      'USER_MESSAGE' || 'USER_STEER' =>
+        _userMessageFromJson(id, rawId, kind, json, meta, turnId),
+      'TURN_FAILED' || 'AGENT_MESSAGE' || 'REASONING' || 'NOTICE' =>
+        _messageFromJson(id, rawId, kind, json, meta, turnId),
+      'TOOL_CALL' => _toolCallFromJson(id, rawId, json, meta, turnId),
+      'APPROVAL' => _approvalFromJson(id, rawId, json, meta, turnId),
+      'QUESTION' => RuntimePhaseItem(
+          id: id,
+          rawItemId: rawId,
+          title: 'Question',
+          body: json['text']?.toString() ?? '',
+          turnId: turnId,
+        ),
       _ => UnknownConversationItem(
-          id: asInt(json['id']) ?? 0,
-          type: type,
+          id: id,
+          rawItemId: rawId,
+          type: kind,
           raw: json,
-          turnId: json['turnId']?.toString(),
-          at: asInt(json['at']),
+          turnId: turnId,
         ),
     };
   }
+
+  static UserMessageItem _userMessageFromJson(
+    int id,
+    String rawId,
+    String kind,
+    Map<String, Object?> json,
+    Map<String, Object?> meta,
+    String? turnId,
+  ) {
+    final text = json['text']?.toString() ?? '';
+    final isSteering =
+        kind == 'USER_STEER' || meta['origin']?.toString() == 'STEERING';
+    return UserMessageItem(
+      id: id,
+      rawItemId: rawId,
+      label: isSteering ? kUserSteeringLabel : kUserTurnLabel,
+      preview: text,
+      fullText: text,
+      turnId: turnId,
+    );
+  }
+
+  static MessageItem _messageFromJson(
+    int id,
+    String rawId,
+    String kind,
+    Map<String, Object?> json,
+    Map<String, Object?> meta,
+    String? turnId,
+  ) {
+    final completed = (json['status']?.toString().toUpperCase() ?? '') == 'COMPLETED';
+    final (role, content, isFinal) = switch (kind) {
+      'TURN_FAILED' => (
+          TranscriptRole.error,
+          meta['errorMessage']?.toString() ?? json['text']?.toString() ?? '',
+          true,
+        ),
+      'AGENT_MESSAGE' => (
+          TranscriptRole.assistant,
+          json['text']?.toString() ?? '',
+          completed,
+        ),
+      'REASONING' => (
+          TranscriptRole.thinking,
+          json['text']?.toString() ?? '',
+          completed,
+        ),
+      _ => (TranscriptRole.notice, json['text']?.toString() ?? '', true),
+    };
+    return MessageItem(
+      id: id,
+      rawItemId: rawId,
+      role: role,
+      content: content,
+      isFinal: isFinal,
+      turnId: turnId,
+    );
+  }
+
+  static ToolCallItem _toolCallFromJson(
+    int id,
+    String rawId,
+    Map<String, Object?> json,
+    Map<String, Object?> meta,
+    String? turnId,
+  ) =>
+      ToolCallItem(
+        id: id,
+        rawItemId: rawId,
+        toolCallId: meta['callId']?.toString() ?? rawId,
+        toolName: json['tool']?.toString() ?? '',
+        rawStatus: json['status']?.toString() ?? '',
+        argumentsJson: json['argumentsJson']?.toString(),
+        resultJson: json['output']?.toString(),
+        status: ToolCallStatus.fromWire(json['status']?.toString()),
+        startedAt: 0,
+        turnId: turnId,
+      );
+
+  static ApprovalItem _approvalFromJson(
+    int id,
+    String rawId,
+    Map<String, Object?> json,
+    Map<String, Object?> meta,
+    String? turnId,
+  ) =>
+      ApprovalItem(
+        id: id,
+        rawItemId: rawId,
+        pendingId: meta['approvalId']?.toString() ?? rawId,
+        domain: meta['domain']?.toString() ?? '',
+        mode: ConfirmationMode.askEveryTime,
+        status: ConfirmationStatus.fromWire(
+          meta['state']?.toString() ?? json['status']?.toString(),
+        ),
+        createdAt: 0,
+        alwaysAsk: meta['alwaysAsk']?.toString() == 'true',
+        turnId: turnId,
+      );
 }
 
 final class UserMessageItem extends ConversationItem {
   const UserMessageItem({
     required super.id,
+    super.rawItemId,
     required this.label,
     required this.preview,
     required this.fullText,
@@ -191,21 +355,12 @@ final class UserMessageItem extends ConversationItem {
 
   bool get isSteering => label == kUserSteeringLabel;
   bool get isTurnStart => !isSteering;
-
-  factory UserMessageItem.fromJson(Map<String, Object?> json) =>
-      UserMessageItem(
-        id: asInt(json['id']) ?? 0,
-        label: json['label']?.toString() ?? kUserTurnLabel,
-        preview: json['preview']?.toString() ?? '',
-        fullText: json['fullText']?.toString() ?? '',
-        turnId: json['turnId']?.toString(),
-        at: asInt(json['at']),
-      );
 }
 
 final class MessageItem extends ConversationItem {
   const MessageItem({
     required super.id,
+    super.rawItemId,
     required this.role,
     required this.content,
     this.isFinal = false,
@@ -219,26 +374,19 @@ final class MessageItem extends ConversationItem {
 
   MessageItem appendDelta(String delta) => MessageItem(
         id: id,
+        rawItemId: rawItemId,
         role: role,
         content: content + delta,
         isFinal: isFinal,
         turnId: turnId,
         at: at,
       );
-
-  factory MessageItem.fromJson(Map<String, Object?> json) => MessageItem(
-        id: asInt(json['id']) ?? 0,
-        role: TranscriptRole.fromWire(json['role']?.toString()),
-        content: json['content']?.toString() ?? '',
-        isFinal: json['final'] == true,
-        turnId: json['turnId']?.toString(),
-        at: asInt(json['at']),
-      );
 }
 
 final class ToolCallItem extends ConversationItem {
   const ToolCallItem({
     required super.id,
+    super.rawItemId,
     required this.toolName,
     required this.status,
     required this.startedAt,
@@ -296,28 +444,12 @@ final class ToolCallItem extends ConversationItem {
     }
     return null;
   }
-
-  factory ToolCallItem.fromJson(Map<String, Object?> json) {
-    final rawStatus = json['status']?.toString() ?? '';
-    return ToolCallItem(
-      id: asInt(json['id']) ?? 0,
-      toolCallId: json['toolCallId']?.toString() ?? '',
-      toolName: json['toolName']?.toString() ?? '',
-      rawStatus: rawStatus,
-      argumentsJson: json['argumentsJson']?.toString(),
-      resultJson: json['resultJson']?.toString(),
-      status: ToolCallStatus.fromWire(rawStatus),
-      startedAt: asInt(json['startedAt']) ?? 0,
-      finishedAt: asInt(json['finishedAt']),
-      turnId: json['turnId']?.toString(),
-      at: asInt(json['at']),
-    );
-  }
 }
 
 final class ApprovalItem extends ConversationItem {
   const ApprovalItem({
     required super.id,
+    super.rawItemId,
     required this.pendingId,
     required this.mode,
     required this.createdAt,
@@ -336,24 +468,12 @@ final class ApprovalItem extends ConversationItem {
   final int createdAt;
   final int? resolvedAt;
   final bool alwaysAsk;
-
-  factory ApprovalItem.fromJson(Map<String, Object?> json) => ApprovalItem(
-        id: asInt(json['id']) ?? 0,
-        pendingId: json['pendingId']?.toString() ?? '',
-        domain: json['domain']?.toString() ?? '',
-        mode: ConfirmationMode.fromWire(json['mode']?.toString()),
-        status: ConfirmationStatus.fromWire(json['status']?.toString()),
-        createdAt: asInt(json['createdAt']) ?? 0,
-        resolvedAt: asInt(json['resolvedAt']),
-        alwaysAsk: json['alwaysAsk'] == true,
-        turnId: json['turnId']?.toString(),
-        at: asInt(json['at']),
-      );
 }
 
 final class RuntimePhaseItem extends ConversationItem {
   const RuntimePhaseItem({
     required super.id,
+    super.rawItemId,
     required this.title,
     required this.body,
     this.markdown = false,
@@ -364,21 +484,12 @@ final class RuntimePhaseItem extends ConversationItem {
   final String title;
   final String body;
   final bool markdown;
-
-  factory RuntimePhaseItem.fromJson(Map<String, Object?> json) =>
-      RuntimePhaseItem(
-        id: asInt(json['id']) ?? 0,
-        title: json['title']?.toString() ?? '',
-        body: json['body']?.toString() ?? '',
-        markdown: json['markdown'] == true,
-        turnId: json['turnId']?.toString(),
-        at: asInt(json['at']),
-      );
 }
 
 final class UnknownConversationItem extends ConversationItem {
   const UnknownConversationItem({
     required super.id,
+    super.rawItemId,
     required this.type,
     required this.raw,
     super.turnId,
@@ -399,12 +510,4 @@ class ThreadSnapshot {
   final String threadId;
   final List<ConversationItem> items;
   final bool hasOlder;
-
-  factory ThreadSnapshot.fromJson(Map<String, Object?> json) => ThreadSnapshot(
-        threadId: json['threadId']?.toString() ?? '',
-        items: asJsonList(json['items'])
-            .map((Object? e) => ConversationItem.fromJson(asJsonMap(e)))
-            .toList(),
-        hasOlder: json['hasOlder'] == true,
-      );
 }

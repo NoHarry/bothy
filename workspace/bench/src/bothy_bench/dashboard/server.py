@@ -112,7 +112,7 @@ async def _collect_doctor(serial: str | None, port: int = 8792, store: RunStore 
                 s = latest.get("summary") or {}
                 if latest.get("status") == "started":
                     info["bothy_socket_reachable"] = True
-                    info["protocol_version"] = "2 (测试中)"
+                    info["protocol_version"] = "3 (测试中)"
                 if s.get("model"):
                     info["active_model"] = {
                         "provider": s.get("provider") or "",

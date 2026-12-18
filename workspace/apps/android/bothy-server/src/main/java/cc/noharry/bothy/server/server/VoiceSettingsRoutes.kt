@@ -1,14 +1,12 @@
 package cc.noharry.bothy.server.server
 
 import android.content.Context
-import cc.noharry.agent.appserver.model.ProviderConfig
+import cc.noharry.bothy.server.model.ProviderConfig
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FindingKind
 import cc.noharry.agent.appserver.protocol.FlagParams
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.lines
-import cc.noharry.agent.appserver.server.RouteModule
-import cc.noharry.agent.appserver.server.RouteTable
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.DoubaoTtsView
 import cc.noharry.bothy.protocol.SettingsOption
@@ -64,8 +62,8 @@ import kotlinx.coroutines.withContext
 import cc.noharry.bothy.server.voice.BothyVoice
 
 /** Settings → 语音: recognition, turns, speech, the keys each needs, the wake level and 试听. */
-internal class VoiceSettingsRoutes(private val app: Context) : RouteModule {
-    override fun RouteTable.install() {
+internal class VoiceSettingsRoutes(private val app: Context) : BothyRouteModule {
+    override fun BothyRouteTable.install() {
         on(VoiceSettingsRequests.READ) { io { view() } }
         on(VoiceSettingsRequests.SAVE_VOICE) { settings ->
             io { result(saveVoiceConfig(app, settings.config(loadVoiceConfig(app)))) }

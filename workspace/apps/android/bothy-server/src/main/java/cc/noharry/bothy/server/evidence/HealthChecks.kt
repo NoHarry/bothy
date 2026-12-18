@@ -6,20 +6,21 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import cc.noharry.agent.androiduse.AndroidUseAccessibility
-import cc.noharry.agent.appserver.FoundException
 import cc.noharry.agent.androiduse.appserver.loadAndroidUseEnabled
 import cc.noharry.agent.androiduse.appserver.repairAndroidUse
-import cc.noharry.agent.appserver.http.AppServerHttpTransport
-import cc.noharry.agent.appserver.finding
+import cc.noharry.agent.appserver.image.ImagesPlugin
 import cc.noharry.agent.appserver.image.code
 import cc.noharry.agent.appserver.image.fetchImageModels
 import cc.noharry.agent.appserver.image.loadImageModelConfig
-import cc.noharry.agent.appserver.models.deepseek.DeepSeekProbe
-import cc.noharry.agent.appserver.models.deepseek.DeepSeekProbes
-import cc.noharry.agent.appserver.model.ProviderConfig
-import cc.noharry.agent.appserver.models.deepseek.fetchDeepSeekBalance
-import cc.noharry.agent.appserver.models.deepseek.isDeepSeek
-import cc.noharry.agent.appserver.models.deepseek.view
+import cc.noharry.bothy.server.model.BothyHttpSupport
+import cc.noharry.bothy.server.model.DeepSeekProbe
+import cc.noharry.bothy.server.model.DeepSeekProbes
+import cc.noharry.bothy.server.model.ProviderConfig
+import cc.noharry.bothy.server.model.fetchDeepSeekBalance
+import cc.noharry.bothy.server.model.isDeepSeek
+import cc.noharry.bothy.server.model.view
+import cc.noharry.bothy.server.server.FoundException
+import cc.noharry.bothy.server.server.finding as errorFinding
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FindingCode
 import cc.noharry.agent.appserver.protocol.FindingKind
@@ -35,7 +36,6 @@ import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.CheckGroup
 import cc.noharry.bothy.protocol.CheckId
 import cc.noharry.bothy.protocol.VoiceEngine
-import cc.noharry.bothy.server.server.BothyImages
 import cc.noharry.bothy.server.server.ServerLink
 import cc.noharry.bothy.server.voice.usageTrackedJudge
 import cc.noharry.bothy.server.tools.checkToolCatalog
@@ -122,7 +122,7 @@ internal suspend fun runHealthChecks(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                CheckResult(CheckState.FAIL, error.finding())
+                CheckResult(CheckState.FAIL, error.errorFinding())
             }
             onResult(check.id, result)
         }
@@ -160,7 +160,7 @@ private suspend fun checkDeepSeek(context: Context): CheckResult {
             if (balance.available) ok(Finding(BothyFindingCode.CHECKS_DEEPSEEK_OFFICIAL_OK, more = listOf(features), balance = balance.view()))
             else warn(Finding(BothyFindingCode.CHECKS_DEEPSEEK_OFFICIAL_BALANCE, balance = balance.view()), CheckFix.MODELS)
         },
-        onFailure = { fail(Finding(BothyFindingCode.CHECKS_DEEPSEEK_OFFICIAL_FAILED, more = listOf(it.finding())), CheckFix.MODELS) },
+        onFailure = { fail(Finding(BothyFindingCode.CHECKS_DEEPSEEK_OFFICIAL_FAILED, more = listOf(it.errorFinding())), CheckFix.MODELS) },
     )
 }
 
@@ -185,7 +185,7 @@ internal fun DeepSeekProbe.checkResult(label: String): CheckResult {
 
 private suspend fun checkImageModel(context: Context): CheckResult {
     // Pictures are a plugin: while it is off there is no image model to check.
-    if (!ServerLink.pluginRunning(BothyImages.id)) return off(BothyFindingCode.CHECKS_OFF)
+    if (!ServerLink.pluginRunning(ImagesPlugin.PLUGIN_ID)) return off(BothyFindingCode.CHECKS_OFF)
     val config = loadImageModelConfig(context)
     when {
         !config.enabled -> return off(BothyFindingCode.CHECKS_OFF, CheckFix.IMAGE_MODEL)
@@ -212,7 +212,7 @@ private suspend fun checkRecognition(context: Context): CheckResult {
     }
     val key = loadDashscopeKey(context)
     if (key.isEmpty()) return fail(finding(BothyFindingCode.CHECKS_ASR_NO_KEY), CheckFix.VOICE)
-    val status = AppServerHttpTransport(context).execute(
+    val status = BothyHttpSupport.httpTransport(context).execute(
         HttpRequest("GET", DASHSCOPE_MODELS_URL, mapOf("Authorization" to "Bearer $key")),
     ).statusCode
     return if (status in SUCCESS) ok(finding(BothyFindingCode.CHECKS_ASR_OK, config.dashscopeModel))
@@ -232,7 +232,7 @@ private suspend fun checkJev(context: Context): CheckResult {
         judge.judge(VoiceJudgeRequest(VoiceTurnSnapshot(1, JEV_CHECK_TEXT, emptyList(), 2_000, 800, asrFinal = true), emptyList()))
     }.fold(
         onSuccess = { ok(parts(text(jev.model), finding(BothyFindingCode.CHECKS_MILLIS, SystemClock.elapsedRealtime() - started))) },
-        onFailure = { fail(parts(text(jev.model), it.finding()), CheckFix.VOICE) },
+        onFailure = { fail(parts(text(jev.model), it.errorFinding()), CheckFix.VOICE) },
     )
 }
 
@@ -240,9 +240,9 @@ private suspend fun checkTts(context: Context): CheckResult {
     val tts = ProviderConfig.load(context).ttsConfig()
     if (!tts.enabled && tts.apiKey.isNotBlank()) return off(BothyFindingCode.CHECKS_TTS_OFF, CheckFix.VOICE)
     if (!tts.ready) return fail(ttsStatus(context, tts), CheckFix.VOICE)
-    return runCatching { ttsClient(AppServerHttpTransport(context)).synthesize(tts, TTS_CHECK_TEXT) }.fold(
+    return runCatching { ttsClient(BothyHttpSupport.httpTransport(context)).synthesize(tts, TTS_CHECK_TEXT) }.fold(
         onSuccess = { audio -> ok(Finding(BothyFindingCode.CHECKS_TTS_OK, more = listOf(tts.labelFinding(context), text(audio.bytes.size / 1024)))) },
-        onFailure = { fail(parts(tts.labelFinding(context), it.finding()), CheckFix.VOICE) },
+        onFailure = { fail(parts(tts.labelFinding(context), it.errorFinding()), CheckFix.VOICE) },
     )
 }
 

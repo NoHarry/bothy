@@ -10,7 +10,6 @@ import cc.noharry.agent.a2a.direct.DirectA2aClientModule
 import cc.noharry.agent.a2a.official.OfficialA2aClientModule
 import cc.noharry.agent.appserver.protocol.A2aModuleState
 import cc.noharry.agent.appserver.protocol.A2aProfile
-import cc.noharry.agent.appserver.skills.withSections
 import java.net.URI
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray

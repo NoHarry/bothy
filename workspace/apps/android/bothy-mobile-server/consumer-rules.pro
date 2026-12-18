@@ -2,8 +2,8 @@
 -keep class cc.noharry.bothy.mobile.server.BothyMobileServer { *; }
 -keep class cc.noharry.bothy.mobile.server.MobileDeviceStatus { *; }
 
-# Manifest-discovered app server plugins instantiated by class name (PluginDiscovery).
--keep class cc.noharry.agent.appserver.models.ModelsPlugin {
+# Canonical KMP Runtime 1.0 AppServerPlugin implementations registered by Bothy Mobile.
+-keep class cc.noharry.agent.appserver.models.CoreModelsPlugin {
     public static ** INSTANCE;
     public <init>();
 }
@@ -15,26 +15,16 @@
     public static ** INSTANCE;
     public <init>();
 }
+-keep class cc.noharry.bothy.mobile.core.MobileCatalogPlugin {
+    public <init>(...);
+}
+-keep class cc.noharry.bothy.mobile.core.MobileKmpMemoryPlugin {
+    public <init>(...);
+}
 
-# kotlinx.serialization DTOs decoded from services.json in agent-app-models.
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.CatalogData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.CatalogData$** { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.ServiceData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.ServiceData$** { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.ModelData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.ModelData$** { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.EndpointData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.EndpointData$** { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.PriceListData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.PriceListData$** { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.UsageFieldsData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.UsageFieldsData$** { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.ErrorData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.ErrorData$** { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.RetryData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.RetryData$** { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.PriceData { *; }
--keep,includedescriptorclasses class cc.noharry.agent.appserver.models.PriceData$** { *; }
+# Embedded provider catalog and wire client DTOs in cc.noharry:agent-models.
+-keep,includedescriptorclasses class cc.noharry.agent.models.** { *; }
 
-# Built-in script execution (agent-exec-js) is intentionally excluded from Bothy Mobile.
+# QuickJS script execution (Zipline) is intentionally excluded from Bothy Mobile.
 -dontwarn cc.noharry.agent.exec.js.**
+-dontwarn app.cash.zipline.**

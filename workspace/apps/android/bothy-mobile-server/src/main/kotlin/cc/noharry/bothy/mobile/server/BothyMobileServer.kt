@@ -10,12 +10,14 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import cc.noharry.agent.androiduse.AndroidUseAccessibility
+import cc.noharry.agent.appserver.AndroidAppServerHost
 import cc.noharry.agent.appserver.protocol.transport.MessageChannel
-import cc.noharry.agent.appserver.server.AppServer
 import cc.noharry.agent.device.DeviceMediaListenerService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 /**
- * Process-level facade for the standalone Bothy Mobile app server.
+ * Process-level facade for the standalone Bothy Mobile app server (KMP 1.0 `AndroidAppServerHost`).
  *
  * The Flutter Android host imports only this package and talks to the runtime exclusively
  * through the JSON-RPC [MessageChannel] returned by [connect].
@@ -26,24 +28,42 @@ object BothyMobileServer {
     @Volatile
     private var installedApp: Application? = null
 
+    @Volatile
+    private var activeHost: AndroidAppServerHost? = null
+
     /**
-     * Installs the mobile [AppServer] configuration once per [Application] instance.
+     * Installs and starts the mobile [AndroidAppServerHost] once per [Application] instance.
      * Repeated calls for the same process are no-ops.
      */
     fun install(app: Application) {
-        if (installedApp === app) return
+        if (installedApp === app && activeHost != null) return
         synchronized(this) {
-            if (installedApp === app) return
-            AppServer.install(app, mobileConfig())
+            if (installedApp === app && activeHost != null) return
+            val host = installMobileHost(app)
+            runBlocking(Dispatchers.Default) { host.start() }
+            activeHost = host
             installedApp = app
         }
     }
 
     /** Opens a new in-process JSON-RPC [MessageChannel] to the server, starting it on first connect. */
-    fun connect(context: Context): MessageChannel = AppServer.connect(context)
+    fun connect(context: Context): MessageChannel = ensureHost(context).openInProcessChannel()
 
     /** Starts the server without attaching a UI client; no-op when already running. */
-    fun wakeUp(context: Context) = AppServer.wakeUp(context)
+    fun wakeUp(context: Context) {
+        ensureHost(context)
+    }
+
+    /** Drains active turns and closes `.flog`/`.lock` descriptors when entering background. */
+    fun prepareForBackground(timeoutMillis: Long = 5_000L): Boolean {
+        val host = activeHost ?: return true
+        return runBlocking(Dispatchers.Default) { host.prepareForBackground(timeoutMillis) }
+    }
+
+    /** Re-opens turn admission after returning to foreground. */
+    fun resumeFromBackground() {
+        activeHost?.resumeFromBackground()
+    }
 
     /** Reads current accessibility, notification-listener, calendar, and notification permission states. */
     fun deviceCapabilityStatus(context: Context): MobileDeviceStatus = MobileDeviceStatus(
@@ -64,9 +84,21 @@ object BothyMobileServer {
 
     /** Clears the process-level install latch for Robolectric tests after `AppServerTesting.reset()`. */
     internal fun resetForTests() {
-        synchronized(this) {
+        val previous = synchronized(this) {
             installedApp = null
+            activeHost.also { activeHost = null }
         }
+        if (previous != null) {
+            runBlocking(Dispatchers.Default) { runCatching { previous.shutdown() } }
+        }
+    }
+
+    private fun ensureHost(context: Context): AndroidAppServerHost {
+        activeHost?.let { return it }
+        val app = context.applicationContext as? Application
+            ?: error("BothyMobileServer requires an Application context.")
+        install(app)
+        return checkNotNull(activeHost) { "BothyMobileServer host failed to initialize." }
     }
 
     private fun isNotificationListenerEnabled(context: Context): Boolean {

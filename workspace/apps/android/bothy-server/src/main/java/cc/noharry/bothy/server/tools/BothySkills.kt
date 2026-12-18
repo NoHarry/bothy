@@ -1,13 +1,11 @@
 package cc.noharry.bothy.server.tools
 
-import cc.noharry.agent.appserver.a2a.A2A_SKILL_SECTION
-import cc.noharry.agent.androiduse.appserver.ANDROID_USE_TOOL_SERVER
 import android.content.Context
-import cc.noharry.agent.appserver.skills.DEFAULT_SUBAGENT_TOOLS
-import cc.noharry.agent.appserver.skills.RuntimeSkill
-import cc.noharry.agent.appserver.skills.SubagentKind
-import cc.noharry.agent.appserver.skills.SubagentToolGroup
+import cc.noharry.agent.androiduse.appserver.AndroidUsePlugin
 import cc.noharry.bothy.server.R
+
+private const val ANDROID_USE_TOOL_SERVER = AndroidUsePlugin.TOOL_SERVER_ID
+private const val A2A_SKILL_SECTION = "a2a"
 
 /**
  * Workflow skills default on: a matched skill pre-activates its tools before the first model request, which

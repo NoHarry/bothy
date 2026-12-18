@@ -16,12 +16,15 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
         (runCatching { json.parseToJsonElement(output) as? JsonObject }.getOrNull()?.get("diff") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
     fun compactToolArgs(rawArgs: String): String {
-        val obj = runCatching { json.parseToJsonElement(rawArgs) as? JsonObject }.getOrNull() ?: return rawArgs.replace('\n', ' ')
+        val obj = runCatching { json.parseToJsonElement(rawArgs) as? JsonObject }.getOrNull() ?: return flattenSingleLine(rawArgs)
         val cmd = (obj["command"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-        if (!cmd.isNullOrBlank()) return "$ $cmd"
+        if (!cmd.isNullOrBlank()) return "$ ${flattenSingleLine(cmd)}"
         val patch = (obj["patch"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-        return if (!patch.isNullOrBlank()) patch.lineSequence().firstOrNull().orEmpty() else rawArgs.replace('\n', ' ')
+        return if (!patch.isNullOrBlank()) flattenSingleLine(patch.lineSequence().firstOrNull().orEmpty()) else flattenSingleLine(rawArgs)
     }
+
+    private fun flattenSingleLine(raw: String): String =
+        raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim()
     fun buildHeaderRow(m: FullScreenTuiModel, width: Int): String {
         val left = "  ${theme.brand("◆ Bothy")} ${theme.dim("v${sanitizeTerminalText(m.serverVersion)}")}"
         val effortTag = "effort ${FullScreenTranscriptRenderer.formatReasoningLabel(m.reasoningEffort)}"
@@ -111,11 +114,12 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
     }
 
     fun padToWidth(styled: String, width: Int): String {
-        val vis = TuiTheme.visibleWidth(styled)
+        val singleLine = if ('\n' in styled || '\r' in styled) styled.replace('\r', ' ').replace('\n', ' ') else styled
+        val vis = TuiTheme.visibleWidth(singleLine)
         return when {
-            vis == width -> styled
-            vis < width -> styled + " ".repeat(width - vis)
-            else -> TuiTheme.truncatePlain(TuiTheme.stripAnsi(styled), width)
+            vis == width -> singleLine
+            vis < width -> singleLine + " ".repeat(width - vis)
+            else -> TuiTheme.truncatePlain(TuiTheme.stripAnsi(singleLine), width)
         }
     }
 

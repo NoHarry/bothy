@@ -14,6 +14,10 @@ internal data class GitCommandResult(
 
 internal object GitWorktreeProcess {
     private const val DEFAULT_TIMEOUT_SECONDS = 60L
+    private val INHERITED_GIT_REPO_ENV_VARS = listOf(
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX",
+    )
 
     fun run(
         workingDir: Path,
@@ -22,6 +26,7 @@ internal object GitWorktreeProcess {
     ): GitCommandResult {
         val builder = ProcessBuilder(listOf("git") + args.toList())
         builder.directory(workingDir.toFile())
+        INHERITED_GIT_REPO_ENV_VARS.forEach(builder.environment()::remove)
         builder.environment()["GIT_TERMINAL_PROMPT"] = "0"
         val process = startProcess(builder, args)
         runCatching { process.outputStream.close() }

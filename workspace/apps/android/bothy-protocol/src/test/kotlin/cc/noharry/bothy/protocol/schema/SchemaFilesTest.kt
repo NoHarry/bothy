@@ -36,7 +36,7 @@ class SchemaFilesTest {
         val schema = ProtocolSchema()
         val typeScript = schema.files().getValue(ProtocolSchema.TYPESCRIPT_FILE)
 
-        assertTrue(typeScript.contains("""| ({ type: "run" } & StateSectionRun)"""))
+        assertTrue(typeScript.contains("export interface SessionItemDto {"))
         assertTrue(typeScript.contains("""| ({ type: "speech" } & A2aClientItemSpeech)"""))
         assertTrue(typeScript.contains("""| { type: "disconnected" }"""))
         assertEquals(schema.names.size, schema.names.values.toSet().size)

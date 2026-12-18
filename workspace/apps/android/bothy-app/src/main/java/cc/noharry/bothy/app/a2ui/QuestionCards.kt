@@ -19,14 +19,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.QuestionAnswerMode
 import cc.noharry.agent.appserver.protocol.UserQuestion
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.view.questionCards
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.Dimens
 
 @Composable
-internal fun QuestionCards(state: ServerState, actions: ConsoleActions) {
+internal fun QuestionCards(state: BothyState, actions: ConsoleActions) {
     val activeRun = state.currentRequest?.requestId.takeIf { state.isRunning }
     val cards = remember(state.trajectory.sessionId, state.trajectory.revision, activeRun) { state.trajectory.questionCards(activeRun) }
     if (cards.isEmpty()) return

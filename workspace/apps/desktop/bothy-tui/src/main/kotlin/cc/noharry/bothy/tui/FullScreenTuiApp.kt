@@ -99,9 +99,8 @@ internal class FullScreenTuiApp(
     }
 
     private suspend fun initSessionState() {
-        val ceiling = requestedPolicy ?: ApprovalMode.APPROVE_ALL
-        val snapshot = session.initialize(interactive = true, maxApprovalMode = ceiling)
-        val effectivePolicy = requestedPolicy?.let { stricterApprovalMode(it, snapshot.init.approvalMode) } ?: snapshot.init.approvalMode
+        val snapshot = session.initialize(interactive = true, maxApprovalMode = ApprovalMode.APPROVE_ALL)
+        val effectivePolicy = requestedPolicy ?: snapshot.config.approvalMode
         if (!initialSessionId.isNullOrBlank()) {
             val (summary, read) = session.openAndFocusSession(initialSessionId)
             model.applySnapshot(snapshot, summary.sessionId, effectivePolicy)
@@ -111,7 +110,7 @@ internal class FullScreenTuiApp(
                 else emitSessionItemCompleted(item, TuiTurnListener(model::onTraceEvent))
             }
         } else {
-            val created = session.createAndFocusSession(approvalMode = effectivePolicy)
+            val created = session.createAndFocusSession(approvalMode = null)
             model.applySnapshot(snapshot, created.sessionId, effectivePolicy)
         }
         session.startResyncWatcher(scope) { read, reason ->
@@ -345,6 +344,7 @@ internal class FullScreenTuiApp(
         model.appendUserMessage(prompt)
         model.startTurnUi()
         val pol = model.approvalMode
+        val effort = model.reasoningEffort
         scope.launch {
             try {
                 val summary = session.runTurn(
@@ -352,6 +352,7 @@ internal class FullScreenTuiApp(
                     listener = TuiTurnListener { ev -> actions.trySend(UiAction.Trace(ev)) },
                     approvalMode = pol,
                     interactive = true,
+                    reasoningEffort = effort,
                     onStarted = { tid -> if (tid.isNotBlank()) activeTurnIdRef.set(tid) },
                 )
                 actions.trySend(UiAction.TurnFinished(summary))

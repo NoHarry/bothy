@@ -22,7 +22,7 @@ import cc.noharry.agent.appserver.protocol.ProviderCreateParams
 import cc.noharry.agent.appserver.protocol.ProviderEditState
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
 import cc.noharry.agent.appserver.protocol.SettingsRequests
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.console.ConsoleTheme
 import cc.noharry.bothy.app.console.Dimens
@@ -63,7 +63,7 @@ class OnboardingModelKeyUiTest {
     private fun show() {
         compose.setContent {
             ConsoleTheme {
-                CompositionLocalProvider(LocalServer provides ServerAccess(ServerState(configEditor = preset), server)) {
+                CompositionLocalProvider(LocalServer provides ServerAccess(BothyState(configEditor = preset), server)) {
                     Column(Modifier.background(ConsoleColors.bg).padding(Dimens.spaceLg).testTag("step")) { ModelKeyStep() }
                 }
             }

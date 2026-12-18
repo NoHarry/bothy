@@ -1,12 +1,15 @@
+@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
+
 package cc.noharry.bothy.server.voice
 
-import cc.noharry.agent.ThreadEvent
 import cc.noharry.agent.TurnError
+import cc.noharry.agent.session.TurnEvent
+import cc.noharry.agent.session.TurnId
 import org.junit.Assert.*
 import org.junit.Test
 
 class RunSpeechFailureTest {
-    private val failed = ThreadEvent.TurnFailed("voice", TurnError("PROVIDER", "credential-bearing diagnostic"))
+    private val failed = TurnEvent.TurnFailed(TurnId("voice"), TurnError("PROVIDER", "credential-bearing diagnostic"))
 
     @Test fun realtimeFailureReachesTheWaitingCallWithoutDetails() {
         var held: String? = null

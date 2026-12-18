@@ -64,7 +64,7 @@ internal class FullScreenTranscriptRenderer(
         add(kv("auth", theme.subtle(auth)))
         add(kv("wire api", theme.subtle(sanitizeTerminalText(config.wire.ifBlank { "default" }))))
         if (config.baseUrl.isNotBlank()) add(kv("baseURL", theme.subtle(sanitizeTerminalText(redactor.clean(config.baseUrl)))))
-        add(kv("reasoning", theme.accent(formatReasoningLabel(workspace?.reasoningEffort))))
+        add(kv("reasoning", theme.accent(formatReasoningLabel(config.reasoningEffort ?: workspace?.reasoningEffort))))
         add(kv("runtime", theme.subtle("approval=${config.approvalMode.wireLabel()} · sandbox=${config.sandboxMode.name.lowercase()} · shell=${config.shellEnabled} · edit=${config.fileEditEnabled}")))
         workspace?.storageDir?.takeIf { it.isNotBlank() }?.let { add(kv("storage", theme.dim(sanitizeTerminalText(it)))) }
         workspace?.mcpServerIds?.takeIf { it.isNotEmpty() }?.let { add(kv("mcp", theme.subtle(sanitizeTerminalText(it.joinToString(", "))))) }
@@ -136,7 +136,8 @@ internal class FullScreenTranscriptRenderer(
 
     private fun renderTool(lines: MutableList<String>, entry: TranscriptEntry.ToolBlock, contentWidth: Int) {
         val icon = when (entry.status) { "RUNNING" -> theme.accent("●"); "COMPLETED" -> theme.ok("✓"); else -> theme.err("✗") }
-        val argClip = TuiTheme.truncatePlain(entry.argsPreview, (contentWidth - entry.tool.length - 16).coerceAtLeast(12))
+        val cleanArgs = sanitizeTerminalText(entry.argsPreview.replace('\r', ' ').replace('\n', ' '))
+        val argClip = TuiTheme.truncatePlain(cleanArgs, (contentWidth - entry.tool.length - 16).coerceAtLeast(12))
         lines += "$icon ${theme.bold(sanitizeTerminalText(entry.tool))} ${theme.dim(argClip)}"
         val diff = entry.diff
         if (!diff.isNullOrBlank()) {

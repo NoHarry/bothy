@@ -48,7 +48,7 @@ import cc.noharry.agent.appserver.protocol.SubagentRunState
 import cc.noharry.agent.appserver.protocol.TodoEntry
 import cc.noharry.agent.appserver.protocol.TokenUsageState
 import cc.noharry.agent.appserver.protocol.WorkspaceSelectionState
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.pendingConfirmationActionIds
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ui.ActivityDot
@@ -66,7 +66,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun BoardPane(
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     onOpenMcpProviders: () -> Unit,
     modifier: Modifier = Modifier,
@@ -323,7 +323,7 @@ private fun ArtifactPreviewCard(preview: ArtifactPreview?, actions: ConsoleActio
 }
 
 @Composable
-private fun SessionCard(board: SessionBoardState, state: ServerState) {
+private fun SessionCard(board: SessionBoardState, state: BothyState) {
     val session = board.activeSession
     BoardSectionCard(stringResource(R.string.console_run)) {
         SessionStatusHeader(state = state, sessionTitle = session?.title?.let { sessionTitleText(it) })
@@ -349,7 +349,7 @@ private fun SessionCard(board: SessionBoardState, state: ServerState) {
 }
 
 @Composable
-private fun SessionStatusHeader(state: ServerState, sessionTitle: String?) {
+private fun SessionStatusHeader(state: BothyState, sessionTitle: String?) {
     val colors = ConsoleColors
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (state.isRunning) {

@@ -17,7 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
@@ -29,7 +29,7 @@ import cc.noharry.bothy.app.console.switchColors
 
 /** 设置 → 通用 → 会话: when a wake starts a new conversation. */
 @Composable
-internal fun SettingsSessionGroup(state: ServerState, actions: ConsoleActions) {
+internal fun SettingsSessionGroup(state: BothyState, actions: ConsoleActions) {
     val policy = state.preferences.sessionPolicy
     SettingsGroup(
         title = stringResource(R.string.session_settings_title),

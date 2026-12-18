@@ -13,20 +13,13 @@ typedef ApprovalRequestHandler = Future<ApprovalDecision?> Function(
   ApprovalRequest request,
 );
 
-/// Reverse RPC `approval/request` handler that also receives [responseDelivered]
-/// to observe transport delivery success or failure.
-typedef TrackedApprovalRequestHandler = Future<ApprovalDecision?> Function(
-  ApprovalRequest request,
-  Future<void> responseDelivered,
-);
-
 /// Reverse RPC `approval/request` handler receiving an explicit [ReverseRpcResponder].
 typedef ManagedApprovalRequestHandler = void Function(
   ApprovalRequest request,
   ReverseRpcResponder responder,
 );
 
-/// Result of [BothyClient.startHandshake], returning the initial snapshot plus
+/// Result of [BothyClient.startHandshake], returning the v3 `InitializeResult` plus
 /// early notifications buffered while `initialize` was in flight.
 class ConnectHandshake {
   const ConnectHandshake({
@@ -38,7 +31,7 @@ class ConnectHandshake {
   final List<JsonRpcNotification> earlyNotifications;
 }
 
-/// High-level typed RPC client for `agent-app-protocol` v2.
+/// High-level typed RPC client for KMP 1.0 `agent-app-protocol` v3 (`PROTOCOL_VERSION = 3`).
 class BothyClient {
   BothyClient({
     required BothyTransport transport,
@@ -47,14 +40,8 @@ class BothyClient {
       version: kBothyMobileVersion,
       title: 'Bothy Mobile',
     ),
-    this.capabilities = const ClientCapabilities(
-      state: true,
-      approvals: true,
-      questions: true,
-      interactions: true,
-      trajectory: true,
-      presentation: false,
-    ),
+    this.ceiling = const ConnectionCeiling(),
+    this.capabilities = const <String>{'approvals', 'questions'},
     void Function(JsonRpcNotification notification)? onNotification,
     void Function()? onClosed,
     PeerErrorCallback? onError,
@@ -71,28 +58,25 @@ class BothyClient {
   }
 
   final ClientInfo clientInfo;
-  final ClientCapabilities capabilities;
+  final ConnectionCeiling ceiling;
+  final Set<String> capabilities;
   final void Function(JsonRpcNotification notification)? _externalOnNotification;
   late final RpcPeer _peer;
 
   final List<JsonRpcNotification> _earlyBuffer = <JsonRpcNotification>[];
   bool _handshakeCompleted = false;
 
-  /// Handler answering reverse RPC `approval/request` prompts.
   ApprovalRequestHandler? onApprovalRequest;
-
-  /// Handler answering reverse RPC `approval/request` prompts with delivery feedback.
-  TrackedApprovalRequestHandler? onTrackedApprovalRequest;
-
-  /// Handler answering reverse RPC `approval/request` prompts via [ReverseRpcResponder].
   ManagedApprovalRequestHandler? onManagedApprovalRequest;
 
   bool get isClosed => _peer.isClosed;
 
   Future<ConnectHandshake> startHandshake() async {
     final raw = await _peer.request('initialize', <String, Object?>{
-      'clientInfo': clientInfo.toJson(),
-      'capabilities': capabilities.toJson(),
+      'clientName': clientInfo.name,
+      'clientVersion': clientInfo.version,
+      'ceiling': ceiling.toJson(),
+      'capabilities': capabilities.toList(),
     });
     final initResult = InitializeResult.fromJson(asJsonMap(raw));
     final buffered = List<JsonRpcNotification>.from(_earlyBuffer);
@@ -121,66 +105,47 @@ class BothyClient {
     JsonRpcRequest request,
     ReverseRpcResponder responder,
   ) {
+    final ask = ApprovalRequest.fromJson(asJsonMap(request.params));
     final managedHandler = onManagedApprovalRequest;
     if (managedHandler != null) {
-      final ask = ApprovalRequest.fromJson(asJsonMap(request.params));
       managedHandler(ask, responder);
       return;
     }
-    unawaited(_handleLegacyApprovalRequest(request, responder));
+    unawaited(_handleSimpleApprovalRequest(ask, responder));
   }
 
-  Future<void> _handleLegacyApprovalRequest(
-    JsonRpcRequest request,
+  Future<void> _handleSimpleApprovalRequest(
+    ApprovalRequest ask,
     ReverseRpcResponder responder,
   ) async {
-    final trackedHandler = onTrackedApprovalRequest;
-    final simpleHandler = onApprovalRequest;
-    if (trackedHandler == null && simpleHandler == null) {
+    final handler = onApprovalRequest;
+    if (handler == null) {
       await responder
-          .respondError(
-            JsonRpcErrorCodes.methodNotFound,
-            'No approval handler registered.',
-          )
+          .respondError(JsonRpcErrorCodes.methodNotFound, 'No approval handler registered.')
           .catchError((Object _) {});
       return;
     }
-    final delivery = Completer<void>();
-    unawaited(delivery.future.then<void>((_) {}, onError: (Object _) {}));
     try {
-      final ask = ApprovalRequest.fromJson(asJsonMap(request.params));
-      final decision = trackedHandler != null
-          ? await trackedHandler(ask, delivery.future)
-          : await simpleHandler!(ask);
+      final decision = await handler(ask);
       if (decision == null) {
         await responder
-            .respondError(
-              JsonRpcErrorCodes.rejected,
-              'Approval not decided locally.',
-            )
+            .respondError(JsonRpcErrorCodes.rejected, 'Approval not decided locally.')
             .catchError((Object _) {});
-        if (!delivery.isCompleted) {
-          delivery.completeError(
-            const JsonRpcException(
-              JsonRpcErrorCodes.rejected,
-              'Approval not decided locally.',
-            ),
-          );
-        }
         return;
       }
-      await responder.respondResult(<String, Object?>{'decision': decision.wire});
-      if (!delivery.isCompleted) delivery.complete();
+      await responder.respondResult(<String, Object?>{
+        'sessionId': ask.sessionId,
+        'approvalId': ask.approvalId,
+        'decision': decision.wire,
+      });
     } on JsonRpcException catch (error) {
       await responder
           .respondError(error.code, error.message, data: error.data)
           .catchError((Object _) {});
-      if (!delivery.isCompleted) delivery.completeError(error);
     } catch (error) {
       await responder
           .respondError(JsonRpcErrorCodes.internalError, error.toString())
           .catchError((Object _) {});
-      if (!delivery.isCompleted) delivery.completeError(error);
     }
   }
 
@@ -193,92 +158,126 @@ class BothyClient {
   ]) async =>
       asJsonMap(await _peer.request(method, params, timeout));
 
-  Future<void> setAppInFront(bool on) =>
-      _callMap('app/inFront', <String, Object?>{'on': on});
+  // --- Canonical Protocol v3 Sessions ---
 
-  Future<void> notifyLanguageChanged() => _callMap('app/languageChanged');
-
-  // --- Threads & Turns ---
-
-  Future<ThreadListResult> listThreads() async =>
-      ThreadListResult.fromJson(await _callMap('thread/list'));
-
-  Future<String> startThread() async =>
-      (await _callMap('thread/start'))['threadId']?.toString() ?? '';
-
-  Future<ThreadSnapshot> selectThread(String threadId) async =>
-      ThreadSnapshot.fromJson(
-        await _callMap('thread/select', <String, Object?>{'threadId': threadId}),
+  Future<SessionPageDto> listSessions({int limit = 50, String? cursor}) async =>
+      SessionPageDto.fromJson(
+        await _callMap('session/list', <String, Object?>{
+          'limit': limit,
+          'cursor': ?cursor,
+        }),
       );
 
-  Future<void> deleteThread(String threadId) =>
-      _callMap('thread/delete', <String, Object?>{'threadId': threadId});
-
-  Future<ThreadSnapshot> readThread(String threadId) async =>
-      ThreadSnapshot.fromJson(
-        await _callMap('thread/read', <String, Object?>{'threadId': threadId}),
+  Future<SessionSummary> createSession({String? title, String? scene}) async =>
+      SessionSummary.fromJson(
+        await _callMap('session/create', <String, Object?>{
+          'title': ?title,
+          'scene': ?scene,
+        }),
       );
 
-  Future<ThreadSnapshot> readOlder({
-    required String threadId,
-    required int beforeItemId,
-    int limit = 200,
+  Future<SessionSummary> openSession(String sessionId) async =>
+      SessionSummary.fromJson(
+        await _callMap('session/open', <String, Object?>{'sessionId': sessionId}),
+      );
+
+  Future<SessionReadResult> readSession(
+    String sessionId, {
+    int? beforeSeq,
+    int? afterSeq,
+    int limit = 100,
   }) async =>
-      ThreadSnapshot.fromJson(
-        await _callMap('thread/readOlder', <String, Object?>{
-          'threadId': threadId,
-          'beforeItemId': beforeItemId,
+      SessionReadResult.fromJson(
+        await _callMap('session/read', <String, Object?>{
+          'sessionId': sessionId,
+          'beforeSeq': ?beforeSeq,
+          'afterSeq': ?afterSeq,
           'limit': limit,
         }),
       );
 
-  Future<ThreadSnapshot> subscribeThread(String threadId) async =>
-      ThreadSnapshot.fromJson(
-        await _callMap('thread/subscribe', <String, Object?>{'threadId': threadId}),
-      );
-
-  Future<void> unsubscribeThread(String threadId) =>
-      _callMap('thread/unsubscribe', <String, Object?>{'threadId': threadId});
-
-  Future<void> startTurn(
-    String text, {
-    String? threadId,
+  Future<int> subscribeSession(
+    String sessionId, {
+    int? afterSeq,
     bool focus = true,
-  }) =>
-      _callMap('turn/start', <String, Object?>{
-        'text': text,
-        'threadId': ?threadId,
-        'focus': focus,
-      });
+  }) async {
+    final map = await _callMap('session/subscribe', <String, Object?>{
+      'sessionId': sessionId,
+      'afterSeq': ?afterSeq,
+      'focus': focus,
+    });
+    return asInt(map['cursorSeq']) ?? 0;
+  }
 
-  Future<void> steerTurn(String text, {String? threadId}) =>
+  Future<void> unsubscribeSession(String sessionId) =>
+      _callMap('session/unsubscribe', <String, Object?>{'sessionId': sessionId});
+
+  Future<bool> deleteSession(String sessionId) async {
+    final map = await _callMap(
+      'session/delete',
+      <String, Object?>{'sessionId': sessionId},
+    );
+    return map['deleted'] == true;
+  }
+
+  // --- Canonical Protocol v3 Turns, Approvals & Questions ---
+
+  Future<String> startTurn(
+    String sessionId,
+    String inputText, {
+    String? reasoningEffort,
+    ApprovalMode? approvalMode,
+  }) async {
+    final map = await _callMap('turn/start', <String, Object?>{
+      'sessionId': sessionId,
+      'inputText': inputText,
+      'reasoningEffort': ?reasoningEffort,
+      if (approvalMode != null) 'approvalMode': approvalMode.wire,
+    });
+    return map['turnId']?.toString() ?? '';
+  }
+
+  Future<void> steerTurn(String sessionId, String text) =>
       _callMap('turn/steer', <String, Object?>{
+        'sessionId': sessionId,
         'text': text,
-        'threadId': ?threadId,
       });
 
-  Future<void> interruptTurn({String? threadId}) =>
-      _callMap('turn/interrupt', <String, Object?>{'threadId': ?threadId});
+  Future<bool> interruptTurn(String sessionId, {String? reason}) async {
+    final map = await _callMap('turn/interrupt', <String, Object?>{
+      'sessionId': sessionId,
+      'reason': ?reason,
+    });
+    return map['interrupted'] == true;
+  }
 
-  // --- Approvals, Questions & Interactions ---
-
-  Future<void> respondApproval({
-    required String pendingId,
+  Future<bool> respondApproval({
+    required String sessionId,
+    required String approvalId,
     required ApprovalDecision decision,
-  }) =>
-      _callMap('approval/respond', <String, Object?>{
-        'pendingId': pendingId,
-        'decision': decision.wire,
-      });
+    String? reason,
+  }) async {
+    final map = await _callMap('approval/respond', <String, Object?>{
+      'sessionId': sessionId,
+      'approvalId': approvalId,
+      'decision': decision.wire,
+      'reason': ?reason,
+    });
+    return map['accepted'] == true;
+  }
 
-  Future<void> answerQuestion({
-    required UserQuestion question,
-    required String text,
-  }) =>
-      _callMap('question/answer', <String, Object?>{
-        'question': question.toJson(),
-        'text': text,
-      });
+  Future<bool> answerQuestion({
+    required String sessionId,
+    required String questionId,
+    required String answerText,
+  }) async {
+    final map = await _callMap('question/answer', <String, Object?>{
+      'sessionId': sessionId,
+      'questionId': questionId,
+      'answerText': answerText,
+    });
+    return map['accepted'] == true;
+  }
 
   Future<void> respondInteraction({
     required String interactionId,
@@ -289,7 +288,79 @@ class BothyClient {
         'response': response.toJson(),
       });
 
-  // --- Services & Models ---
+  // --- Canonical Protocol v3 Config ---
+
+  Future<ConfigSnapshotDto> getConfig() async =>
+      ConfigSnapshotDto.fromJson(await _callMap('config/get'));
+
+  Future<ConfigSnapshotDto> setConfigOption(String key, Object? value) async =>
+      ConfigSnapshotDto.fromJson(
+        await _callMap('config/setOption', <String, Object?>{
+          'key': key,
+          'value': value,
+        }),
+      );
+
+  Future<ConfigSnapshotDto> setConfigModel({
+    String? providerId,
+    required String model,
+    bool setActive = true,
+  }) async =>
+      ConfigSnapshotDto.fromJson(
+        await _callMap('config/setModel', <String, Object?>{
+          'providerId': ?providerId,
+          'model': model,
+          'setActive': setActive,
+        }),
+      );
+
+  Future<ConfigSnapshotDto> connectProvider({
+    String? providerId,
+    required String baseUrl,
+    String? wire,
+    String? model,
+    String? apiKey,
+    Map<String, String> headers = const <String, String>{},
+    bool setActive = true,
+  }) async =>
+      ConfigSnapshotDto.fromJson(
+        await _callMap('config/connect', <String, Object?>{
+          'providerId': ?providerId,
+          'baseUrl': baseUrl,
+          'wire': ?wire,
+          'model': ?model,
+          'apiKey': ?apiKey,
+          'headers': headers,
+          'setActive': setActive,
+        }),
+      );
+
+  Future<List<String>> fetchConfigModels({
+    String? providerId,
+    String? baseUrl,
+  }) async {
+    final map = await _callMap(
+      'config/fetchModels',
+      <String, Object?>{
+        'providerId': ?providerId,
+        'baseUrl': ?baseUrl,
+      },
+      const Duration(seconds: 30),
+    );
+    return asJsonList(map['models']).map((Object? e) => '$e').toList();
+  }
+
+  Future<ConfigSnapshotDto> reloadConfig({bool force = false}) async =>
+      ConfigSnapshotDto.fromJson(
+        await _callMap('config/reload', <String, Object?>{'force': force}),
+      );
+
+  // --- Mobile & First-Party Plugin Extension Routes ---
+
+  Future<void> setAppInFront(bool on) =>
+      _callMap('app/inFront', <String, Object?>{'on': on});
+
+  Future<void> notifyLanguageChanged() => _callMap('app/languageChanged');
 
   Future<List<ServiceView>> listServices() async {
     final map = await _callMap('services/list');
@@ -298,154 +369,17 @@ class BothyClient {
         .toList();
   }
 
-  Future<String> createProvider({
-    required String label,
-    required ModelProvider provider,
-    required ProviderEndpoint endpoint,
-    required String apiKey,
-    required String model,
-    required String baseUrl,
-  }) async {
-    final map = await _callMap('provider/create', <String, Object?>{
-      'label': label,
-      'provider': provider.wire,
-      'endpoint': endpoint.wire,
-      'apiKey': apiKey,
-      'model': model,
-      'baseUrl': baseUrl,
-    });
-    return map['profileId']?.toString() ?? '';
-  }
-
-  Future<void> saveProvider({
-    required ModelProvider provider,
-    required ProviderEndpoint endpoint,
-    required String model,
-    required String baseUrl,
-    String apiKey = '',
-  }) =>
-      _callMap('provider/save', <String, Object?>{
-        'provider': provider.wire,
-        'apiKey': apiKey,
-        'model': model,
-        'baseUrl': baseUrl,
-        'endpoint': endpoint.wire,
-      });
-
-  Future<void> deleteProvider(String profileId) =>
-      _callMap('provider/delete', <String, Object?>{'id': profileId});
-
-  Future<List<String>> fetchProviderModels({
-    required String profileId,
-    required ModelProvider provider,
-    required ProviderEndpoint endpoint,
-    required String apiKey,
-    required String model,
-    required String baseUrl,
-  }) async {
-    final map = await _callMap(
-      'provider/fetchModels',
-      <String, Object?>{
-        'profileId': profileId,
-        'provider': provider.wire,
-        'endpoint': endpoint.wire,
-        'apiKey': apiKey,
-        'model': model,
-        'baseUrl': baseUrl,
-      },
-      const Duration(seconds: 30),
-    );
-    return asJsonList(map['models']).map((Object? e) => '$e').toList();
-  }
-
-  Future<void> saveProviderModels({
-    required ProviderEditState editor,
-    required List<String> models,
-  }) =>
-      _callMap('provider/saveModels', <String, Object?>{
-        'editor': editor.toJson(),
-        'models': models,
-      });
-
-  Future<void> selectModel({
-    ModelProvider? provider,
-    String? profileId,
-    bool? manualProfileEnabled,
-    String? model,
-    String? variant,
-  }) =>
-      _callMap('model/select', <String, Object?>{
-        if (provider != null) 'provider': provider.wire,
-        'profileId': ?profileId,
-        'manualProfileEnabled': ?manualProfileEnabled,
-        'model': ?model,
-        'variant': ?variant,
-      });
-
-  Future<List<ModelSettingsView>> readModelSettings({
-    required ProviderEditState profile,
-    required List<String> models,
-  }) async {
-    final map = await _callMap('modelSettings/read', <String, Object?>{
-      'profile': profile.toJson(),
-      'models': models,
-    });
-    return asJsonList(map['models'])
-        .map((Object? e) => ModelSettingsView.fromJson(asJsonMap(e)))
-        .toList();
-  }
-
-  Future<void> saveModelSettings({
-    required ProviderEditState profile,
-    required List<ModelSettingsView> models,
-  }) =>
-      _callMap('modelSettings/save', <String, Object?>{
-        'profile': profile.toJson(),
-        'models': models.map((ModelSettingsView m) => m.toJson()).toList(),
-      });
-
-  Future<void> setRunSettings({
-    ConfirmationMode? confirmationMode,
-    bool? simulatedBackend,
-    bool toggleStream = false,
-  }) =>
-      _callMap('run/set', <String, Object?>{
-        if (confirmationMode != null) 'confirmationMode': confirmationMode.wire,
-        'simulatedBackend': ?simulatedBackend,
-        'toggleStream': toggleStream,
-      });
-
-  // --- Tools, MCP, Skills, Memory, Usage, Media, Plugins, Data ---
-
-  Future<void> setBasicTool(String name, {required bool enabled}) =>
-      _callMap('tools/setBasic', <String, Object?>{'name': name, 'enabled': enabled});
-
   Future<void> setAndroidUse({required bool on}) =>
       _callMap('tools/setAndroidUse', <String, Object?>{'on': on});
 
-  Future<McpStatusView> readMcpStatus() async =>
-      McpStatusView.fromJson(await _callMap('mcp/status'));
+  Future<void> setDeviceToolEnabled(String id, {required bool enabled}) =>
+      _callMap('deviceTools/setEnabled', <String, Object?>{
+        'id': id,
+        'enabled': enabled,
+      });
 
-  Future<McpToolsView> listMcpTools(String providerId) async =>
-      McpToolsView.fromJson(
-        await _callMap(
-          'mcp/tools',
-          <String, Object?>{'id': providerId},
-          const Duration(seconds: 30),
-        ),
-      );
-
-  Future<void> setMcpEnabled(String id, {required bool enabled}) =>
-      _callMap('mcp/setEnabled', <String, Object?>{'id': id, 'enabled': enabled});
-
-  Future<SaveResult> saveMcpServer(McpServerDraft draft) async =>
-      SaveResult.fromJson(await _callMap('mcp/save', draft.toJson()));
-
-  Future<void> deleteMcpServer(String id) =>
-      _callMap('mcp/delete', <String, Object?>{'id': id});
-
-  Future<void> setSkillEnabled(String id, {required bool enabled}) =>
-      _callMap('skills/set', <String, Object?>{'id': id, 'enabled': enabled});
+  Future<MemoryView> readMemory() async =>
+      MemoryView.fromJson(await _callMap('memory/read'));
 
   Future<void> setMemoryEnabled({required bool on}) =>
       _callMap('memory/setEnabled', <String, Object?>{'on': on});
@@ -479,21 +413,14 @@ class BothyClient {
 
   Future<PictureReadResult> readPicture(String reference) async =>
       PictureReadResult.fromJson(
-        await _callMap('pictures/read', <String, Object?>{'reference': reference}),
+        await _callMap(
+          'pictures/read',
+          <String, Object?>{'reference': reference},
+        ),
       );
 
   Future<List<PluginView>> listPlugins() async {
     final map = await _callMap('plugins/list');
-    return asJsonList(map['plugins'])
-        .map((Object? e) => PluginView.fromJson(asJsonMap(e)))
-        .toList();
-  }
-
-  Future<List<PluginView>> setPluginEnabled(String id, {required bool enabled}) async {
-    final map = await _callMap(
-      'plugins/set',
-      <String, Object?>{'id': id, 'enabled': enabled},
-    );
     return asJsonList(map['plugins'])
         .map((Object? e) => PluginView.fromJson(asJsonMap(e)))
         .toList();

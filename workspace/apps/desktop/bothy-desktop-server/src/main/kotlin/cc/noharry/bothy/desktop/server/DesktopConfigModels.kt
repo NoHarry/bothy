@@ -37,7 +37,7 @@ data class DesktopModelConfig(
 }
 
 data class DesktopBudgetConfig(
-    val maxModelRounds: Int = 40, val maxToolCallsPerTurn: Int = 80, val maxWallClockMillis: Long = 600_000L,
+    val maxModelRounds: Int? = null, val maxToolCallsPerTurn: Int? = null, val maxWallClockMillis: Long? = null,
     val contextWindowTokens: Long? = null, val compactionThresholdRatio: Double = 0.8,
 )
 

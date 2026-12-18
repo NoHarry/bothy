@@ -1,22 +1,20 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
 package cc.noharry.bothy.server.voice.tts
-import cc.noharry.agent.appserver.runtime.BLOCKED_ANSWER_CODE
-import cc.noharry.agent.appserver.runtime.PARTIAL_ANSWER_CODE
 import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
-import cc.noharry.agent.appserver.http.AppServerHttpTransport
-import cc.noharry.agent.appserver.runtime.RuntimeRunScope
-import cc.noharry.agent.appserver.runtime.SpokenRuns
-import cc.noharry.agent.appserver.runtime.followUpQuestion
-import cc.noharry.agent.ThreadEvent
+import cc.noharry.agent.TurnStatus
+import cc.noharry.agent.session.SessionItem
+import cc.noharry.agent.session.TurnEvent
 import cc.noharry.agent.spi.reliability.RuntimeCompletionOutcome
 import cc.noharry.agent.spi.reliability.RuntimeCompletionSummary
 import cc.noharry.agent.spi.reliability.RuntimeRunStatus
+import cc.noharry.bothy.server.model.BothyHttpSupport
 import cc.noharry.bothy.server.voice.SpeechAudio
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,11 +28,50 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+internal const val PARTIAL_ANSWER_CODE = "PARTIAL_ANSWER"
+internal const val BLOCKED_ANSWER_CODE = "BLOCKED_ANSWER"
+
+internal data class RuntimeRunScope(val sessionId: String, val turnId: String)
+
+internal object SpokenRuns {
+    private val seq = java.util.concurrent.atomic.AtomicLong(1L)
+    private val spoken = ConcurrentHashMap.newKeySet<String>()
+    fun next(): String = "spoken-${seq.getAndIncrement()}".also { spoken.add(it) }
+    fun mark(turnId: String) { spoken.add(turnId) }
+    fun contains(turnId: String): Boolean = turnId in spoken
+    fun clear(turnId: String) { spoken.remove(turnId) }
+}
+
+internal data class ToolNote(val field: String, val description: String, val applies: (String) -> Boolean)
+
+internal object ToolNotes {
+    fun of(tool: String, arguments: String): String? {
+        if (!SPOKEN_NOTE.applies(tool)) return null
+        val obj = runCatching { Json.parseToJsonElement(arguments) as? JsonObject }.getOrNull() ?: return null
+        return obj[SPOKEN_NOTE.field]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
+    }
+}
+
+private fun TurnEvent.followUpQuestion(): Pair<String, String>? = when (this) {
+    is TurnEvent.ItemStarted -> (item as? SessionItem.Question)?.takeUnless { it.async }?.let { it.turnId.value to it.text }
+    is TurnEvent.ItemCompleted -> (item as? SessionItem.Question)?.takeUnless { it.async }?.let { it.turnId.value to it.text }
+    is TurnEvent.TurnCompleted -> if (result.status == TurnStatus.WAITING_FOR_ANSWER && result.finalResponse.isNotBlank()) {
+        result.turnId.value to result.finalResponse
+    } else {
+        null
+    }
+    else -> null
+}
 
 /** The announcer that speaks through the configured provider (MiMo or 豆包) on this device's player; [onStatus] hears what goes wrong. */
 internal fun deviceTtsAnnouncer(context: Context, scope: CoroutineScope, onStatus: (String) -> Unit): TtsAnnouncer {
     val appContext = context.applicationContext
-    return TtsAnnouncer(scope, ttsClient(AppServerHttpTransport(appContext)), AndroidTtsPlayer(appContext), onStatus = onStatus)
+    return TtsAnnouncer(scope, ttsClient(BothyHttpSupport.httpTransport(appContext)), AndroidTtsPlayer(appContext), onStatus = onStatus)
 }
 
 internal class TtsAnnouncer(
@@ -62,52 +99,62 @@ internal class TtsAnnouncer(
 
     fun observe(
         runScope: RuntimeRunScope,
-        event: ThreadEvent,
+        event: TurnEvent,
+        ownsUi: (RuntimeRunScope) -> Boolean,
+    ) = observe(runScope, event, TtsConfig(), ownsUi)
+
+    fun observe(
+        runScope: RuntimeRunScope,
+        event: TurnEvent,
         config: TtsConfig,
         ownsUi: (RuntimeRunScope) -> Boolean,
     ) {
         if ((textOutput == null && !config.ready) || !ownsUi(runScope)) return
-        // A partial or blocked answer: only what it asks is said (a run started by voice says its short reply).
-        if (event is ThreadEvent.TurnCompleted && event.result.error?.code in SHORT_ANSWER_CODES) {
+        if (event is TurnEvent.TurnCompleted && event.result.error?.code in SHORT_ANSWER_CODES) {
+            val runId = event.result.turnId.value
             val source = event.result.finalResponse.toFinalTtsSourceOrNull()
-            val partial = if (SpokenRuns.contains(event.result.turnId)) spokenRunFinal(event.result.turnId, event.result.finalResponse)
-                else source?.partialReplyTts(source.spokenReply(MAX_FINAL_TTS_TEXT_CHARS))
+            val partial = if (SpokenRuns.contains(runId)) spokenRunFinal(runId, event.result.finalResponse)
+            else source?.partialReplyTts(source.spokenReply(MAX_FINAL_TTS_TEXT_CHARS))
             partial?.let {
-                enqueueAnnouncement(config, it, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = event.result.turnId)
+                enqueueAnnouncement(config, it, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = runId)
             }
-            dropQueuedForRun(event.result.turnId, keepFinal = true)
-            resetProgressOf(event.result.turnId)
+            dropQueuedForRun(runId, keepFinal = true)
+            resetProgressOf(runId)
             return
         }
-        val asyncQuestion = (event as? ThreadEvent.ItemStarted)?.item as? cc.noharry.agent.Question
-        if (asyncQuestion?.async == true && announcedQuestionIds.add(asyncQuestion.id)) {
-            enqueueAnnouncement(config, asyncQuestion.text, clearPending = false, kind = TtsAnnouncementKind.PROGRESS, runId = asyncQuestion.turnId)
+        val asyncQuestion = (event as? TurnEvent.ItemStarted)?.item as? SessionItem.Question
+        if (asyncQuestion?.async == true && announcedQuestionIds.add(asyncQuestion.id.value)) {
+            enqueueAnnouncement(config, asyncQuestion.text, clearPending = false, kind = TtsAnnouncementKind.PROGRESS, runId = asyncQuestion.turnId.value)
             return
         }
         event.followUpQuestion()?.let { (runId, question) ->
             announceQuestion(runId, question, config)
             return
         }
+        observeLifecycleEvent(event, config)
+    }
+
+    private fun observeLifecycleEvent(event: TurnEvent, config: TtsConfig) {
         when (event) {
-            is ThreadEvent.TurnStarted -> if (lastQuestion?.first != event.turnId) { lastQuestion = null; announcedQuestionIds.clear() }
-            // What the model wrote for the user on a call that does real work ([SPOKEN_NOTE]) is said as the call starts.
-            is ThreadEvent.ItemStarted -> (event.item as? cc.noharry.agent.ThreadItem.ToolCall)?.let { call ->
-                cc.noharry.agent.appserver.runtime.ToolNotes.of(call.tool, call.arguments)?.let { observeProgress(call.turnId, it, config) }
+            is TurnEvent.TurnStarted -> if (lastQuestion?.first != event.turnId.value) { lastQuestion = null; announcedQuestionIds.clear() }
+            is TurnEvent.ItemStarted -> (event.item as? SessionItem.ToolCall)?.let { call ->
+                ToolNotes.of(call.tool, call.arguments)?.let { observeProgress(call.turnId.value, it, config) }
             }
-            is ThreadEvent.TurnFailed -> {
-                if (SpokenRuns.contains(event.turnId)) {
+            is TurnEvent.TurnFailed -> {
+                val runId = event.turnId.value
+                if (SpokenRuns.contains(runId)) {
                     val message = cc.noharry.bothy.server.voice.runtimeFailureFeedback()
-                    enqueueAnnouncement(config, message, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = event.turnId)
+                    enqueueAnnouncement(config, message, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = runId)
                 }
-                dropQueuedForRun(event.turnId, keepFinal = true)
-                resetProgressOf(event.turnId)
+                dropQueuedForRun(runId, keepFinal = true)
+                resetProgressOf(runId)
             }
-            is ThreadEvent.TurnCompleted -> {
-                val runId = event.result.turnId
+            is TurnEvent.TurnCompleted -> {
+                val runId = event.result.turnId.value
                 val reply = event.result.finalResponse
                 val finalText = when {
                     SpokenRuns.contains(runId) -> spokenRunFinal(runId, reply)
-                    event.result.status == cc.noharry.agent.TurnStatus.COMPLETED -> finalTextForCompletedResult(runId, reply)
+                    event.result.status == TurnStatus.COMPLETED -> finalTextForCompletedResult(runId, reply)
                     else -> null
                 }
                 finalText?.let { enqueueAnnouncement(config, it, clearPending = true, kind = TtsAnnouncementKind.FINAL, runId = runId) }
@@ -801,7 +848,7 @@ private val LOOKUP_TOOLS = setOf("search_tools", "list_dir", "read_file", "grep"
  * The 「说给用户」 field Bothy adds to the tools that do real work: one sentence for the person as the work goes. The
  * voice skill says how to word it.
  */
-internal val SPOKEN_NOTE = cc.noharry.agent.appserver.runtime.ToolNote(
+internal val SPOKEN_NOTE = ToolNote(
     field = "say",
     description = "可选。此刻要念给用户听的一句进度：中文口语短句，8–28字，以。！？结束。只在有对用户有用的新进展时填，" +
         "同一轮最多一个调用填；内部过程、重试、工具名和参数不要填。",

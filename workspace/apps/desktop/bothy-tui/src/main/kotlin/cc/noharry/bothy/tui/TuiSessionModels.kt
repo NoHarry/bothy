@@ -33,7 +33,7 @@ data class TuiHostSnapshot(
     val storageDir: String get() = workspace?.storageDir.orEmpty()
     val runtimeVersion: String get() = workspace?.runtimeVersion?.ifBlank { null } ?: init.serverVersion
     val mcpServerIds: List<String> get() = workspace?.mcpServerIds.orEmpty()
-    val reasoningEffort: String? get() = workspace?.reasoningEffort
+    val reasoningEffort: String? get() = config.reasoningEffort ?: workspace?.reasoningEffort
     val modelReady: Boolean get() = config.model.isNotBlank() && (config.hasApiKey || isLocalOrMock(config))
     val sandboxLabel: String get() = when (config.sandboxMode) {
         SandboxMode.OFF -> "unsandboxed"

@@ -2,8 +2,7 @@
 
 package cc.noharry.bothy.server.voice.tts
 
-import cc.noharry.agent.ThreadEvent
-import cc.noharry.agent.appserver.runtime.RuntimeRunScope
+import cc.noharry.agent.session.TurnEvent
 import cc.noharry.agent.spi.reliability.RuntimeCompletionOutcome
 import cc.noharry.agent.spi.reliability.RuntimeCompletionSummary
 import cc.noharry.agent.spi.reliability.RuntimeResult
@@ -31,7 +30,7 @@ class TtsRunProgressTest {
     }
 
     /** What run b says of [PROGRESS], noted twice, with run a ending ([aEnds]) in between. */
-    private suspend fun progressAround(aEnds: ThreadEvent): List<String> = kotlinx.coroutines.coroutineScope {
+    private suspend fun progressAround(aEnds: TurnEvent): List<String> = kotlinx.coroutines.coroutineScope {
         val spoken = mutableListOf<String>()
         val announcer = TtsAnnouncer(this, textOutput = { text, final -> if (!final) spoken += text })
         fun saysProgress() {

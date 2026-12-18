@@ -61,19 +61,85 @@ public final class cc/noharry/agent/device/DeviceNotificationMcpProvider : cc/no
 	public fun listTools (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
-public final class cc/noharry/agent/device/appserver/DeviceToolsPlugin : cc/noharry/agent/appserver/server/AppServerPlugin {
+public final class cc/noharry/agent/device/appserver/DeviceToolServerStatus {
+	public static final field Companion Lcc/noharry/agent/device/appserver/DeviceToolServerStatus$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Boolean;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Boolean;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/lang/Boolean;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Boolean;)Lcc/noharry/agent/device/appserver/DeviceToolServerStatus;
+	public static synthetic fun copy$default (Lcc/noharry/agent/device/appserver/DeviceToolServerStatus;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Boolean;ILjava/lang/Object;)Lcc/noharry/agent/device/appserver/DeviceToolServerStatus;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnabled ()Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getNotificationAccessGranted ()Ljava/lang/Boolean;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class cc/noharry/agent/device/appserver/DeviceToolServerStatus$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lcc/noharry/agent/device/appserver/DeviceToolServerStatus$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lcc/noharry/agent/device/appserver/DeviceToolServerStatus;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lcc/noharry/agent/device/appserver/DeviceToolServerStatus;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class cc/noharry/agent/device/appserver/DeviceToolServerStatus$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class cc/noharry/agent/device/appserver/DeviceToolsListResult {
+	public static final field Companion Lcc/noharry/agent/device/appserver/DeviceToolsListResult$Companion;
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcc/noharry/agent/device/appserver/DeviceToolsListResult;
+	public static synthetic fun copy$default (Lcc/noharry/agent/device/appserver/DeviceToolsListResult;Ljava/util/List;ILjava/lang/Object;)Lcc/noharry/agent/device/appserver/DeviceToolsListResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getServers ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class cc/noharry/agent/device/appserver/DeviceToolsListResult$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lcc/noharry/agent/device/appserver/DeviceToolsListResult$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lcc/noharry/agent/device/appserver/DeviceToolsListResult;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lcc/noharry/agent/device/appserver/DeviceToolsListResult;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class cc/noharry/agent/device/appserver/DeviceToolsListResult$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class cc/noharry/agent/device/appserver/DeviceToolsPlugin : cc/noharry/agent/appserver/plugin/AppServerPlugin {
 	public static final field INSTANCE Lcc/noharry/agent/device/appserver/DeviceToolsPlugin;
-	public fun apply (Lcc/noharry/agent/appserver/server/PluginContext;)V
-	public fun clearWhileOff (Landroid/app/Application;Lcc/noharry/agent/appserver/server/DataClearing;)Z
-	public fun getId ()Ljava/lang/String;
-	public fun getNeeds ()Ljava/util/Set;
-	public fun getPreserveHostDataOnClear ()Z
-	public fun getRequired ()Z
+	public final fun bindContext (Landroid/content/Context;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun bindContext$default (Lcc/noharry/agent/device/appserver/DeviceToolsPlugin;Landroid/content/Context;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public fun getPluginId ()Ljava/lang/String;
+	public fun getTrustedPublisher ()Ljava/lang/String;
+	public fun isSigned ()Z
+	public fun onShutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun register (Lcc/noharry/agent/appserver/plugin/PluginRegistrar;Lcc/noharry/agent/appserver/plugin/PluginRuntimeBridge;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class cc/noharry/agent/device/appserver/DeviceToolsPluginKt {
 	public static final field DEVICE_CALENDAR_TOOL_SERVER Ljava/lang/String;
 	public static final field DEVICE_MEDIA_TOOL_SERVER Ljava/lang/String;
 	public static final field DEVICE_NOTIFICATIONS_TOOL_SERVER Ljava/lang/String;
+	public static final field DEVICE_TOOLS_LIST_METHOD Ljava/lang/String;
+	public static final field DEVICE_TOOLS_SET_ENABLED_METHOD Ljava/lang/String;
+	public static final fun isDeviceToolServerEnabled (Landroid/content/Context;Ljava/lang/String;)Z
+	public static final fun setDeviceToolServerEnabled (Landroid/content/Context;Ljava/lang/String;Z)V
 }
 

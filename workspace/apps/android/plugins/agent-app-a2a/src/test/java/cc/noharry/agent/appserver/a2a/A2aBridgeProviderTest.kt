@@ -22,7 +22,6 @@ import cc.noharry.agent.appserver.protocol.DelegationView
 import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
 import cc.noharry.agent.spi.ToolCallContext
-import cc.noharry.agent.spi.ToolPrefetchRequest
 import java.net.URI
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -197,15 +196,11 @@ class A2aBridgeProviderTest {
         assertFalse(provider.listTools().single().description.contains("task-7"))
     }
 
-    @OptIn(ExperimentalAgentRuntimeApi::class)
     @Test
-    fun toolIsAlwaysPreActivatedAndDescribesWhatTheAgentCanDo() = runBlocking {
+    fun toolDescribesWhatTheAgentCanDo() = runBlocking {
         val provider = A2aBridgeProvider(profile("direct-local").copy(description = "发邮件、设提醒")) { null }
         val tool = provider.listTools().single()
-        val request = ToolPrefetchRequest("随便说点什么", listOf(tool), callContext(), maxTools = 4)
 
-        assertEquals(listOf("a2a_message_send"), provider.localToolNames(request))
-        assertFalse(provider.remotePrefetchEnabled)
         assertTrue(tool.description.contains("It can: 发邮件、设提醒."))
         assertTrue(tool.description.contains("[Delegation report]/[Delegation question]/[Delegation failed]"))
         // Owner 2026-10-17: only a named agent gets the task; other background work stays with the device's subagents.

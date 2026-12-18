@@ -81,6 +81,7 @@ class MobileDeviceChannel internal constructor(
         val status = statusProvider(activity)
         return mapOf(
             "platform" to "android",
+            "embeddedRuntime" to true,
             "androidUseSupported" to true,
             "deviceToolsSupported" to true,
             "accessibilityEnabled" to status.accessibilityEnabled,

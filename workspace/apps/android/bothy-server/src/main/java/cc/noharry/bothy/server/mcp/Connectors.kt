@@ -6,8 +6,7 @@ import cc.noharry.agent.appserver.a2a.A2aProfiles
 import cc.noharry.agent.appserver.a2a.A2aTokens
 import cc.noharry.agent.appserver.a2a.DIRECT_MODULE_ID
 import cc.noharry.agent.appserver.a2a.loadA2aProfiles
-import cc.noharry.agent.appserver.mcp.McpSecrets
-import cc.noharry.agent.appserver.model.buildConfigValues
+import cc.noharry.bothy.server.model.buildConfigValues
 import cc.noharry.agent.appserver.protocol.McpServer
 import cc.noharry.agent.mcp.McpToolsListing
 import cc.noharry.bothy.protocol.ConnectorStatus

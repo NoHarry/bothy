@@ -1,5 +1,6 @@
 plugins {
     id("com.android.library")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 description = "The app server's plans plugin: timed and watched plans, their alarm and watches. Experimental."
@@ -34,17 +35,17 @@ kotlin {
     compilerOptions {
         optIn.add("cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi")
         optIn.add("cc.noharry.agent.appserver.AppServerPluginApi")
+        optIn.add("cc.noharry.agent.spi.ExperimentalAgentRuntimeApi")
     }
 }
 
 dependencies {
-    // The runtime's artifacts at the version the build names (agentRuntimeVersion).
     val agentRuntimeVersion = providers.gradleProperty("agentRuntimeVersion").get()
     api("cc.noharry:agent-app-server:$agentRuntimeVersion")
+    implementation("cc.noharry:agent-kit:$agentRuntimeVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.xerial:sqlite-jdbc:3.46.1.0")
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.5.0")
 }

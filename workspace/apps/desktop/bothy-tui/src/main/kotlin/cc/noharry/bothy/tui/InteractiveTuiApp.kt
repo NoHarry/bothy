@@ -33,6 +33,7 @@ class InteractiveTuiApp(
     private var lastSnapshot: TuiHostSnapshot? = null
     private var activeProvider: String = ""
     private var activeModel: String = ""
+    private var reasoningEffort: String? = null
     private var modelReady: Boolean = true
     private var anyFailure = false
     private var pendingQuestionId: String? = null
@@ -45,11 +46,15 @@ class InteractiveTuiApp(
     )
 
     suspend fun runLoop(): Int {
-        val ceiling = requestedPolicy ?: ApprovalMode.APPROVE_ALL
+        val ceiling = if (console.isInteractiveTty) ApprovalMode.APPROVE_ALL else (requestedPolicy ?: ApprovalMode.ASK)
         val snapshot = session.initialize(interactive = console.isInteractiveTty, maxApprovalMode = ceiling)
         lastSnapshot = snapshot
         syncFromConfig(snapshot.config, updatePolicy = false)
-        currentPolicy = requestedPolicy?.let { stricterApprovalMode(it, snapshot.init.approvalMode) } ?: snapshot.init.approvalMode
+        currentPolicy = if (console.isInteractiveTty) {
+            requestedPolicy ?: snapshot.config.approvalMode
+        } else {
+            requestedPolicy?.let { stricterApprovalMode(it, snapshot.init.approvalMode) } ?: snapshot.init.approvalMode
+        }
         attachInitialSession()
         session.startResyncWatcher(scope) { read, reason ->
             console.printlnStyled(theme.warn("  [resynced ${read.items.size} items (${sanitizeTerminalText(reason)})]"))
@@ -77,7 +82,7 @@ class InteractiveTuiApp(
         if (!initialSessionId.isNullOrBlank()) {
             session.openAndFocusSession(initialSessionId)
         } else {
-            session.createAndFocusSession(approvalMode = currentPolicy)
+            session.createAndFocusSession(approvalMode = if (console.isInteractiveTty) null else currentPolicy)
         }
     }
 
@@ -116,6 +121,7 @@ class InteractiveTuiApp(
     private fun syncFromConfig(cfg: ConfigSnapshotDto, updatePolicy: Boolean) {
         activeProvider = cfg.providerId
         activeModel = cfg.model
+        reasoningEffort = cfg.reasoningEffort
         modelReady = cfg.model.isNotBlank() && (cfg.hasApiKey || isLocalOrMock(cfg))
         if (updatePolicy) currentPolicy = cfg.approvalMode
         lastSnapshot = lastSnapshot?.copy(config = cfg)
@@ -168,6 +174,7 @@ class InteractiveTuiApp(
                 listener = renderer,
                 approvalMode = currentPolicy,
                 interactive = console.isInteractiveTty,
+                reasoningEffort = reasoningEffort,
                 onStarted = { tid -> if (tid.isNotBlank()) activeTurnIdRef.set(tid) },
             )
             if (!summary.succeeded) anyFailure = true
@@ -245,7 +252,7 @@ class InteractiveTuiApp(
     }
 
     private suspend fun startFreshSession() {
-        val created = session.createAndFocusSession(approvalMode = currentPolicy)
+        val created = session.createAndFocusSession(approvalMode = if (console.isInteractiveTty) null else currentPolicy)
         pendingQuestionId = null
         console.printlnStyled("${theme.ok("✓")} Started new session: ${theme.bold(sanitizeTerminalText(created.sessionId.take(8)))} ${theme.dim("(${sanitizeTerminalText(created.sessionId)})")}")
     }

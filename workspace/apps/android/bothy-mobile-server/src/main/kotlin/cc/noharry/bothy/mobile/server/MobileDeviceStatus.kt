@@ -2,7 +2,7 @@ package cc.noharry.bothy.mobile.server
 
 /**
  * Snapshot of Android device capabilities and runtime permissions used by Bothy Mobile's
- * screen-automation (`agent-android-use`) and device-tool (`agent-device-capabilities`) plugins.
+ * screen-automation (`agent-kit` `AndroidUsePlugin`) and device-tool (`agent-device-capabilities`) plugins.
  */
 data class MobileDeviceStatus(
     val accessibilityEnabled: Boolean,

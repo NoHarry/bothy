@@ -2,7 +2,12 @@
 
 package cc.noharry.bothy.server.tools
 
-import cc.noharry.agent.runtime.MemoryTopic
+internal data class MemoryTopic(
+    val id: String,
+    val strongTerms: Set<String> = emptySet(),
+    val weakTerms: Set<String> = emptySet(),
+    val excludedPhrases: Set<String> = emptySet(),
+)
 
 /** Bothy memory topics: the app explicitly opts into its car and device vocabulary. */
 internal val BOTHY_MEMORY_TOPICS: List<MemoryTopic> = listOf(

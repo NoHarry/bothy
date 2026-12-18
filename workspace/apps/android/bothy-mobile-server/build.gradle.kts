@@ -1,14 +1,15 @@
 plugins {
     id("com.android.library")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 group = "cc.noharry.bothy"
 
 /*
- * Standalone server library for Bothy Mobile (Flutter Phone Edition).
- * Wraps cc.noharry:agent-app-server with mobile-first defaults, model services,
- * screen automation (agent-android-use), device tools, cards, drawn pages, and memory.
- * Never embeds developer API keys from local.properties into BuildConfig.
+ * Standalone Android server library for Bothy Mobile (Flutter Phone Edition).
+ * Wraps shared KMP :bothy-mobile-core and cc.noharry:agent-app-server (AndroidAppServerHost + .flog)
+ * with mobile-first defaults, CoreModelsPlugin, AndroidUsePlugin, DeviceToolsPlugin, CardsPlugin,
+ * PagesPlugin, and MemoryPlugin. Never embeds developer API keys from local.properties into BuildConfig.
  */
 android {
     sourceSets { getByName("test").kotlin.directories.add("../tools/hardening") }
@@ -40,11 +41,14 @@ android {
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+    compilerOptions.jvmDefault.set(org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode.ENABLE)
     compilerOptions.optIn.add("cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi")
     compilerOptions.optIn.add("cc.noharry.agent.appserver.AppServerPluginApi")
+    compilerOptions.optIn.add("cc.noharry.agent.spi.ExperimentalAgentRuntimeApi")
 }
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().matching { "UnitTest" in it.name }.configureEach {
     compilerOptions.optIn.add("cc.noharry.agent.appserver.InternalAppServerApi")
+    compilerOptions.optIn.add("cc.noharry.agent.spi.InternalAgentRuntimeApi")
 }
 
 // Track external Flutter Android host files inspected by MobileReleaseHardeningTest so
@@ -85,10 +89,12 @@ tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
 dependencies {
     api(platform("cc.noharry:agent-bom:${providers.gradleProperty("agentRuntimeVersion").get()}"))
     api("cc.noharry:agent-app-protocol")
+    implementation(project(":bothy-mobile-core"))
     implementation("cc.noharry:agent-runtime")
+    implementation("cc.noharry:agent-models")
+    implementation("cc.noharry:agent-store")
+    implementation("cc.noharry:agent-kit")
     implementation("cc.noharry:agent-app-server")
-    implementation("cc.noharry:agent-app-models")
-    implementation("cc.noharry:agent-android-use")
     implementation(project(":agent-device-capabilities"))
     implementation(project(":agent-app-cards"))
     implementation(project(":agent-app-pages"))
@@ -102,5 +108,4 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.5.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
-    testRuntimeOnly("org.xerial:sqlite-jdbc:3.50.3.0")
 }

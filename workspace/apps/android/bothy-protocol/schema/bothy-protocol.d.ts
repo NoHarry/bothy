@@ -4,7 +4,7 @@
 // left out. A sealed type's member with a `type` of its own is named after both ("StateSectionRun" is the
 // `run` section).
 
-export declare const PROTOCOL_VERSION: 2;
+export declare const PROTOCOL_VERSION: 3;
 
 export interface A2aClientAnswerParams {
   questionId: string;
@@ -151,38 +151,42 @@ export interface AndroidUseView {
   state?: AndroidUseState;
 }
 
-export type ApprovalDecision = "approve" | "deny";
+export type ApprovalDecision = "APPROVE_ONCE" | "APPROVE_SESSION" | "DENY";
 
-export interface ApprovalRequest {
-  threadId: string;
-  itemId: number;
-  pendingId: string;
-  domain?: string;
-  mode: ConfirmationMode;
-  toolName?: string;
-  argumentsJson?: string | null;
+export type ApprovalMode = "DENY_ALL" | "ASK" | "APPROVE_ALL";
+
+export interface ApprovalRequestParams {
+  sessionId: string;
+  turnId: string;
+  approvalId: string;
+  callId: string;
+  tool: string;
+  argumentsJson: string;
+  domain: string;
+  reason: string;
   alwaysAsk?: boolean;
+  expiresAtEpochMillis?: number | null;
 }
 
-export interface ApprovalResolved {
-  pendingId: string;
-  status: ConfirmationStatus;
+export interface ApprovalResolvedNotification {
+  sessionId: string;
+  turnId: string;
+  approvalId: string;
+  decision: ApprovalDecision;
+  decidedBy: string;
 }
 
 export interface ApprovalRespondParams {
-  pendingId: string;
+  sessionId: string;
+  approvalId: string;
   decision: ApprovalDecision;
+  reason?: string | null;
 }
 
-export interface ApprovalResponse {
-  decision: ApprovalDecision;
-}
-
-export interface ArtifactPreview {
-  path: string;
-  html: string;
-  bytes: number;
-  refreshToken: string;
+export interface ApprovalRespondResult {
+  sessionId: string;
+  approvalId: string;
+  accepted: boolean;
 }
 
 export interface BalanceAmountView {
@@ -202,6 +206,71 @@ export interface BasicToolView {
   description: string;
   enabled: boolean;
   required?: boolean;
+}
+
+export interface BoardMessageDto {
+  seq: number;
+  fromMemberId: string;
+  fromName?: string;
+  mentions?: Array<string>;
+  broadcastAll?: boolean;
+  directedTo?: string | null;
+  body: string;
+  createdAtEpochMillis?: number;
+}
+
+export interface BoardTaskDto {
+  taskId: string;
+  title: string;
+  status: string;
+  ownerMemberId?: string | null;
+  summary?: string | null;
+  updatedAtEpochMillis?: number;
+}
+
+export interface BoardUpdatedNotification {
+  sessionId: string;
+  treeId: string;
+  headSeq: number;
+  message?: BoardMessageDto | null;
+  task?: BoardTaskDto | null;
+}
+
+export interface BothyDomainChanged {
+  domain?: BothyHostDomainState | null;
+  extension?: Extension | null;
+}
+
+export interface BothyHostDomainState {
+  features?: Array<string>;
+  providerLabel?: string;
+  configEditor?: ProviderEditState;
+  confirmationMode?: ConfirmationMode;
+  simulated?: boolean;
+  stream?: boolean;
+  basicTools?: Array<BasicToolView>;
+  androidUse?: AndroidUseView;
+  skills?: Array<RuntimeSkillView>;
+  subagentSettings?: SubagentSettingsView;
+  subagentKinds?: Array<SubagentKindView>;
+  mcpProviders?: Array<McpProviderState>;
+  a2aClients?: A2aModuleState;
+  a2aClient?: A2aClientState;
+  plans?: Array<Plan>;
+  planHistory?: Array<PlanFiring>;
+  planFeeds?: Record<string, SubscriptionState>;
+  delegations?: Array<DelegationView>;
+  memory?: MemoryView;
+  preferences?: Preferences;
+  workspaceSelection?: WorkspaceSelectionState;
+  contextPanel?: ContextPanelState;
+  trajectory?: TrajectorySnapshot;
+  offers?: Record<string, Offer>;
+  offerPictures?: Record<string, GeneratedPicture>;
+  subagents?: Record<string, Array<SubagentLane>>;
+  subagentDeliveries?: Record<string, number>;
+  usageRevision?: number;
+  extensions?: Array<Extension>;
 }
 
 export interface BoundCall {
@@ -274,29 +343,77 @@ export interface ChoiceOption {
   call: BoundCall;
 }
 
-export interface ClientCapabilities {
-  approvals?: boolean;
-  questions?: boolean;
-  trajectory?: boolean;
-  presentation?: boolean;
-  state?: boolean;
-  interactions?: boolean;
+export interface ConfigChangedNotification {
+  snapshot: ConfigSnapshotDto;
 }
 
-export interface ClientInfo {
-  name: string;
-  version?: string;
-  title?: string;
+export interface ConfigConnectParams {
+  providerId?: string | null;
+  baseUrl: string;
+  wire?: string | null;
+  model?: string | null;
+  apiKey?: string | null;
+  headers?: Record<string, string>;
+  setActive?: boolean;
+}
+
+export interface ConfigFetchModelsParams {
+  providerId?: string | null;
+  baseUrl?: string | null;
+}
+
+export interface ConfigFetchModelsResult {
+  canonicalEndpoint: string;
+  models: Array<string>;
+}
+
+export interface ConfigReloadParams {
+  force?: boolean;
+}
+
+export interface ConfigSetModelParams {
+  providerId?: string | null;
+  model: string;
+  setActive?: boolean;
+}
+
+export interface ConfigSetOptionParams {
+  key: string;
+  value: unknown;
+}
+
+export interface ConfigSnapshotDto {
+  revision: number;
+  providerId?: string;
+  model?: string;
+  baseUrl?: string;
+  wire?: string;
+  canonicalEndpoint?: string | null;
+  approvalMode?: ApprovalMode;
+  sandboxMode?: SandboxMode;
+  shellEnabled?: boolean;
+  fileEditEnabled?: boolean;
+  hasApiKey?: boolean;
+  headerKeys?: Array<string>;
+  cliPinned?: boolean;
+  reasoningEffort?: string | null;
 }
 
 export type ConfirmationMode = "ASK_EVERY_TIME" | "ALLOW_CONFIRMED_DOMAINS" | "ALLOW_ALL_SESSION" | "DENY_ALL";
-
-export type ConfirmationStatus = "PENDING" | "APPROVED" | "DENIED" | "AUTO_APPROVED" | "AUTO_DENIED" | "CONSUMED" | "EXPIRED" | "FAILED";
 
 export interface ConnectAppParams {
   id: string;
   credential?: string;
   sandbox?: boolean;
+}
+
+export interface ConnectionCeilingDto {
+  interactive?: boolean;
+  maxApprovalMode?: ApprovalMode;
+  allowShell?: boolean;
+  allowFileEdit?: boolean;
+  minSandboxMode?: SandboxMode;
+  pinnedEndpoint?: string | null;
 }
 
 export interface ConnectorCatalog {
@@ -366,12 +483,6 @@ export interface ContextPanelState {
   skills: Array<SkillEntry>;
 }
 
-export interface ContextUsage {
-  inputTokens?: number | null;
-  windowTokens?: number | null;
-  awaitingAfterCompaction?: boolean;
-}
-
 export type Control =
   | ({ type: "choice" } & ControlChoice)
   | ({ type: "slider" } & ControlSlider)
@@ -401,71 +512,6 @@ export interface ControlSwitch {
   on: BoundCall;
   off: BoundCall;
   value: boolean;
-}
-
-export type ConversationItem =
-  | ({ type: "approval" } & ConversationItemApproval)
-  | ({ type: "message" } & ConversationItemMessage)
-  | ({ type: "runtimePhase" } & ConversationItemRuntimePhase)
-  | ({ type: "toolCall" } & ConversationItemToolCall)
-  | ({ type: "userMessage" } & ConversationItemUserMessage);
-
-export interface ConversationItemApproval {
-  id: number;
-  pendingId: string;
-  domain?: string;
-  mode: ConfirmationMode;
-  status?: ConfirmationStatus;
-  createdAt: number;
-  resolvedAt?: number | null;
-  alwaysAsk?: boolean;
-  turnId?: string | null;
-  at?: number | null;
-}
-
-export interface ConversationItemMessage {
-  id: number;
-  role: TranscriptRole;
-  content: string;
-  final?: boolean;
-  turnId?: string | null;
-  at?: number | null;
-}
-
-export interface ConversationItemRuntimePhase {
-  id: number;
-  title: string;
-  body: string;
-  markdown?: boolean;
-  turnId?: string | null;
-  at?: number | null;
-}
-
-export interface ConversationItemToolCall {
-  id: number;
-  toolCallId?: string;
-  toolName: string;
-  argumentsJson?: string | null;
-  resultJson?: string | null;
-  status: ToolCallStatus;
-  startedAt: number;
-  finishedAt?: number | null;
-  turnId?: string | null;
-  at?: number | null;
-}
-
-export interface ConversationItemUserMessage {
-  id: number;
-  label: string;
-  preview: string;
-  fullText: string;
-  turnId?: string | null;
-  at?: number | null;
-}
-
-export interface CurrentRequest {
-  requestId: string;
-  text: string;
 }
 
 export interface DataClearParams {
@@ -532,6 +578,11 @@ export interface EnabledParams {
 export type EventLogDurability = "DURABLE" | "VOLATILE" | "UNKNOWN";
 
 export type EventLogHealthStatus = "COMPLETE" | "DEGRADED" | "UNAVAILABLE" | "VOLATILE" | "UNKNOWN";
+
+export interface Extension {
+  name: string;
+  data?: Record<string, unknown>;
+}
 
 export interface FileEntryView {
   name: string;
@@ -641,14 +692,25 @@ export interface InferenceServerView {
 }
 
 export interface InitializeParams {
-  clientInfo: ClientInfo;
-  capabilities?: ClientCapabilities;
+  clientName: string;
+  clientVersion?: string;
+  ceiling?: ConnectionCeilingDto;
+  capabilities?: Array<string>;
 }
 
 export interface InitializeResult {
-  protocolVersion: number;
-  serverInfo: ServerInfo;
-  snapshot: ServerSnapshot;
+  protocolVersion?: number;
+  serverName: string;
+  serverVersion?: string;
+  features?: Array<string>;
+  configRevision?: number;
+  canonicalEndpoint?: string | null;
+  profileId?: string;
+  workspaceRoot?: string | null;
+  approvalMode?: ApprovalMode;
+  sandboxMode?: SandboxMode;
+  shellEnabled?: boolean;
+  fileEditEnabled?: boolean;
 }
 
 export type InteractionDecision = "accept" | "decline" | "cancel";
@@ -676,7 +738,7 @@ export type InteractionMode = "form" | "url";
 
 export interface InteractionRequest {
   interactionId: string;
-  threadId: string;
+  sessionId: string;
   turnId?: string | null;
   mode?: InteractionMode;
   message: string;
@@ -694,7 +756,7 @@ export interface InteractionRequestedNotification {
 
 export interface InteractionResolvedNotification {
   interactionId: string;
-  threadId: string;
+  sessionId: string;
   decision: InteractionDecision;
   resolvedAtEpochMillis?: number | null;
   reason?: string | null;
@@ -711,26 +773,27 @@ export interface InteractionResponse {
   reason?: string | null;
 }
 
-export interface ItemChanged {
-  threadId: string;
-  item: ConversationItem;
+export interface ItemDeltaNotification {
+  sessionId: string;
+  turnId: string;
+  itemId: string;
+  text: string;
+  attemptId?: string | null;
 }
 
-export interface ItemDelta {
-  threadId: string;
-  itemId: number;
-  delta: string;
+export interface ItemInvalidatedNotification {
+  sessionId: string;
+  turnId: string;
+  attemptId: string;
+  itemIds: Array<string>;
+  reason: string;
 }
 
-export interface ItemMoved {
-  threadId: string;
-  itemId: number;
-  beforeItemId?: number | null;
-}
-
-export interface ItemRemoved {
-  threadId: string;
-  itemId: number;
+export interface ItemNotification {
+  sessionId: string;
+  turnId: string;
+  cursorSeq: number;
+  item: SessionItemDto;
 }
 
 export interface JevConnectionDraft {
@@ -1369,8 +1432,25 @@ export interface ProviderSaveParams {
 }
 
 export interface QuestionAnswerParams {
-  question: UserQuestion;
+  sessionId: string;
+  questionId: string;
+  answerText: string;
+}
+
+export interface QuestionAnswerResult {
+  sessionId: string;
+  questionId: string;
+  accepted: boolean;
+}
+
+export interface QuestionAskedNotification {
+  sessionId: string;
+  turnId: string;
+  questionId: string;
   text: string;
+  choices?: Array<string>;
+  async?: boolean;
+  expiresAtEpochMillis?: number | null;
 }
 
 export interface RateParams {
@@ -1399,44 +1479,10 @@ export interface RealtimeView {
   hasKey?: boolean;
 }
 
-export type RunActivity = "idle" | "starting" | "working" | "thinking" | "runningTool" | "waitingForApproval" | "blocked" | "failed" | "stopped";
-
-export type RunOutcome = "completed" | "partial" | "blocked" | "replayFailed" | "failed" | "stopped";
-
-export interface RunResult {
-  outcome: RunOutcome;
-  durationMs: number;
-}
-
 export interface RunSettingsParams {
   confirmationMode?: ConfirmationMode | null;
   simulatedBackend?: boolean | null;
   toggleStream?: boolean;
-}
-
-export interface RuntimeDemoState {
-  runId?: string;
-  status?: string;
-  thinkingPreview?: string;
-  assistantPreview?: string;
-  pendingConfirmationIds?: Array<string>;
-  steeringPreview?: string;
-  execOutputPreview?: string;
-  workspaceId?: string;
-  retryCount?: number;
-  runningTools?: Array<string>;
-  finishedTools?: Array<string>;
-  changedFiles?: Array<RuntimeFileChange>;
-  tokenUsage?: RuntimeTokenUsage;
-  finalStatus?: string | null;
-  errorCode?: string;
-}
-
-export interface RuntimeFileChange {
-  path: string;
-  addedLines: number;
-  removedLines: number;
-  diffTimedOut: boolean;
 }
 
 export interface RuntimeSkillView {
@@ -1447,13 +1493,7 @@ export interface RuntimeSkillView {
   custom?: boolean;
 }
 
-export interface RuntimeTokenUsage {
-  inputTokens?: number;
-  outputTokens?: number;
-  reasoningTokens?: number;
-  cacheReadTokens?: number;
-  cacheWriteTokens?: number;
-}
+export type SandboxMode = "STRICT" | "AUTO" | "OFF";
 
 export interface SaveResult {
   error?: Finding | null;
@@ -1465,20 +1505,6 @@ export type SegmentLabel = "AGENT" | "SIDE" | "UNCERTAIN";
 
 export interface ServerFeaturesParams {
   features: Array<string>;
-}
-
-export interface ServerInfo {
-  name: string;
-  version?: string;
-  features?: Array<string>;
-}
-
-export interface ServerSnapshot {
-  threads?: Array<SessionSummary>;
-  activeThreadId?: string;
-  thread?: ThreadSnapshot;
-  sections?: Array<StateSection>;
-  threadsLoading?: boolean;
 }
 
 export interface ServiceBalanceParams {
@@ -1537,10 +1563,89 @@ export interface ServiceView {
   keyPages?: Record<string, string>;
 }
 
-export interface SessionBoardState {
-  activeSession?: SessionSummary | null;
-  recentTurns: Array<SessionTurn>;
-  lastAction?: SessionToolCall | null;
+export interface SessionCreateParams {
+  sessionId?: string | null;
+  alias?: string | null;
+  workspaceId?: string | null;
+  scene?: string | null;
+  title?: string | null;
+  instructions?: string | null;
+  approvalMode?: ApprovalMode | null;
+}
+
+export interface SessionDeleteParams {
+  sessionId: string;
+}
+
+export interface SessionDeleteResult {
+  sessionId: string;
+  deleted: boolean;
+}
+
+export interface SessionExportMetricsParams {
+  sessionId: string;
+}
+
+export interface SessionExportMetricsResult {
+  sessionId: string;
+  schemaVersion?: string;
+  metricsJson: string;
+}
+
+export interface SessionExtensionEventNotification {
+  sessionId: string;
+  cursorSeq: number;
+  recordedAtEpochMillis: number;
+  namespace: string;
+  eventType: string;
+  payloadJson: string;
+}
+
+export interface SessionForkParams {
+  sessionId: string;
+  atTurnId?: string | null;
+  title?: string | null;
+  alias?: string | null;
+  workspaceId?: string | null;
+}
+
+export interface SessionItemDto {
+  itemId: string;
+  turnId: string;
+  kind: string;
+  status?: string;
+  text?: string | null;
+  tool?: string | null;
+  argumentsJson?: string | null;
+  output?: string | null;
+  errorCode?: string | null;
+  metadata?: Record<string, string>;
+}
+
+export interface SessionListChangedNotification {
+  reason?: string;
+  sessionId?: string | null;
+}
+
+export interface SessionListParams {
+  workspaceId?: string | null;
+  parentSessionId?: string | null;
+  includeSubagents?: boolean;
+  includeDeleted?: boolean;
+  pinnedFirst?: boolean;
+  cursor?: string | null;
+  limit?: number;
+}
+
+export interface SessionOpenParams {
+  sessionId?: string | null;
+  alias?: string | null;
+}
+
+export interface SessionPageDto {
+  items: Array<SessionSummaryDto>;
+  nextCursor?: string | null;
+  partial?: boolean;
 }
 
 export interface SessionPolicy {
@@ -1548,42 +1653,74 @@ export interface SessionPolicy {
   idleMinutes?: number;
 }
 
-export interface SessionSummary {
+export interface SessionReadParams {
   sessionId: string;
-  title: string;
-  updatedAtEpochMillis: number;
-  turnCount: number;
-  compactedSummary: string;
-  lifecycleStatus?: string;
-  completionOutcome?: string;
-  logHealth?: string;
+  beforeSeq?: number | null;
+  afterSeq?: number | null;
+  limit?: number;
 }
 
-export interface SessionToolCall {
-  sequence: number;
-  toolName: string;
-  argumentsPreview: string;
-  resultPreview: string;
-  status: string;
-  toolCallId?: string;
+export interface SessionReadResult {
+  summary: SessionSummaryDto;
+  cursorSeq: number;
+  activeTurnId?: string | null;
+  items?: Array<SessionItemDto>;
+  hasMore?: boolean;
 }
 
-export interface SessionTurn {
-  turnId: string;
-  requestId: string;
-  runId: string;
+export interface SessionResyncRequiredNotification {
+  sessionId?: string | null;
+  lastCursorSeq: number;
+  reason: string;
+}
+
+export type SessionStatus = "IDLE" | "RUNNING" | "WAITING_FOR_APPROVAL" | "WAITING_FOR_ANSWER";
+
+export interface SessionSubscribeParams {
   sessionId: string;
-  scene: string;
-  userText: string;
-  startedAtEpochMillis: number;
-  completedAtEpochMillis: number;
-  finalStatus: string;
-  finalResponse: string;
-  tools: Array<SessionToolCall>;
-  completionOutcome?: string;
-  replayStatus?: string;
-  replaySummary?: string;
-  usage?: TokenUsageState;
+  afterSeq?: number | null;
+  focus?: boolean;
+}
+
+export interface SessionSubscribeResult {
+  sessionId: string;
+  cursorSeq: number;
+  activeTurnId?: string | null;
+}
+
+export interface SessionSummaryDto {
+  sessionId: string;
+  parentSessionId?: string | null;
+  alias?: string | null;
+  workspaceId?: string | null;
+  title?: string | null;
+  userTitleSet?: boolean;
+  pinned?: boolean;
+  status?: SessionStatus;
+  headSeq?: number;
+  createdAtEpochMillis?: number;
+  updatedAtEpochMillis?: number;
+  pendingChildReports?: number;
+}
+
+export interface SessionSummaryUpdatedNotification {
+  sessionId: string;
+  cursorSeq: number;
+  summary: SessionSummaryDto;
+}
+
+export interface SessionUnsubscribeParams {
+  sessionId: string;
+}
+
+export interface SessionUpdateMetadataParams {
+  sessionId: string;
+  title?: string | null;
+  titleIsUserSet?: boolean;
+  clearTitle?: boolean;
+  alias?: string | null;
+  workspaceId?: string | null;
+  pinned?: boolean | null;
 }
 
 export interface SettingsOption {
@@ -1614,122 +1751,15 @@ export interface SpeechSection {
   level?: number | null;
 }
 
-export interface StateChanged {
-  section: StateSection;
-}
+export type SteerOutcome = "ACCEPTED" | "REJECTED" | "NOT_RUNNING" | "DUPLICATE";
 
-export type StateSection =
-  | ({ type: "a2aClient" } & StateSectionA2aClient)
-  | ({ type: "a2a" } & StateSectionA2a)
-  | ({ type: "artifact" } & StateSectionArtifact)
-  | ({ type: "context" } & StateSectionContext)
-  | ({ type: "delegations" } & StateSectionDelegations)
-  | ({ type: "demo" } & StateSectionDemo)
-  | ({ type: "extension" } & StateSectionExtension)
-  | ({ type: "mcp" } & StateSectionMcp)
-  | ({ type: "memory" } & StateSectionMemory)
-  | ({ type: "model" } & StateSectionModel)
-  | ({ type: "offers" } & StateSectionOffers)
-  | ({ type: "plans" } & StateSectionPlans)
-  | ({ type: "preferences" } & StateSectionPreferences)
-  | ({ type: "run" } & StateSectionRun)
-  | ({ type: "subagents" } & StateSectionSubagents)
-  | ({ type: "trajectory" } & StateSectionTrajectory)
-  | ({ type: "usage" } & StateSectionUsage)
-  | ({ type: "workspace" } & StateSectionWorkspace);
-
-export interface StateSectionA2a {
-  a2aClients?: A2aModuleState;
-}
-
-export interface StateSectionA2aClient {
-  a2aClient?: A2aClientState;
-}
-
-export interface StateSectionArtifact {
-  artifactPreview?: ArtifactPreview | null;
-}
-
-export interface StateSectionContext {
-  contextPanel?: ContextPanelState;
-  board?: SessionBoardState;
-  tokenUsage?: TokenUsageState;
-  contextUsage?: ContextUsage;
-}
-
-export interface StateSectionDelegations {
-  delegations?: Array<DelegationView>;
-}
-
-export interface StateSectionDemo {
-  runtimeDemo?: RuntimeDemoState;
-}
-
-export interface StateSectionExtension {
-  name: string;
-  data?: Record<string, unknown>;
-}
-
-export interface StateSectionMcp {
-  mcpProviders?: Array<McpProviderState>;
-}
-
-export interface StateSectionMemory {
-  memory?: MemoryView;
-}
-
-export interface StateSectionModel {
-  providerLabel?: string;
-  stream?: boolean;
-  simulated?: boolean;
-  configSource?: string;
-  confirmationMode?: ConfirmationMode;
-  configEditor?: ProviderEditState;
-}
-
-export interface StateSectionOffers {
-  offers?: Record<string, Offer>;
-  pictures?: Record<string, GeneratedPicture>;
-}
-
-export interface StateSectionPlans {
-  plans?: Array<Plan>;
-  planHistory?: Array<PlanFiring>;
-  planFeeds?: Record<string, SubscriptionState>;
-}
-
-export interface StateSectionPreferences {
-  preferences?: Preferences;
-}
-
-export interface StateSectionRun {
-  activity?: RunActivity;
-  tool?: string;
-  runtimeStatus?: string;
-  isRunning?: boolean;
-  currentRequest?: CurrentRequest | null;
-  runStartedAtEpochMillis?: number | null;
-  lastRun?: RunResult | null;
-  activeSessionCount?: number;
-  maxActiveSessions?: number;
-  runningThreads?: Record<string, string>;
-}
-
-export interface StateSectionSubagents {
-  board?: Record<string, Array<SubagentLane>>;
-  deliveries?: Record<string, number>;
-}
-
-export interface StateSectionTrajectory {
-  trajectory?: TrajectorySnapshot;
-}
-
-export interface StateSectionUsage {
-  revision?: number;
-}
-
-export interface StateSectionWorkspace {
-  workspaceSelection?: WorkspaceSelectionState;
+export interface SubagentEventNotification {
+  sessionId: string;
+  childSessionId: string;
+  cursorSeq: number;
+  kind: string;
+  label?: string | null;
+  status?: TurnStatus | null;
 }
 
 export interface SubagentKindView {
@@ -1785,6 +1815,82 @@ export interface SubagentToolsParams {
 
 export type SubscriptionState = "OFFLINE" | "PENDING" | "LIVE" | "REFUSED" | "NO_PUSH";
 
+export interface SwarmBoardParams {
+  sessionId: string;
+  afterSeq?: number | null;
+  limit?: number;
+}
+
+export interface SwarmBoardResult {
+  sessionId: string;
+  treeId?: string;
+  headSeq?: number;
+  messages?: Array<BoardMessageDto>;
+  tasks?: Array<BoardTaskDto>;
+  hasMore?: boolean;
+}
+
+export interface SwarmCloseParams {
+  sessionId: string;
+  memberId?: string | null;
+  reason?: string | null;
+}
+
+export interface SwarmCloseResult {
+  sessionId: string;
+  closedMemberIds?: Array<string>;
+}
+
+export interface SwarmMemberDto {
+  memberId: string;
+  name: string;
+  preset: string;
+  sessionId: string;
+  workspaceId?: string | null;
+  state?: SwarmMemberStateDto;
+  parkedSinceSeq?: number | null;
+  mentionsOnly?: boolean;
+  generation?: number;
+  lastError?: string | null;
+}
+
+export type SwarmMemberStateDto = "REGISTERED" | "READY" | "RUNNING" | "PARKING" | "PARKED" | "FAILED" | "BLOCKED" | "CLOSING" | "CLOSED";
+
+export interface SwarmPostParams {
+  sessionId: string;
+  body: string;
+  directedTo?: string | null;
+}
+
+export interface SwarmPostResult {
+  sessionId: string;
+  treeId?: string;
+  seq: number;
+  mentions?: Array<string>;
+  broadcastAll?: boolean;
+}
+
+export interface SwarmRosterChangedNotification {
+  sessionId: string;
+  treeId: string;
+  headSeq: number;
+  member: SwarmMemberDto;
+  reason?: string;
+}
+
+export interface SwarmStatusParams {
+  sessionId: string;
+}
+
+export interface SwarmStatusResult {
+  sessionId: string;
+  treeId: string;
+  boardHeadSeq?: number;
+  members?: Array<SwarmMemberDto>;
+  tasks?: Array<BoardTaskDto>;
+  stalled?: boolean;
+}
+
 export interface TakenResult {
   taken: boolean;
 }
@@ -1797,56 +1903,10 @@ export interface TextResult {
   text: string;
 }
 
-export interface ThreadIdParams {
-  threadId: string;
-}
-
-export interface ThreadListChanged {
-  threads: Array<SessionSummary>;
-  activeThreadId: string;
-  loading?: boolean;
-}
-
-export interface ThreadListResult {
-  threads: Array<SessionSummary>;
-  activeThreadId: string;
-  loading?: boolean;
-}
-
-export interface ThreadReadOlderParams {
-  threadId: string;
-  beforeItemId: number;
-  limit?: number;
-}
-
-export interface ThreadSnapshot {
-  threadId: string;
-  items: Array<ConversationItem>;
-  hasOlder?: boolean;
-}
-
-export interface ThreadStartResult {
-  threadId: string;
-}
-
 export interface TodoEntry {
   content: string;
   status: string;
 }
-
-export interface TokenUsageState {
-  requestCount?: number;
-  inputTokens?: number;
-  outputTokens?: number;
-  reasoningTokens?: number;
-  totalTokens?: number;
-  cachedInputTokens?: number;
-  cacheWriteTokens?: number;
-  cacheHitTokens?: number;
-  cacheMissTokens?: number;
-}
-
-export type ToolCallStatus = "RUNNING" | "DONE" | "FAILED" | "UNKNOWN";
 
 export interface ToolSearchSection {
   settings?: JevSettings;
@@ -1972,8 +2032,6 @@ export type TrajectorySource = "EVENT_LOG" | "SESSION_TURN" | "RUN_EVIDENCE" | "
 
 export type TrajectoryTimeQuality = "PERSISTED_RECORDED" | "LIVE_ARRIVAL" | "SUMMARY_RANGE" | "UNKNOWN";
 
-export type TranscriptRole = "ASSISTANT" | "THINKING" | "RUNTIME" | "STATUS" | "ERROR" | "NOTICE";
-
 export type TtsChoice = "ENABLED" | "VOICE" | "STREAM" | "PROVIDER" | "DOUBAO_VOICE" | "DOUBAO_SPEECH_RATE";
 
 export interface TtsChoiceParams {
@@ -1997,31 +2055,76 @@ export interface TtsSettings {
   doubao?: DoubaoTtsView;
 }
 
-export interface TurnCompleted {
-  threadId: string;
-  requestId: string;
-  result?: RunResult | null;
+export interface TurnCompletedNotification {
+  sessionId: string;
+  turnId: string;
+  cursorSeq: number;
+  status: TurnStatus;
+  finalResponse: string;
+  usage?: UsageDto | null;
+}
+
+export interface TurnFailedNotification {
+  sessionId: string;
+  turnId: string;
+  cursorSeq: number;
+  errorCode: string;
+  errorMessage: string;
+  recoverable?: boolean;
 }
 
 export interface TurnInterruptParams {
-  threadId?: string | null;
+  sessionId: string;
+  reason?: string | null;
+  turnId?: string | null;
+}
+
+export interface TurnInterruptResult {
+  sessionId: string;
+  interrupted: boolean;
 }
 
 export interface TurnStartParams {
-  text: string;
-  threadId?: string | null;
-  focus?: boolean;
+  sessionId: string;
+  inputText: string;
+  approvalMode?: ApprovalMode | null;
+  maxRounds?: number | null;
+  deadlineMillis?: number | null;
+  interactive?: boolean | null;
+  metadata?: Record<string, string>;
+  requestId?: string | null;
+  maxToolCallsPerTurn?: number | null;
+  reasoningEffort?: string | null;
 }
 
-export interface TurnStarted {
-  threadId: string;
-  requestId: string;
-  startedAtEpochMillis?: number | null;
+export interface TurnStartResult {
+  sessionId: string;
+  turnId: string;
+  configRevision?: number;
 }
+
+export interface TurnStartedNotification {
+  sessionId: string;
+  turnId: string;
+  cursorSeq: number;
+}
+
+export type TurnStatus = "COMPLETED" | "WAITING_FOR_ANSWER" | "INTERRUPTED" | "FAILED";
 
 export interface TurnSteerParams {
+  sessionId: string;
   text: string;
-  threadId?: string | null;
+  requestId?: string | null;
+  answering?: string | null;
+  shown?: string | null;
+  turnId?: string | null;
+}
+
+export interface TurnSteerResult {
+  sessionId: string;
+  turnId?: string | null;
+  outcome: SteerOutcome;
+  cursorSeq?: number;
 }
 
 export interface UriParams {
@@ -2033,6 +2136,20 @@ export interface UsageData {
   prices?: PriceBook;
 }
 
+export interface UsageDto {
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+}
+
+export interface UsageUpdatedNotification {
+  sessionId: string;
+  turnId: string;
+  usage: UsageDto;
+}
+
 export interface UserMemory {
   id: string;
   category: MemoryCategory;
@@ -2041,15 +2158,6 @@ export interface UserMemory {
   said?: string | null;
   createdAtMillis: number;
   updatedAtMillis: number;
-}
-
-export interface UserQuestion {
-  id: string;
-  runId: string;
-  sessionId: string;
-  title: string;
-  options: Array<string>;
-  state: string;
 }
 
 export interface VoiceEffectsView {
@@ -2236,18 +2344,31 @@ export interface WorkspaceSelectionState {
 
 export interface ClientRequests {
   "initialize": { params: InitializeParams; result: InitializeResult };
-  "thread/list": { params: Empty; result: ThreadListResult };
-  "thread/start": { params: Empty; result: ThreadStartResult };
-  "thread/select": { params: ThreadIdParams; result: ThreadSnapshot };
-  "thread/delete": { params: ThreadIdParams; result: Empty };
-  "thread/read": { params: ThreadIdParams; result: ThreadSnapshot };
-  "thread/readOlder": { params: ThreadReadOlderParams; result: ThreadSnapshot };
-  "thread/subscribe": { params: ThreadIdParams; result: ThreadSnapshot };
-  "thread/unsubscribe": { params: ThreadIdParams; result: Empty };
-  "turn/start": { params: TurnStartParams; result: Empty };
-  "turn/steer": { params: TurnSteerParams; result: Empty };
-  "turn/interrupt": { params: TurnInterruptParams; result: Empty };
-  "approval/respond": { params: ApprovalRespondParams; result: Empty };
+  "session/create": { params: SessionCreateParams; result: SessionSummaryDto };
+  "session/open": { params: SessionOpenParams; result: SessionSummaryDto };
+  "session/list": { params: SessionListParams; result: SessionPageDto };
+  "session/read": { params: SessionReadParams; result: SessionReadResult };
+  "session/fork": { params: SessionForkParams; result: SessionSummaryDto };
+  "session/delete": { params: SessionDeleteParams; result: SessionDeleteResult };
+  "session/updateMetadata": { params: SessionUpdateMetadataParams; result: SessionSummaryDto };
+  "session/subscribe": { params: SessionSubscribeParams; result: SessionSubscribeResult };
+  "session/unsubscribe": { params: SessionUnsubscribeParams; result: Empty };
+  "session/exportMetrics": { params: SessionExportMetricsParams; result: SessionExportMetricsResult };
+  "turn/start": { params: TurnStartParams; result: TurnStartResult };
+  "turn/steer": { params: TurnSteerParams; result: TurnSteerResult };
+  "turn/interrupt": { params: TurnInterruptParams; result: TurnInterruptResult };
+  "approval/respond": { params: ApprovalRespondParams; result: ApprovalRespondResult };
+  "question/answer": { params: QuestionAnswerParams; result: QuestionAnswerResult };
+  "swarm/status": { params: SwarmStatusParams; result: SwarmStatusResult };
+  "swarm/board": { params: SwarmBoardParams; result: SwarmBoardResult };
+  "swarm/post": { params: SwarmPostParams; result: SwarmPostResult };
+  "swarm/close": { params: SwarmCloseParams; result: SwarmCloseResult };
+  "config/get": { params: Empty; result: ConfigSnapshotDto };
+  "config/setOption": { params: ConfigSetOptionParams; result: ConfigSnapshotDto };
+  "config/setModel": { params: ConfigSetModelParams; result: ConfigSnapshotDto };
+  "config/connect": { params: ConfigConnectParams; result: ConfigSnapshotDto };
+  "config/reload": { params: ConfigReloadParams; result: ConfigSnapshotDto };
+  "config/fetchModels": { params: ConfigFetchModelsParams; result: ConfigFetchModelsResult };
   "interaction/respond": { params: InteractionRespondParams; result: Empty };
   "tools/setBasic": { params: NameEnabledParams; result: Empty };
   "tools/setAndroidUse": { params: FlagParams; result: Empty };
@@ -2298,7 +2419,6 @@ export interface ClientRequests {
   "mcp/toolsChanged": { params: IdsParams; result: Empty };
   "model/select": { params: ModelSelectParams; result: Empty };
   "run/set": { params: RunSettingsParams; result: Empty };
-  "config/reload": { params: Empty; result: Empty };
   "provider/save": { params: ProviderSaveParams; result: Empty };
   "provider/create": { params: ProviderCreateParams; result: ProviderCreateResult };
   "provider/delete": { params: IdParams; result: Empty };
@@ -2319,7 +2439,6 @@ export interface ClientRequests {
   "trajectory/loadOlder": { params: Empty; result: Empty };
   "trajectory/loadRun": { params: IdParams; result: Empty };
   "trajectory/raw": { params: TrajectoryRawParams; result: TrajectoryRaw };
-  "question/answer": { params: QuestionAnswerParams; result: Empty };
   "usage/read": { params: Empty; result: UsageData };
   "usage/setPrice": { params: ModelPriceParams; result: Empty };
   "usage/setRate": { params: RateParams; result: Empty };
@@ -2333,6 +2452,7 @@ export interface ClientRequests {
   "plugins/install": { params: PluginInstallParams; result: PluginInstallResult };
   "plugins/confirm": { params: PluginConfirmParams; result: PluginListResult };
   "plugins/remove": { params: PluginRemoveParams; result: PluginListResult };
+  "bothy/state": { params: Empty; result: BothyHostDomainState };
   "jev/setToolSearch": { params: JevSettings; result: SaveResult };
   "checks/run": { params: IdsParams; result: Empty };
   "connectors/list": { params: Empty; result: ConnectorCatalog };
@@ -2390,7 +2510,7 @@ export interface ClientNotifications {
 }
 
 export interface ServerRequests {
-  "approval/request": { params: ApprovalRequest; result: ApprovalResponse };
+  "approval/request": { params: ApprovalRequestParams; result: ApprovalRespondParams };
   "presentation/ensureRunning": { params: Empty; result: PresentResult };
   "presentation/start": { params: PresentStartParams; result: PresentResult };
   "presentation/card": { params: PresentCardParams; result: PresentResult };
@@ -2403,23 +2523,32 @@ export interface ServerRequests {
 }
 
 export interface ServerNotifications {
+  "session/list/changed": { params: SessionListChangedNotification };
+  "session/summary/updated": { params: SessionSummaryUpdatedNotification };
+  "session/extensionEvent": { params: SessionExtensionEventNotification };
+  "session/subagentEvent": { params: SubagentEventNotification };
+  "session/resyncRequired": { params: SessionResyncRequiredNotification };
+  "turn/started": { params: TurnStartedNotification };
+  "turn/completed": { params: TurnCompletedNotification };
+  "turn/failed": { params: TurnFailedNotification };
+  "item/started": { params: ItemNotification };
+  "item/delta": { params: ItemDeltaNotification };
+  "item/updated": { params: ItemNotification };
+  "item/completed": { params: ItemNotification };
+  "item/invalidated": { params: ItemInvalidatedNotification };
+  "usage/updated": { params: UsageUpdatedNotification };
+  "approval/resolved": { params: ApprovalResolvedNotification };
+  "question/asked": { params: QuestionAskedNotification };
+  "config/changed": { params: ConfigChangedNotification };
+  "board/updated": { params: BoardUpdatedNotification };
+  "swarm/rosterChanged": { params: SwarmRosterChangedNotification };
   "server/features": { params: ServerFeaturesParams };
-  "thread/list/changed": { params: ThreadListChanged };
-  "thread/selected": { params: ThreadSnapshot };
-  "turn/started": { params: TurnStarted };
-  "turn/completed": { params: TurnCompleted };
-  "item/started": { params: ItemChanged };
-  "item/updated": { params: ItemChanged };
-  "item/delta": { params: ItemDelta };
-  "item/removed": { params: ItemRemoved };
-  "item/moved": { params: ItemMoved };
-  "state/changed": { params: StateChanged };
-  "approval/resolved": { params: ApprovalResolved };
   "interaction/requested": { params: InteractionRequestedNotification };
   "interaction/resolved": { params: InteractionResolvedNotification };
   "presentation/planDue": { params: PlanNoticeEntry };
   "presentation/planRan": { params: PlanRanParams };
   "androidUse/reveal": { params: Empty };
+  "bothy/domainChanged": { params: BothyDomainChanged };
   "voice/dismissed": { params: Empty };
 }
 

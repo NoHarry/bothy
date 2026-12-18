@@ -1,41 +1,20 @@
 package cc.noharry.agent.appserver.plans
 import android.content.Context
-import cc.noharry.agent.appserver.console.singleLine
-import cc.noharry.agent.appserver.mcp.McpResource
-import cc.noharry.agent.appserver.mcp.McpResourceCatalog
-import cc.noharry.agent.appserver.mcp.McpToolCatalogs
-import cc.noharry.agent.appserver.mcp.loadMcpServers
-import cc.noharry.agent.appserver.mcp.readMcpResourceAll
-import cc.noharry.agent.appserver.mcp.readMcpTool
 import cc.noharry.agent.appserver.protocol.Plan
 import cc.noharry.agent.appserver.protocol.PlanTrigger
 import cc.noharry.agent.appserver.protocol.WatchOp
 import cc.noharry.agent.appserver.protocol.nextDueMillis
-import cc.noharry.agent.appserver.runtime.Cues
-import cc.noharry.agent.appserver.runtime.modelText
-import cc.noharry.agent.appserver.tools.SchemaValidation
-import cc.noharry.agent.appserver.tools.isTransaction
-import cc.noharry.agent.appserver.tools.validateInputSchema
-import cc.noharry.agent.spi.ContextStability
+import cc.noharry.agent.session.ContextContribution
+import cc.noharry.agent.session.ContextContributionRequest
+import cc.noharry.agent.session.ContextContributor
 import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
-import cc.noharry.agent.spi.RuntimeContextBlock
-import cc.noharry.agent.spi.RuntimeContextContribution
-import cc.noharry.agent.spi.RuntimeContextDatum
-import cc.noharry.agent.spi.RuntimeContextDatumKind
-import cc.noharry.agent.spi.RuntimeContextProvider
-import cc.noharry.agent.spi.RuntimeContextRequest
-import cc.noharry.agent.spi.RuntimeContextScalar
+import cc.noharry.agent.spi.RuntimeEffectKind
 import cc.noharry.agent.spi.ToolCallContext
 import cc.noharry.agent.spi.ToolCallResult
 import cc.noharry.agent.spi.ToolCallTrace
-import cc.noharry.agent.spi.ToolCatalogCacheIdentity
 import cc.noharry.agent.spi.ToolDescriptor
-import cc.noharry.agent.spi.ToolPrefetchProvider
-import cc.noharry.agent.spi.ToolPrefetchRequest
-import cc.noharry.agent.spi.ToolPrefetchTrace
-import cc.noharry.agent.spi.mcp.McpClientProvider
-import java.security.MessageDigest
+import cc.noharry.agent.spi.ToolProvider
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.serialization.json.Json
@@ -52,83 +31,48 @@ import kotlinx.serialization.json.put
  */
 internal open class PlanHost(
     private val context: Context?,
+    private val mcpBridge: PlanMcpBridge = PlanMcpBridge.EMPTY,
     private val describe: (ToolDescriptor) -> ToolDescriptor = { it },
     private val running: () -> Boolean = { true },
 ) {
-    /** The tool as the model reads it, with the host's words. */
     open fun described(tool: ToolDescriptor): ToolDescriptor = describe(tool)
-
-    /** Whether plans run: off, the tool keeps nothing. */
     open fun running(): Boolean = running.invoke()
-
     open suspend fun <T> write(change: (PlanBook) -> T): T = PlanRunner.write(requireNotNull(context), change)
-
     open suspend fun plans(): List<Plan> = PlanRunner.loadPlans()
-
-    /** What the MCP servers loaded now offer to watch. */
-    open suspend fun resources(): List<McpResource> = McpResourceCatalog.resources(requireNotNull(context))
-
-    open suspend fun readings(server: String, uri: String): List<JsonObject>? = readMcpResourceAll(requireNotNull(context), server, uri)
-
-    /** One call of [server]'s read-only [tool] as a watch reads it. */
+    open suspend fun resources(): List<PlanMcpResource> = mcpBridge.resources()
+    open suspend fun readings(server: String, uri: String): List<JsonObject>? = mcpBridge.readings(server, uri)
     open suspend fun toolReading(server: String, tool: String, arguments: JsonObject): JsonObject? =
-        readMcpTool(requireNotNull(context), server, tool, arguments)
-
-    /** [server]'s tools as loaded now; none while it is switched off. */
-    open suspend fun tools(server: String): List<ToolDescriptor> {
-        val app = requireNotNull(context)
-        val config = loadMcpServers(app).firstOrNull { it.id == server && it.enabled } ?: return emptyList()
-        return McpToolCatalogs.tools(app, config)
-    }
-
+        mcpBridge.toolReading(server, tool, arguments)
+    open suspend fun tools(server: String): List<ToolDescriptor> = mcpBridge.tools(server)
     open fun policy(): AutomationPolicy = AutomationPolicy.load(requireNotNull(context))
-
-    /** The configured server [raw] names: its id, or the id as the runtime shows it in 「mcp__<server>__」. */
-    open fun serverId(raw: String): String {
-        val ids = loadMcpServers(requireNotNull(context)).map { it.id }
-        return ids.firstOrNull { it == raw } ?: ids.firstOrNull { it.replace(NON_NAME, "_") == raw } ?: raw
-    }
-
+    open fun serverId(raw: String): String = mcpBridge.serverId(raw)
     open fun now(): Long = System.currentTimeMillis()
-
     open fun zone(): ZoneId = PlanRunner.zone()
 }
 
-/**
- * `plan_manage`: the assistant makes, changes, pauses, resumes, deletes and lists plans (the plans section shows them).
- * The host turns the model's 「两小时后」「每个工作日 8 点」 into times ([resolvePlanWhen]) and says back what it
- * worked out, so the model never computes a date. Words about reminders and times ([PLAN_CUES]) offer it on the first
- * round.
- */
 @OptIn(ExperimentalAgentRuntimeApi::class)
-internal class PlanToolProvider(private val host: PlanHost) : McpClientProvider, ToolPrefetchProvider, ToolCatalogCacheIdentity {
-    constructor(context: Context) : this(PlanHost(context.applicationContext))
+internal class PlanToolProvider(private val host: PlanHost) : ToolProvider {
+    constructor(context: Context) : this(PlanHost(context.applicationContext ?: context))
 
-    override val serverId: String = PLAN_SERVER_ID
-    override val displayName: String get() = modelText("计划", "Plans")
-    override val catalogCacheIdentity: String get() = "app-server:$PLAN_SERVER_ID:v3:${modelText("zh", "en")}"
+    override val providerId: String = PLAN_SERVER_ID
     override val providerConcurrency: ProviderConcurrencyDeclaration = ProviderConcurrencyDeclaration.threadSafe()
-    override val remotePrefetchEnabled: Boolean get() = false
 
     override suspend fun listTools(): List<ToolDescriptor> = listOf(
         host.described(
             ToolDescriptor(
-                name = PLAN_TOOL, title = modelText("安排计划", "Plans"), description = modelText(PLAN_DESCRIPTION, PLAN_DESCRIPTION_EN),
+                name = PLAN_TOOL,
+                title = modelText("安排计划", "Plans"),
+                description = modelText(PLAN_DESCRIPTION, PLAN_DESCRIPTION_EN),
                 inputSchemaJson = planSchema(),
+                effectKind = RuntimeEffectKind.MUTATING.name,
             ),
         ),
     )
 
-    override fun localToolNames(request: ToolPrefetchRequest): List<String> =
-        if (PLAN_CUES.heardIn(request.input)) listOf(PLAN_TOOL) else emptyList()
-
-    override suspend fun prefetchTools(request: ToolPrefetchRequest, trace: ToolPrefetchTrace): List<String> = emptyList()
-
     override suspend fun callTool(toolName: String, argumentsJson: String, context: ToolCallContext): ToolCallResult {
         if (toolName != PLAN_TOOL) return failure("UNKNOWN_TOOL", "Unknown plan tool: $toolName", validation = false)
         if (!host.running()) return failure("PLANS_OFF", modelText("计划已经关了：这次什么也没做", "Plans are switched off: nothing was done"), validation = true)
-        val invalid = validateInputSchema(PLAN_SCHEMA, argumentsJson) as? SchemaValidation.Invalid
-        if (invalid != null) return failure(invalid.code, invalid.message, validation = false)
+        validateSimpleSchema(PLAN_SCHEMA, argumentsJson)?.let { return failure("INVALID_ARGUMENTS", it, validation = false) }
         val args = Json.parseToJsonElement(argumentsJson) as JsonObject
         val result = runCatching {
             when (args.text("action")) {
@@ -300,58 +244,33 @@ private fun JsonObject.text(name: String): String? = argText(name)
  * runtime's 32. The clock is the request's reference time, not the wall clock.
  */
 @OptIn(ExperimentalAgentRuntimeApi::class)
-internal class PlanContext(
-    private val plans: suspend () -> List<Plan>,
+internal class PlanContextContributor(
+    private val plans: suspend () -> List<Plan> = { if (PlanRunner.running) PlanRunner.loadPlans() else emptyList() },
     private val zone: () -> ZoneId = PlanRunner.zone,
-) : RuntimeContextProvider {
-    constructor(context: Context) : this({ PlanRunner.loadPlans() })
-
-    override val id: String = PLAN_SERVER_ID
-
-    override suspend fun provide(request: RuntimeContextRequest): RuntimeContextContribution {
-        val now = request.referenceTimeEpochMillis
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+) : ContextContributor {
+    override suspend fun contribute(request: ContextContributionRequest): ContextContribution {
+        val now = nowMillis()
         val date = Instant.ofEpochMilli(now).atZone(zone()).toLocalDate()
-        val today = RuntimeContextDatum("today", RuntimeContextDatumKind.FACT, modelText("日期", "date"), "today", RuntimeContextScalar.Text(todayText(date)))
         val going = plans().filter { it.end == null }
             .sortedWith(compareBy<Plan>({ !it.enabled }, { it.nextDueMillis(now, zone().utcOffsetAt(now)) ?: Long.MAX_VALUE }))
             .take(MAX_PLAN_FACTS - 1)
-        val data = going.map { plan ->
-            val parts = listOfNotNull(
-                plan.title, plan.trigger.describe(now, zone()), planStatus(plan), plan.instruction?.let { modelText("办：$it", "do: $it") },
-                plan.actions.takeIf { it.isNotEmpty() }?.joinToString(modelText("、", ", "), prefix = modelText("做：", "run: ")) { it.label },
-            )
-            RuntimeContextDatum(
-                plan.id, RuntimeContextDatumKind.FACT, modelText("计划", "plan"), "plan",
-                RuntimeContextScalar.Text(singleLine(parts.joinToString(modelText("｜", " | "))).take(PLAN_FACT_CHARS)),
-            )
+        val lines = buildList {
+            add(modelText("日期：${todayText(date)}", "Date: ${todayText(date)}"))
+            going.forEach { plan ->
+                val parts = listOfNotNull(
+                    plan.title, plan.trigger.describe(now, zone()), planStatus(plan),
+                    plan.instruction?.let { modelText("办：$it", "do: $it") },
+                    plan.actions.takeIf { it.isNotEmpty() }?.joinToString(modelText("、", ", "), prefix = modelText("做：", "run: ")) { it.label },
+                )
+                add("- [${plan.id}] ${singleLine(parts.joinToString(modelText("｜", " | "))).take(PLAN_FACT_CHARS)}")
+            }
         }
-        val blocks = listOfNotNull(
-            RuntimeContextBlock("plans.today", ContextStability.STABLE, listOf(today), digest(date.toString())),
-            data.takeIf { it.isNotEmpty() }?.let { RuntimeContextBlock("plans.list", ContextStability.STABLE, it, digest(it.joinToString { d -> d.id + d.value })) },
-        )
-        return RuntimeContextContribution(id, blocks, fingerprint = digest(blocks.joinToString { it.payloadDigest }))
+        return ContextContribution(namespace = PLAN_SERVER_ID, systemBlocks = listOf(lines.joinToString("\n")))
     }
 }
 
 private fun noPlan(id: String) = IllegalArgumentException(modelText("没有这个计划（$id）", "No plan $id"))
-
-private fun digest(text: String): String =
-    MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(DIGEST_CHARS)
-
-/** Words that ask for a reminder, a timed task or a watch on the device. */
-internal val PLAN_CUES = Cues(
-    chinese = listOf(
-        "提醒", "闹钟", "定时", "计划", "每天", "每周", "工作日", "周末", "分钟后", "小时后", "点叫", "叫醒", "明早", "明天早上",
-        "到时候", "超过", "低于", "降价", "最低价", "便宜到", "时候自动", "时候帮我", "时候提醒", "时候把", "时候就", "每次",
-        "自动化",
-    ),
-    english = listOf(
-        "remind", "reminder", "reminders", "alarm", "alarms", "schedule", "scheduled", "every day", "every week", "daily",
-        "weekly", "weekday", "weekdays", "weekend", "weekends",
-        "minutes from now", "hours from now", "in an hour", "wake me", "tomorrow morning", "when the price", "drops below",
-        "goes above", "goes below", "automatically", "every time", "each time",
-    ),
-)
 
 private fun todayText(date: java.time.LocalDate): String =
     modelText("$date ${PLAN_WEEKDAYS[date.dayOfWeek.value - 1]}", "$date ${date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)}")

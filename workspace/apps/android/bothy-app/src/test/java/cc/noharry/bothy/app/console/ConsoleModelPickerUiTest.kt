@@ -12,7 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import cc.noharry.agent.appserver.protocol.ModelSelectParams
 import cc.noharry.agent.appserver.protocol.SettingsRequests
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.model.FakeModelServer
 import cc.noharry.bothy.app.model.RecordedActions
 import cc.noharry.bothy.app.phone.PhoneComposer
@@ -37,7 +37,7 @@ class ConsoleModelPickerUiTest {
     @Config(qualifiers = "w390dp-h844dp-port")
     @Test fun phoneChoosesTheSameNameFromAnotherProviderAndCloses() {
         compose.setContent {
-            PhoneTheme { PhoneComposer("", {}, {}, ServerState(configEditor = editor), actions) }
+            PhoneTheme { PhoneComposer("", {}, {}, BothyState(configEditor = editor), actions) }
         }
         chooseOtherProfile()
     }

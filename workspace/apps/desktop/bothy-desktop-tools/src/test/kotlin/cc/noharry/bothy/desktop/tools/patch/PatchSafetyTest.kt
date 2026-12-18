@@ -21,7 +21,9 @@ class PatchSafetyTest {
                 "file ", "CON", "prn.md", "AUX", "nul.txt", "com9.a", "Lpt1", "COM¹.txt", "LPT²", "com³", "CONIN$", "CONOUT$", "conout$.txt", "/etc", "a/../f")) {
             assertThrows(IllegalArgumentException::class.java) { patch("*** Add File: $path\n+x") }
         }
-        assertTrue(guard.supportsSecureDirectoryStream())
+        if (com.sun.jna.Platform.isLinux()) {
+            assertTrue(guard.supportsSecureDirectoryStream())
+        }
         Files.move(root, root.resolveSibling("old"))
         assertThrows(IOException::class.java) { guard.verifyRootUnchanged() }
         Files.createDirectory(root)

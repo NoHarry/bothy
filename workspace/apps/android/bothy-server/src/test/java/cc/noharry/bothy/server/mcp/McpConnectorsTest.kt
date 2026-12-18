@@ -1,10 +1,7 @@
 package cc.noharry.bothy.server.mcp
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import cc.noharry.agent.appserver.mcp.McpSecrets
-import cc.noharry.agent.appserver.mcp.loadMcpServers
 import cc.noharry.agent.appserver.protocol.McpServerDraft
-import cc.noharry.agent.appserver.server.AppServerTesting
 import cc.noharry.agent.spi.ToolDescriptor
 import cc.noharry.agent.mcp.McpToolsListing
 import cc.noharry.bothy.protocol.ConnectorStatus
@@ -36,7 +33,7 @@ class McpConnectorsTest {
 
     @After
     fun tearDown() {
-        DEBUG_MCP_CONNECTORS.forEach { connector -> connector.mcp?.let { AppServerTesting.deleteMcpServer(context, it.serverId) } }
+        DEBUG_MCP_CONNECTORS.forEach { connector -> connector.mcp?.let { deleteMcpServer(context, it.serverId) } }
         context.getSharedPreferences("debug_connectors", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
@@ -54,14 +51,14 @@ class McpConnectorsTest {
         override fun find(context: Context, id: String) = loadMcpServers(context).firstOrNull { it.id == id }
 
         override suspend fun save(context: Context, draft: McpServerDraft): String? =
-            AppServerTesting.saveMcpServer(context, draft).exceptionOrNull()?.message
+            saveMcpServer(context, draft)
 
         override suspend fun delete(context: Context, id: String) {
-            AppServerTesting.deleteMcpServer(context, id)
+            deleteMcpServer(context, id)
         }
 
         override suspend fun setEnabled(context: Context, id: String, enabled: Boolean) {
-            AppServerTesting.switchMcpProvider(context, id, enabled)
+            setMcpServerEnabled(context, id, enabled)
         }
     }
 
@@ -130,7 +127,7 @@ class McpConnectorsTest {
         assertEquals("https://mcp.didichuxing.com/mcp-servers-sandbox", probed.single().url)
         assertTrue(controller.usesSandbox(didi))
 
-        AppServerTesting.switchMcpProvider(context, "didi", false)
+        setMcpServerEnabled(context, "didi", false)
         assertEquals(ConnectorStatus.Paused, controller.status(didi))
         assertEquals(ConnectorStatus.Connected(verified = true), controller.resumeApp(didi))
 

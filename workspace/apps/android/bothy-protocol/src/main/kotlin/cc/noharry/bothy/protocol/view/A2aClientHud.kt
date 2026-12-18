@@ -19,7 +19,7 @@ import java.net.URI
 fun A2aClientState.overlayHud(
     nowEpochMillis: Long = System.currentTimeMillis(),
     texts: A2aHudTexts? = null,
-    /** Latest offers by session ([cc.noharry.agent.appserver.protocol.client.ServerState.offers]). */
+    /** Latest offers by session ([cc.noharry.bothy.protocol.BothyState.offers]). */
     offers: Map<String, Offer> = emptyMap(),
     /** Pictures drawn for A2A tasks, by task ID. */
     pictures: Map<String, GeneratedPicture> = emptyMap(),

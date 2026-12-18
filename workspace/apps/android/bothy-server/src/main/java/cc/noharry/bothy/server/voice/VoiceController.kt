@@ -1,29 +1,28 @@
 package cc.noharry.bothy.server.voice
-import cc.noharry.agent.appserver.protocol.isTurnStart
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.isTurnStart
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import cc.noharry.agent.appserver.FoundException
 import cc.noharry.agent.appserver.a2a.A2aClientConsole
-import cc.noharry.agent.appserver.finding
 import cc.noharry.agent.appserver.protocol.A2aClientItem
 import cc.noharry.agent.appserver.protocol.A2aClientState
 import cc.noharry.agent.appserver.protocol.A2aInputSource
-import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.ModelUsage
-import cc.noharry.agent.appserver.protocol.TranscriptRole
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.text
-import cc.noharry.agent.appserver.session.SessionSettings
-import cc.noharry.agent.appserver.session.UiState
 import cc.noharry.bothy.protocol.BothyFindingCode
 import cc.noharry.bothy.protocol.VoiceEngine
 import cc.noharry.bothy.protocol.view.OverlayHud
 import cc.noharry.bothy.protocol.view.overlayHud
+import cc.noharry.bothy.server.server.FoundException
+import cc.noharry.bothy.server.server.finding
 import cc.noharry.bothy.server.voice.realtime.RealtimeConfig
 import cc.noharry.bothy.server.voice.realtime.RealtimeVoice
 import cc.noharry.bothy.server.voice.realtime.dismisses
@@ -318,8 +317,7 @@ internal object VoiceController {
     /** Before the session seeds the previous exchange: a wake after a long quiet starts with a clean conversation. */
     private fun startFreshAfterQuiet(appContext: Context) {
         if (ServerLink.turns.newConversationIfQuiet()) {
-            val policy = SessionSettings.policy.value
-            VoiceLog.i(TAG, if (policy.everyWake) "wake: new session (every wake)" else "wake after ${policy.idleMinutes} min without a turn: new session")
+            VoiceLog.i(TAG, "wake after quiet: new session")
         }
     }
 
@@ -712,7 +710,7 @@ internal fun voiceAppendInput(text: String, ack: String? = null): String =
     }
 
 /** The latest logical turn's request plus user additions, then its last reply; true marks the user's words. */
-internal fun UiState.lastLocalExchange(): List<Pair<Boolean, String>> {
+internal fun BothyState.lastLocalExchange(): List<Pair<Boolean, String>> {
     val header = items.indexOfLast { it.isTurnStart }.takeIf { it >= 0 } ?: return emptyList()
     val request = items.drop(header).filterIsInstance<ConversationItem.TurnHeader>().joinToString("\n") { it.fullText }
     val reply = items.drop(header + 1).filterIsInstance<ConversationItem.MessageItem>()
@@ -730,7 +728,7 @@ private fun A2aClientState.lastExchange(): List<Pair<Boolean, String>> =
         }
     }.takeLast(SEEDED_MESSAGES)
 
-private fun UiState.lastAssistantText(): String? =
+private fun BothyState.lastAssistantText(): String? =
     items.lastOrNull { it is ConversationItem.MessageItem && it.role == TranscriptRole.ASSISTANT }
         ?.let { (it as ConversationItem.MessageItem).content }
 
