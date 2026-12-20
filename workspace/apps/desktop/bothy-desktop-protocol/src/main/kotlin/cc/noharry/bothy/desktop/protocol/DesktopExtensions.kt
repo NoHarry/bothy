@@ -24,6 +24,18 @@ object DesktopExtensionMethods {
         RequestMethod("worktree/integrate", WorktreeIntegrateParams.serializer(), WorktreeIntegrateResult.serializer())
     val WORKTREE_DISCARD: RequestMethod<WorktreeDiscardParams, WorktreeDiscardResult> =
         RequestMethod("worktree/discard", WorktreeDiscardParams.serializer(), WorktreeDiscardResult.serializer())
+    val PROVIDERS_LIST: RequestMethod<Empty, DesktopProvidersListResult> =
+        RequestMethod("desktop/providers/list", Empty.serializer(), DesktopProvidersListResult.serializer())
+    val PROVIDER_DELETE: RequestMethod<DesktopProviderDeleteParams, DesktopProviderDeleteResult> =
+        RequestMethod("desktop/providers/delete", DesktopProviderDeleteParams.serializer(), DesktopProviderDeleteResult.serializer())
+    val PROCESSES_LIST: RequestMethod<DesktopProcessesListParams, DesktopProcessesListResult> =
+        RequestMethod("desktop/processes/list", DesktopProcessesListParams.serializer(), DesktopProcessesListResult.serializer())
+    val PROCESS_KILL: RequestMethod<DesktopProcessKillParams, DesktopProcessKillResult> =
+        RequestMethod("desktop/processes/kill", DesktopProcessKillParams.serializer(), DesktopProcessKillResult.serializer())
+    val SESSION_COMPACT: RequestMethod<DesktopSessionCompactParams, DesktopSessionCompactResult> =
+        RequestMethod("desktop/session/compact", DesktopSessionCompactParams.serializer(), DesktopSessionCompactResult.serializer())
+    val SKILLS_LIST: RequestMethod<DesktopSkillsListParams, DesktopSkillsListResult> =
+        RequestMethod("desktop/skills/list", DesktopSkillsListParams.serializer(), DesktopSkillsListResult.serializer())
 }
 
 @Serializable
@@ -67,6 +79,8 @@ data class WorkspaceStatusResult(
     val runtimeVersion: String,
     val mcpServerIds: List<String> = emptyList(),
     val reasoningEffort: String? = null,
+    val contextWindowTokens: Long? = null,
+    val planMode: Boolean = false,
 )
 
 @Serializable
@@ -109,6 +123,103 @@ data class WorktreeDiscardResult(
     val requiresConfirmation: Boolean = false, val message: String = "",
 )
 
+@Serializable
+data class DesktopProviderItemDto(
+    val id: String,
+    val label: String = "",
+    val wire: String = "",
+    val baseUrl: String = "",
+    val model: String = "",
+    val models: List<String> = emptyList(),
+    val hasApiKey: Boolean = false,
+    val active: Boolean = false,
+)
+
+@Serializable
+data class DesktopProvidersListResult(
+    val activeProviderId: String = "",
+    val providers: List<DesktopProviderItemDto> = emptyList(),
+)
+
+@Serializable
+data class DesktopProviderDeleteParams(val providerId: String)
+
+@Serializable
+data class DesktopProviderDeleteResult(
+    val deleted: Boolean,
+    val activeProviderId: String? = null,
+)
+
+@Serializable
+data class DesktopProcessesListParams(
+    val sessionId: String? = null,
+    val includeExited: Boolean = true,
+)
+
+@Serializable
+data class DesktopProcessItemDto(
+    val processId: String,
+    val ownerSessionId: String = "",
+    val command: String,
+    val cwd: String = "",
+    val status: String,
+    val exitCode: Int? = null,
+    val elapsedMs: Long = 0L,
+)
+
+@Serializable
+data class DesktopProcessesListResult(
+    val processes: List<DesktopProcessItemDto> = emptyList(),
+)
+
+@Serializable
+data class DesktopProcessKillParams(
+    val processId: String,
+    val sessionId: String? = null,
+)
+
+@Serializable
+data class DesktopProcessKillResult(
+    val ok: Boolean,
+    val processId: String,
+    val status: String = "",
+    val exitCode: Int? = null,
+    val terminationVerified: Boolean = false,
+    val message: String = "",
+)
+
+@Serializable
+data class DesktopSessionCompactParams(
+    val sessionId: String,
+    val instructions: String? = null,
+)
+
+@Serializable
+data class DesktopSessionCompactResult(
+    val ok: Boolean,
+    val sessionId: String,
+    val compacted: Boolean = false,
+    val message: String = "",
+)
+
+@Serializable
+data class DesktopSkillsListParams(
+    val refresh: Boolean = false,
+)
+
+@Serializable
+data class DesktopSkillItemDto(
+    val name: String,
+    val description: String,
+    val scope: String,
+    val path: String,
+)
+
+@Serializable
+data class DesktopSkillsListResult(
+    val skills: List<DesktopSkillItemDto> = emptyList(),
+)
+
 data class DesktopMcpHttpConfig(
     val id: String, val url: String, val headers: Map<String, String> = emptyMap(),
     val transport: String? = null, val required: Boolean = false, val trustedAutoApprove: Boolean = false,
@@ -130,6 +241,7 @@ data class DesktopConfigOverrides(
     val mcpStdioServers: List<DesktopMcpStdioConfig> = emptyList(),
     val configFile: Path? = null, val reasoningEffort: String? = null,
     val headless: Boolean = false, val sandboxMode: String? = null,
+    val planMode: Boolean? = null,
 ) {
     override fun toString(): String = "DesktopConfigOverrides([REDACTED])"
 }
@@ -155,3 +267,32 @@ suspend fun AppClient.integrateWorktree(workspaceId: String, confirm: Boolean = 
 
 suspend fun AppClient.discardWorktree(workspaceId: String, confirm: Boolean = false): WorktreeDiscardResult =
     request(DesktopExtensionMethods.WORKTREE_DISCARD, WorktreeDiscardParams(workspaceId, confirm))
+
+suspend fun AppClient.listDesktopProviders(): DesktopProvidersListResult =
+    request(DesktopExtensionMethods.PROVIDERS_LIST, Empty)
+
+suspend fun AppClient.deleteDesktopProvider(providerId: String): DesktopProviderDeleteResult =
+    request(DesktopExtensionMethods.PROVIDER_DELETE, DesktopProviderDeleteParams(providerId))
+
+suspend fun AppClient.listDesktopProcesses(
+    sessionId: String? = null,
+    includeExited: Boolean = true,
+): DesktopProcessesListResult =
+    request(DesktopExtensionMethods.PROCESSES_LIST, DesktopProcessesListParams(sessionId, includeExited))
+
+suspend fun AppClient.killDesktopProcess(
+    processId: String,
+    sessionId: String? = null,
+): DesktopProcessKillResult =
+    request(DesktopExtensionMethods.PROCESS_KILL, DesktopProcessKillParams(processId, sessionId))
+
+suspend fun AppClient.compactDesktopSession(
+    sessionId: String,
+    instructions: String? = null,
+): DesktopSessionCompactResult =
+    request(DesktopExtensionMethods.SESSION_COMPACT, DesktopSessionCompactParams(sessionId, instructions))
+
+suspend fun AppClient.listDesktopSkills(
+    refresh: Boolean = false,
+): DesktopSkillsListResult =
+    request(DesktopExtensionMethods.SKILLS_LIST, DesktopSkillsListParams(refresh))

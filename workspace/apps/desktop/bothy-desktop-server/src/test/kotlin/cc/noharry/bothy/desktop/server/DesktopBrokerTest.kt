@@ -161,4 +161,34 @@ class DesktopBrokerTest {
             }
         } finally { scope.cancel() }
     }
+
+    @Test(timeout = 30000)
+    fun staleBrokerWithDifferentBuildFingerprintIsAutomaticallyReplaced() = runBlocking {
+        val home = temp.newFolder("bothy-stale-home").toPath()
+        val ws = temp.newFolder("stale-ws").toPath()
+        Files.writeString(home.resolve("config.json"), """{"model":"mock/default","approvalMode":"APPROVE_ALL"}""", StandardCharsets.UTF_8)
+        val env = mapOf("BOTHY_HOME" to home.toString())
+        val overrides = DesktopConfigOverrides(workspaceDir = ws)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val firstPid: Long
+            val metaFile = DesktopBrokerLauncher.connectOrStart(overrides, scope, envLookup = env::get, idleTimeoutSeconds = 10L).use { l1 ->
+                assertEquals("broker", l1.label)
+                val meta = Files.list(home.resolve("run")).use { st -> st.filter { it.fileName.toString().endsWith(".meta") }.findFirst().orElseThrow() }
+                val parsed = checkNotNull(DesktopBrokerLauncher.parseBrokerMeta(meta))
+                assertEquals(DesktopBrokerLauncher.currentBuildFingerprint(), parsed.second)
+                firstPid = parsed.first
+                meta
+            }
+            // Simulate an on-disk rebuild/upgrade where the running broker has an older build fingerprint.
+            Files.writeString(metaFile, "pid=$firstPid\nbuild=stale-old-build\n", StandardCharsets.UTF_8)
+            DesktopBrokerLauncher.connectOrStart(overrides, scope, envLookup = env::get, idleTimeoutSeconds = 3L).use { l2 ->
+                assertEquals("broker", l2.label)
+                val replaced = checkNotNull(DesktopBrokerLauncher.parseBrokerMeta(metaFile))
+                assertTrue("Stale broker PID $firstPid must be replaced with a fresh broker", replaced.first != firstPid)
+                assertEquals(DesktopBrokerLauncher.currentBuildFingerprint(), replaced.second)
+                assertFalse("Old stale broker PID $firstPid must have exited", ProcessHandle.of(firstPid).map { it.isAlive }.orElse(false))
+            }
+        } finally { scope.cancel() }
+    }
 }

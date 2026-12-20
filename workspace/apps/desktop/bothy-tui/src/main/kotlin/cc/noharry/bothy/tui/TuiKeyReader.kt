@@ -7,6 +7,7 @@ internal sealed interface TuiKeyEvent {
     data class CharInput(val ch: Char) : TuiKeyEvent
     data class Paste(val text: String) : TuiKeyEvent
     data object Enter : TuiKeyEvent
+    data object NewLine : TuiKeyEvent
     data object Tab : TuiKeyEvent
     data object Backspace : TuiKeyEvent
     data object Delete : TuiKeyEvent
@@ -27,9 +28,13 @@ internal sealed interface TuiKeyEvent {
     data object CtrlA : TuiKeyEvent
     data object CtrlE : TuiKeyEvent
     data object CtrlN : TuiKeyEvent
+    data object CtrlO : TuiKeyEvent
     data object CtrlP : TuiKeyEvent
     data class MouseWheelUp(val lines: Int = 3) : TuiKeyEvent
     data class MouseWheelDown(val lines: Int = 3) : TuiKeyEvent
+    data class MouseLeftPress(val col: Int, val row: Int) : TuiKeyEvent
+    data class MouseLeftDrag(val col: Int, val row: Int) : TuiKeyEvent
+    data class MouseLeftRelease(val col: Int, val row: Int) : TuiKeyEvent
     data object Ignored : TuiKeyEvent
     data object Timeout : TuiKeyEvent
     data object Eof : TuiKeyEvent
@@ -47,7 +52,8 @@ internal object TuiKeyReader {
         if (ch == NonBlockingReader.READ_EXPIRED) return TuiKeyEvent.Timeout
         if (ch == NonBlockingReader.EOF || ch < 0) return TuiKeyEvent.Eof
         return when (ch) {
-            13, 10 -> TuiKeyEvent.Enter
+            13 -> TuiKeyEvent.Enter
+            10 -> TuiKeyEvent.NewLine
             9 -> TuiKeyEvent.Tab
             127, 8 -> TuiKeyEvent.Backspace
             3 -> TuiKeyEvent.CtrlC
@@ -56,6 +62,7 @@ internal object TuiKeyReader {
             5 -> TuiKeyEvent.CtrlE
             12 -> TuiKeyEvent.CtrlL
             14 -> TuiKeyEvent.CtrlN
+            15 -> TuiKeyEvent.CtrlO
             16 -> TuiKeyEvent.CtrlP
             21 -> TuiKeyEvent.CtrlU
             23 -> TuiKeyEvent.CtrlW
@@ -67,19 +74,23 @@ internal object TuiKeyReader {
     private fun readEscapeSequence(reader: NonBlockingReader): TuiKeyEvent {
         val second = reader.read(ESC_TIMEOUT_MS)
         if (second == NonBlockingReader.READ_EXPIRED || second < 0) return TuiKeyEvent.Escape
-        if (second == 'O'.code) {
-            return when (reader.read(ESC_TIMEOUT_MS)) {
-                'A'.code -> TuiKeyEvent.Up
-                'B'.code -> TuiKeyEvent.Down
-                'C'.code -> TuiKeyEvent.Right
-                'D'.code -> TuiKeyEvent.Left
-                'H'.code -> TuiKeyEvent.Home
-                'F'.code -> TuiKeyEvent.End
-                else -> TuiKeyEvent.Ignored
-            }
-        }
+        if (second == 13 || second == 10) return TuiKeyEvent.NewLine
+        if (second == 'O'.code) return readSs3Sequence(reader)
         if (second != '['.code) return TuiKeyEvent.Ignored
+        return readCsiSequence(reader)
+    }
 
+    private fun readSs3Sequence(reader: NonBlockingReader): TuiKeyEvent = when (reader.read(ESC_TIMEOUT_MS)) {
+        'A'.code -> TuiKeyEvent.Up
+        'B'.code -> TuiKeyEvent.Down
+        'C'.code -> TuiKeyEvent.Right
+        'D'.code -> TuiKeyEvent.Left
+        'H'.code -> TuiKeyEvent.Home
+        'F'.code -> TuiKeyEvent.End
+        else -> TuiKeyEvent.Ignored
+    }
+
+    private fun readCsiSequence(reader: NonBlockingReader): TuiKeyEvent {
         val params = StringBuilder()
         var finalByte = -1
         for (i in 0 until 24) {
@@ -93,51 +104,75 @@ internal object TuiKeyReader {
         }
         if (finalByte < 0) return TuiKeyEvent.Ignored
         val p = params.toString()
+        if (p.startsWith("<")) return decodeSgrMouse(p, finalByte)
+        if (finalByte == 'M'.code && p.isEmpty()) return decodeX10Mouse(reader)
+        if (finalByte == '~'.code && p == "200") return readBracketedPaste(reader)
+        return decodeCsiKey(p, finalByte)
+    }
 
-        // SGR Mouse sequence: ESC [ < btn ; x ; y M/m
-        if (p.startsWith("<")) {
-            val btn = p.removePrefix("<").substringBefore(';').toIntOrNull()
-            return when (btn?.and(0x43)) {
-                64 -> TuiKeyEvent.MouseWheelUp(3)
-                65 -> TuiKeyEvent.MouseWheelDown(3)
-                else -> TuiKeyEvent.Ignored
-            }
+    private fun decodeCsiKey(p: String, finalByte: Int): TuiKeyEvent = when (finalByte) {
+        'A'.code -> if (p.endsWith(";3") || p.endsWith(";5")) TuiKeyEvent.MouseWheelUp(1) else TuiKeyEvent.Up
+        'B'.code -> if (p.endsWith(";3") || p.endsWith(";5")) TuiKeyEvent.MouseWheelDown(1) else TuiKeyEvent.Down
+        'C'.code -> TuiKeyEvent.Right
+        'D'.code -> TuiKeyEvent.Left
+        'H'.code -> TuiKeyEvent.Home
+        'F'.code -> TuiKeyEvent.End
+        'u'.code -> decodeCsiUKey(p)
+        '~'.code -> decodeTildeKey(p)
+        else -> TuiKeyEvent.Ignored
+    }
+
+    private fun decodeCsiUKey(p: String): TuiKeyEvent = when {
+        p == "13" -> TuiKeyEvent.Enter
+        p.startsWith("13;") -> TuiKeyEvent.NewLine
+        else -> TuiKeyEvent.Ignored
+    }
+
+    private fun decodeTildeKey(p: String): TuiKeyEvent {
+        if ((p.startsWith("27;") && p.endsWith(";13")) || p.startsWith("13;")) return TuiKeyEvent.NewLine
+        return when (p.substringBefore(';')) {
+            "1", "7" -> TuiKeyEvent.Home
+            "3" -> TuiKeyEvent.Delete
+            "4", "8" -> TuiKeyEvent.End
+            "5" -> TuiKeyEvent.PageUp
+            "6" -> TuiKeyEvent.PageDown
+            else -> TuiKeyEvent.Ignored
         }
+    }
 
-        // X10 / JLine NativeWinSysTerminal mouse sequence: ESC [ M <cb> <cx> <cy>
-        if (finalByte == 'M'.code && p.isEmpty()) {
-            val cb = reader.read(ESC_TIMEOUT_MS)
-            val cx = reader.read(ESC_TIMEOUT_MS)
-            val cy = reader.read(ESC_TIMEOUT_MS)
-            if (cb < 32 || cx < 0 || cy < 0) return TuiKeyEvent.Ignored
-            val btn = (cb - 32) and 0x43
-            return when (btn) {
-                64 -> TuiKeyEvent.MouseWheelUp(3)
-                65 -> TuiKeyEvent.MouseWheelDown(3)
-                else -> TuiKeyEvent.Ignored
-            }
+    private fun decodeSgrMouse(p: String, finalByte: Int): TuiKeyEvent {
+        val parts = p.removePrefix("<").split(';')
+        val btn = parts.getOrNull(0)?.toIntOrNull() ?: return TuiKeyEvent.Ignored
+        val col = (parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceAtLeast(1)
+        val row = (parts.getOrNull(2)?.toIntOrNull() ?: 1).coerceAtLeast(1)
+        val base = btn and 0x43
+        val isMotion = (btn and 32) != 0
+        return when {
+            base == 64 -> TuiKeyEvent.MouseWheelUp(3)
+            base == 65 -> TuiKeyEvent.MouseWheelDown(3)
+            base == 0 && finalByte == 'm'.code -> TuiKeyEvent.MouseLeftRelease(col, row)
+            base == 0 && isMotion -> TuiKeyEvent.MouseLeftDrag(col, row)
+            base == 0 && finalByte == 'M'.code -> TuiKeyEvent.MouseLeftPress(col, row)
+            else -> TuiKeyEvent.Ignored
         }
+    }
 
-        // Bracketed paste start: ESC [ 200 ~
-        if (finalByte == '~'.code && p == "200") {
-            return readBracketedPaste(reader)
-        }
-
-        return when (finalByte) {
-            'A'.code -> if (p.endsWith(";3") || p.endsWith(";5")) TuiKeyEvent.MouseWheelUp(1) else TuiKeyEvent.Up
-            'B'.code -> if (p.endsWith(";3") || p.endsWith(";5")) TuiKeyEvent.MouseWheelDown(1) else TuiKeyEvent.Down
-            'C'.code -> TuiKeyEvent.Right
-            'D'.code -> TuiKeyEvent.Left
-            'H'.code -> TuiKeyEvent.Home
-            'F'.code -> TuiKeyEvent.End
-            '~'.code -> when (p.substringBefore(';')) {
-                "1", "7" -> TuiKeyEvent.Home
-                "3" -> TuiKeyEvent.Delete
-                "4", "8" -> TuiKeyEvent.End
-                "5" -> TuiKeyEvent.PageUp
-                "6" -> TuiKeyEvent.PageDown
-                else -> TuiKeyEvent.Ignored
-            }
+    private fun decodeX10Mouse(reader: NonBlockingReader): TuiKeyEvent {
+        val cb = reader.read(ESC_TIMEOUT_MS)
+        val cx = reader.read(ESC_TIMEOUT_MS)
+        val cy = reader.read(ESC_TIMEOUT_MS)
+        if (cb < 32 || cx < 0 || cy < 0) return TuiKeyEvent.Ignored
+        val raw = cb - 32
+        val col = (cx - 32).coerceAtLeast(1)
+        val row = (cy - 32).coerceAtLeast(1)
+        val base = raw and 0x43
+        val isMotion = (raw and 32) != 0
+        return when {
+            base == 64 -> TuiKeyEvent.MouseWheelUp(3)
+            base == 65 -> TuiKeyEvent.MouseWheelDown(3)
+            base == 3 -> TuiKeyEvent.MouseLeftRelease(col, row)
+            base == 0 && isMotion -> TuiKeyEvent.MouseLeftDrag(col, row)
+            base == 0 -> TuiKeyEvent.MouseLeftPress(col, row)
             else -> TuiKeyEvent.Ignored
         }
     }

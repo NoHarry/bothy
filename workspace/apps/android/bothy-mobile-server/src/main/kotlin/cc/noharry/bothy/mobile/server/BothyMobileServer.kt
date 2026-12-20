@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import cc.noharry.agent.androiduse.AndroidUseAccessibility
+import cc.noharry.agent.androiduse.appserver.loadAndroidUseEnabled
 import cc.noharry.agent.appserver.AndroidAppServerHost
 import cc.noharry.agent.appserver.protocol.transport.MessageChannel
 import cc.noharry.agent.device.DeviceMediaListenerService
@@ -19,8 +20,8 @@ import kotlinx.coroutines.runBlocking
 /**
  * Process-level facade for the standalone Bothy Mobile app server (KMP 1.0 `AndroidAppServerHost`).
  *
- * The Flutter Android host imports only this package and talks to the runtime exclusively
- * through the JSON-RPC [MessageChannel] returned by [connect].
+ * The Compose Multiplatform Android host (`:bothy-mobile-android`) imports only this package and talks
+ * to the runtime exclusively through the JSON-RPC [MessageChannel] returned by [connect].
  */
 object BothyMobileServer {
     private const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
@@ -65,7 +66,7 @@ object BothyMobileServer {
         activeHost?.resumeFromBackground()
     }
 
-    /** Reads current accessibility, notification-listener, calendar, and notification permission states. */
+    /** Reads current accessibility, Android Use switch, notification-listener, and permission states. */
     fun deviceCapabilityStatus(context: Context): MobileDeviceStatus = MobileDeviceStatus(
         accessibilityEnabled = AndroidUseAccessibility.isEnabled(context),
         accessibilityConnected = AndroidUseAccessibility.isConnected(),
@@ -73,6 +74,7 @@ object BothyMobileServer {
         calendarPermissionGranted = hasCalendarPermissions(context),
         notificationPermissionGranted = hasNotificationPermission(context),
         androidApiLevel = Build.VERSION.SDK_INT,
+        androidUseEnabled = loadAndroidUseEnabled(context),
     )
 
     /** Returns an [Intent] opening Android Accessibility settings so the user can enable Android Use. */

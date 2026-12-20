@@ -104,9 +104,9 @@ data class DesktopProcessPolicy(
     val defaultYieldMillis: Long = 45_000L,
     val maxYieldMillis: Long = 120_000L,
     val defaultTimeoutMillis: Long = 120_000L,
-    val maxTimeoutMillis: Long = 600_000L,
-    val maxConcurrentSessions: Int = 8,
-    val maxRetainedExitedSessions: Int = 32,
+    val maxTimeoutMillis: Long = 3_600_000L,
+    val maxConcurrentSessions: Int = 16,
+    val maxRetainedExitedSessions: Int = 64,
     val allowedParentEnvKeys: Set<String> = emptySet(),
     val baseExtraEnv: Map<String, String> = emptyMap(),
     val sandboxMode: SandboxMode = SandboxMode.AUTO,
@@ -161,6 +161,7 @@ data class ProcessSummary(
     val status: String,
     val exitCode: Int?,
     val elapsedMs: Long,
+    val ownerSessionId: String = "",
 )
 
 /**
@@ -278,9 +279,48 @@ class DesktopProcessManager(
         ownerSessionId: String,
         sessionId: String,
         cursor: String? = null,
+    ): ProcessSnapshot = killResolved(requireOwnedSession(ownerSessionId, sessionId), cursor)
+
+    /** Lists managed processes across all conversations (or one [ownerSessionId]) for `/tasks` UI & host RPCs. */
+    fun listAllSessions(
+        ownerSessionId: String? = null,
+        includeExited: Boolean = true,
+    ): List<ProcessSummary> = sessions.values
+        .asSequence()
+        .filter { ownerSessionId == null || it.ownerSessionId == ownerSessionId }
+        .filter { includeExited || it.active() }
+        .sortedBy { it.sequence }
+        .map { s ->
+            ProcessSummary(
+                sessionId = s.id, command = s.command, cwd = s.cwdDisplay,
+                status = s.currentStatus(), exitCode = s.exitCodeOrNull(),
+                elapsedMs = s.elapsedMs(), ownerSessionId = s.ownerSessionId,
+            )
+        }
+        .toList()
+
+    /** Terminates [processId] (optionally scoped to [ownerSessionId]) for `/tasks kill` host RPCs. */
+    suspend fun killAny(
+        processId: String,
+        ownerSessionId: String? = null,
+        cursor: String? = null,
     ): ProcessSnapshot {
-        val session = requireOwnedSession(ownerSessionId, sessionId)
-        // Validate cursor BEFORE terminating the process so invalid cursors never hide a completed kill.
+        val session = if (ownerSessionId != null) {
+            requireOwnedSession(ownerSessionId, processId)
+        } else {
+            sessions[processId] ?: throw ProcessValidationException(
+                code = ProcessErrorCodes.UNKNOWN_SESSION,
+                message = "Unknown process session: '$processId'.",
+                hint = "Call list_processes to inspect active and recently exited sessions.",
+            )
+        }
+        return killResolved(session, cursor)
+    }
+
+    fun listSessions(ownerSessionId: String): List<ProcessSummary> =
+        listAllSessions(ownerSessionId = ownerSessionId, includeExited = true)
+
+    private suspend fun killResolved(session: ManagedSession, cursor: String?): ProcessSnapshot {
         val parsedCursor = OutputCursor.parse(cursor)
         session.validateCursor(parsedCursor)
         val alreadyExited = session.terminalReason.get() == "exited" && session.terminationVerified
@@ -298,20 +338,6 @@ class DesktopProcessManager(
             )
         }
     }
-
-    fun listSessions(ownerSessionId: String): List<ProcessSummary> = sessions.values
-        .filter { it.ownerSessionId == ownerSessionId }
-        .sortedBy { it.sequence }
-        .map { s ->
-            ProcessSummary(
-                sessionId = s.id,
-                command = s.command,
-                cwd = s.cwdDisplay,
-                status = s.currentStatus(),
-                exitCode = s.exitCodeOrNull(),
-                elapsedMs = s.elapsedMs(),
-            )
-        }
 
     fun killSessionsFor(ownerSessionId: String) = synchronized(lifecycleLock) {
         deletedOwners.add(ownerSessionId)
@@ -632,7 +658,7 @@ class DesktopProcessManager(
             .sortedBy { it.sequence }
             .map { s ->
                 ProcessSummary(
-                    sessionId = s.id,
+                    sessionId = s.id, ownerSessionId = s.ownerSessionId,
                     command = s.command,
                     cwd = s.cwdDisplay,
                     status = s.currentStatus(),

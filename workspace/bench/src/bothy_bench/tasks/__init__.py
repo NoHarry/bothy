@@ -1,4 +1,4 @@
-"""Standard Inspect AI task suites for android-agent-runtime and Bothy."""
+"""Standard Inspect AI task suites for kmp-agent-runtime and Bothy."""
 
 from .android_world_external import android_world
 from .beam_external import beam_100k

@@ -1,7 +1,7 @@
 # Bothy
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Android Agent Runtime](https://img.shields.io/maven-central/v/cc.noharry/agent-runtime?label=runtime)](https://github.com/NoHarry/android-agent-runtime)
+[![KMP Agent Runtime](https://img.shields.io/maven-central/v/cc.noharry/agent-runtime?label=runtime)](https://github.com/NoHarry/kmp-agent-runtime)
 [![Platform](https://img.shields.io/badge/platform-Android%20tablet%20%26%20phone-3DDC84?logo=android&logoColor=white)](#requirements)
 
 <p align="center"><img src="docs/images/bothy-hero.jpg" alt="Bothy by a mountain bothy at dusk" width="880"></p>
@@ -9,7 +9,7 @@
 **English** | [中文](README.zh-CN.md)
 
 **Bothy turns an Android tablet into a personal assistant you talk to, and, with Bothy Playground, into a car's head
-unit.** It is the demo of [Android Agent Runtime](https://github.com/NoHarry/android-agent-runtime), an embeddable agent
+unit.** It is the demo of [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime), an embeddable agent
 runtime for Android: everything Bothy, the assistant, does goes through the runtime's public API.
 
 ▶ **[Watch the 12-minute demo on Bilibili](https://www.bilibili.com/video/BV1g1nf6uEE8)** (in Chinese, with chapters)
@@ -100,7 +100,7 @@ A build of your own can also carry the key as `AMAP_ANDROID_KEY` in `local.prope
 | `bothy-app` | The demo app's screens (tablet first): debug console, phone screens, settings, floating assistant card |
 | `bothy-server` | Bothy's server under those screens: the runtime's app server with Bothy's voice, on-device model, checks and Playground |
 | `bothy-protocol` | What the screens and the server say to each other: the app server's protocol plus Bothy's own methods and sections |
-| `bothy-mobile-server` & `workspace/apps/flutter/` | Standalone **Bothy Mobile** (Flutter Phone Edition, `cc.noharry.bothy.mobile`) over the same app server with models, Android Use, device tools, cards, pages, and memory — zero car/voice/local-LLM deps |
+| `bothy-mobile-android`, `bothy-ui`, `bothy-client`, `bothy-mobile-server`, `workspace/apps/ios/` | Standalone **Bothy Mobile** (Compose Multiplatform Android `cc.noharry.bothy.mobile` & iOS `BothyKmp` via `BothyMobileUi.xcframework`) over the same app server with models, Android Use, device tools, cards, pages, and memory — zero car/voice/local-LLM deps |
 | `bothy-playground` | A second demo app: a fictional car cabin and home behind a local MCP server, for Bothy to drive ([below](#bothy-playground)) |
 
 The server depends on the runtime's artifacts (`cc.noharry:agent-*`), its app server among them: the generic server
@@ -274,7 +274,7 @@ works only when both apps are signed with the same key (see [Running the demo](#
 
 To send tasks to Bothy's local A2A server (`http://127.0.0.1:8766/a2a`), open **Settings → Connections → A2A** in the console, or **Settings → Connectors and A2A → A2A** on the phone. Show and copy the incoming access token, then send it as the `Authorization: Bearer <token>` request header. Requests without the token return 401.
 
-Bothy resolves `cc.noharry:agent-*` at `agentRuntimeVersion` in `workspace/apps/android/gradle.properties` (`1.0.0-SNAPSHOT` via `mavenLocal()`). Pass `-PagentRuntimeDir=<sdk-checkout>` (or `-PagentRuntimeRepo=<dir>`) to test against a local Android Agent Runtime checkout.
+Bothy resolves `cc.noharry:agent-*` at `agentRuntimeVersion` in `workspace/apps/android/gradle.properties` (`1.0.0-SNAPSHOT` via `mavenLocal()`). Pass `-PagentRuntimeDir=<sdk-checkout>` (or `-PagentRuntimeRepo=<dir>`) to test against a local KMP Agent Runtime checkout.
 
 Bothy stores conversations in the Format 4 CAS session log (`no_backup/app-server/log.db` + `blobs/`). Upgrading from a version before 0.6 clears old conversations,
 plans, A2A delegations, usage and diagnostic files and preserves settings and `files/user-memory/`. Doubao-only small talk
@@ -284,7 +284,7 @@ stays out of `log.db` unless `ask_xiaobo` runs. The small-talk companion is remo
 ```bash
 git clone https://github.com/NoHarry/bothy.git
 cd bothy/workspace/apps/android
-./gradlew :bothy-app:assembleDebug -PagentRuntimeDir=/path/to/android-agent-runtime
+./gradlew :bothy-app:assembleDebug -PagentRuntimeDir=/path/to/kmp-agent-runtime
 ./gradlew :bothy-playground:assembleDebug   # optional: the car and home to drive
 ```
 
@@ -328,7 +328,7 @@ can move within the same file and owner, but any increase in their recorded leng
 ## Requirements
 
 - Demo app & Bothy Mobile: `minSdk 26` (Android 8.0+, native `java.nio.file` and `java.time`, no core library desugaring), `compileSdk 37.1`
-- JDK 17, Gradle 9.6.1, Android Gradle Plugin 9.4.1, Kotlin 2.4.21 (plus Flutter SDK for `workspace/apps/flutter/`)
+- JDK 17, Gradle 9.6.1, Android Gradle Plugin 9.4.1, Kotlin 2.4.21, Compose Multiplatform 1.13.0 (plus Xcode on macOS for `workspace/apps/ios/`)
 - Tablets first; phones work too, the way they are held. Upright (smallest width under 600 dp), Bothy shows one page at
   a time: the conversation under a bar with the session and the model, a one-line composer whose mic is held to talk (in
   end-to-end mode it is still tapped on and off), and a side drawer for chats, plans, A2A, the head unit and settings; a

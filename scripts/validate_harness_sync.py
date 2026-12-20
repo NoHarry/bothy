@@ -74,7 +74,7 @@ SYNC_FILES = {
     "harness.example.yaml",
     "harness.yaml",
     "workspace/apps/android/AGENTS.md",
-    "workspace/apps/flutter/AGENTS.md",
+    "workspace/apps/desktop/README.md",
     "WORKFLOW.md",
 }
 

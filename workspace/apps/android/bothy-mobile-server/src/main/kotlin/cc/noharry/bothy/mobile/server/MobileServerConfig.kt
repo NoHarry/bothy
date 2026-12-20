@@ -14,6 +14,7 @@ import cc.noharry.agent.appserver.protocol.InitializeParams
 import cc.noharry.agent.appserver.protocol.SessionListParams
 import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.agent.device.appserver.DeviceToolsPlugin
+import cc.noharry.agent.store.SessionStore
 import cc.noharry.bothy.mobile.core.MOBILE_INITIAL_APPROVAL_MODE
 import cc.noharry.bothy.mobile.core.MOBILE_MEMORY_PAGE
 import cc.noharry.bothy.mobile.core.MOBILE_PAGES_RULE
@@ -23,6 +24,8 @@ import cc.noharry.bothy.mobile.core.MOBILE_SERVER_VERSION
 import cc.noharry.bothy.mobile.core.MOBILE_SYSTEM_INSTRUCTIONS
 import cc.noharry.bothy.mobile.core.MobileCatalogPlugin
 import cc.noharry.bothy.mobile.core.MobileConfigPersistence
+import cc.noharry.bothy.mobile.core.MobileFrontierPlugin
+import cc.noharry.bothy.mobile.core.MobilePlanModePlugin
 import cc.noharry.bothy.mobile.core.MobileRawFileStore
 import cc.noharry.bothy.mobile.core.MobileSecretStore
 import cc.noharry.bothy.mobile.core.mobileProfilePolicy
@@ -36,35 +39,39 @@ import kotlinx.coroutines.withContext
 
 internal const val MOBILE_PROFILE_DIR: String = "bothy-mobile-profile"
 internal val MOBILE_PLUGIN_IDS: List<String> = listOf(
-    "models", "mobile-core", "android-use", "device-tools", "cards", "pages", "memory",
+    "models", "mobile-core", MobileFrontierPlugin.PLUGIN_ID, "android-use", "device-tools", "cards", "pages", "memory",
 )
 
 /**
  * Installs the standalone KMP 1.0 [AndroidAppServerHost] for Bothy Mobile with `.flog` storage,
- * shared `:bothy-mobile-core` catalog/persona/policy, screen automation, device tools, cards,
- * drawn pages, and user memory.
+ * shared `:bothy-mobile-core` catalog/persona/frontier/policy, screen automation, device tools,
+ * cards, drawn pages, and user memory.
  */
 internal fun installMobileHost(app: Application): AndroidAppServerHost {
     AndroidUsePlugin.bindContext(app)
     DeviceToolsPlugin.bindContext(app)
     val hostRef = AtomicReference<AndroidAppServerHost?>(null)
+    val storeRef = AtomicReference<SessionStore?>(null)
+    val planModeSupplier: () -> Boolean = { hostRef.get()?.server?.currentConfig()?.planMode == true }
     val persistence = MobileConfigPersistence(
         fileStore = AndroidRawConfigFileStore(File(app.filesDir, "bothy-mobile-config.json")),
         secretStore = AndroidNoBackupSecretStore(File(app.noBackupFilesDir, "bothy-mobile-secrets")),
     )
+    val frontierPlugin = MobileFrontierPlugin(planModeSupplier = planModeSupplier)
     val catalogPlugin = MobileCatalogPlugin(
         pluginIdsSupplier = { MOBILE_PLUGIN_IDS },
         registerAppInFront = false,
-        onClearData = { also -> clearMobileData(app, hostRef.get(), also) },
+        onClearData = { also -> clearMobileData(app, hostRef.get(), frontierPlugin, also) },
     )
     val plugins = listOf(
         CoreModelsPlugin,
         catalogPlugin,
-        AndroidUsePlugin,
-        DeviceToolsPlugin,
+        frontierPlugin,
+        MobilePlanModePlugin(AndroidUsePlugin, planModeSupplier),
+        MobilePlanModePlugin(DeviceToolsPlugin, planModeSupplier),
         CardsPlugin(app),
-        PagesPlugin(app, whenToDraw = listOf(MOBILE_PAGES_RULE)),
-        MemoryPlugin(app, page = MOBILE_MEMORY_PAGE),
+        PagesPlugin(app, whenToDraw = listOf(MOBILE_PAGES_RULE), storeProvider = { storeRef.get() }),
+        MobilePlanModePlugin(MemoryPlugin(app, page = MOBILE_MEMORY_PAGE), planModeSupplier),
     )
     val host = AndroidAppServerHost.install(
         context = app,
@@ -74,47 +81,79 @@ internal fun installMobileHost(app: Application): AndroidAppServerHost {
         plugins = plugins,
         discoverManifestPlugins = false,
         configure = { base ->
-            AppServerConfig(
-                store = base.store,
-                clientFactory = base.clientFactory,
-                serverName = MOBILE_SERVER_NAME,
-                serverVersion = MOBILE_SERVER_VERSION,
-                profileId = "mobile-android",
-                profilePolicy = base.profilePolicy,
-                initialApprovalMode = MOBILE_INITIAL_APPROVAL_MODE,
-                officialEndpoints = CoreModelsPlugin.officialEndpoints(),
-                configFileReader = persistence::readConfigBytes,
-                configFileWriter = persistence::writeConfigBytes,
-                systemInstructions = MOBILE_SYSTEM_INSTRUCTIONS,
-                plugins = base.plugins,
-            )
+            storeRef.set(base.store)
+            buildMobileServerConfig(base, persistence)
         },
     )
     hostRef.set(host)
     return host
 }
 
+private fun buildMobileServerConfig(
+    base: AppServerConfig,
+    persistence: MobileConfigPersistence,
+): AppServerConfig = AppServerConfig(
+    store = base.store,
+    clientFactory = base.clientFactory,
+    serverName = MOBILE_SERVER_NAME,
+    serverVersion = MOBILE_SERVER_VERSION,
+    profileId = "mobile-android",
+    profilePolicy = base.profilePolicy,
+    initialApprovalMode = MOBILE_INITIAL_APPROVAL_MODE,
+    officialEndpoints = CoreModelsPlugin.officialEndpoints(),
+    configFileReader = persistence::readConfigBytes,
+    configFileWriter = persistence::writeConfigBytes,
+    systemInstructions = MOBILE_SYSTEM_INSTRUCTIONS,
+    plugins = base.plugins,
+)
+
+private const val CLEAR_SESSIONS_PAGE_LIMIT: Int = 200
+
+internal suspend fun clearAllSessionsPaginated(
+    pageLimit: Int = CLEAR_SESSIONS_PAGE_LIMIT,
+    listPage: suspend (limit: Int) -> List<String>,
+    deleteSession: suspend (sessionId: String) -> Unit,
+): Int {
+    require(pageLimit > 0) { "pageLimit must be positive" }
+    val deletedIds = HashSet<String>()
+    while (true) {
+        val ids = listPage(pageLimit)
+        if (ids.isEmpty()) break
+        for (sessionId in ids) {
+            check(deletedIds.add(sessionId)) {
+                "Session $sessionId remained listed after deletion."
+            }
+            deleteSession(sessionId)
+        }
+    }
+    return deletedIds.size
+}
+
 private suspend fun clearMobileData(
     context: Context,
     host: AndroidAppServerHost?,
+    frontierPlugin: MobileFrontierPlugin,
     also: List<String>,
 ): Boolean {
-    if (host != null) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val client = AppClient(host.openInProcessChannel(connectionId = "mobile-data-clear"), scope)
-        try {
-            client.initialize(InitializeParams(clientName = "bothy-mobile-clear", clientVersion = MOBILE_SERVER_VERSION))
-            val page = client.listSessions(SessionListParams(limit = 200))
-            page.items.forEach { summary ->
-                runCatching { client.deleteSession(summary.sessionId) }
-            }
-        } finally {
-            client.close()
-            scope.cancel()
-        }
+    val activeHost = checkNotNull(host) { "Mobile server host is not initialized." }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val client = AppClient(activeHost.openInProcessChannel(connectionId = "mobile-data-clear"), scope)
+    try {
+        client.initialize(InitializeParams(clientName = "bothy-mobile-clear", clientVersion = MOBILE_SERVER_VERSION))
+        clearAllSessionsPaginated(
+            pageLimit = CLEAR_SESSIONS_PAGE_LIMIT,
+            listPage = { limit ->
+                client.listSessions(SessionListParams(limit = limit)).items.map { it.sessionId }
+            },
+            deleteSession = { sessionId -> client.deleteSession(sessionId) },
+        )
+    } finally {
+        client.close()
+        scope.cancel()
     }
+    frontierPlugin.clearData()
     if ("memory" in also) {
-        runCatching { UserMemoryStore.clear(context) }
+        check(UserMemoryStore.clear(context)) { "Failed to clear mobile user memory." }
     }
     return true
 }

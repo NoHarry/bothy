@@ -66,6 +66,7 @@ private suspend fun executeCommand(
         0
     }
     is TuiCommand.Serve -> { DesktopLauncher.serve(command.overrides, command.useStdio, command.socketPath); 0 }
+    is TuiCommand.Acp -> { DesktopLauncher.serveAcp(command.overrides); 0 }
     is TuiCommand.RunSpec -> executeRunSpec(command, consoleFactory, stdinProvider)
     is TuiCommand.ExecOnce -> executeSingleTurn(command, consoleFactory)
     is TuiCommand.Chat -> executeChat(command, consoleFactory)

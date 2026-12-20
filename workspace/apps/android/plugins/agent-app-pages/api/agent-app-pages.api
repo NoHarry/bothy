@@ -10,8 +10,10 @@ public final class cc/noharry/agent/appserver/pages/PageRoutesKt {
 public final class cc/noharry/agent/appserver/pages/PagesPlugin : cc/noharry/agent/appserver/plugin/AppServerPlugin {
 	public static final field Companion Lcc/noharry/agent/appserver/pages/PagesPlugin$Companion;
 	public static final field PLUGIN_ID Ljava/lang/String;
-	public fun <init> (Landroid/content/Context;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V
-	public synthetic fun <init> (Landroid/content/Context;Ljava/util/List;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Landroid/content/Context;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Landroid/content/Context;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun clearData (Ljava/lang/String;)Z
 	public static synthetic fun clearData$default (Lcc/noharry/agent/appserver/pages/PagesPlugin;Ljava/lang/String;ILjava/lang/Object;)Z
 	public fun getPluginId ()Ljava/lang/String;

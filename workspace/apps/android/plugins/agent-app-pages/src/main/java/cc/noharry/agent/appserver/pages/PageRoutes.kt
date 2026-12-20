@@ -24,7 +24,7 @@ fun pageExtensionRoutes(
 ): List<ExtensionRoute> = listOf(
     ExtensionRoute(PageRequests.READ.name, ownerId) { raw, _ ->
         val params = ProtocolJson.decodeFromJsonElement(PageReadParams.serializer(), requireNotNull(raw))
-        val html = withContext(Dispatchers.IO) { readDrawnPage(app, params.reference) ?: log?.read(params.reference) }
+        val html = withContext(Dispatchers.IO) { readDrawnPage(app, params.reference) ?: log?.readDurable(params.reference) }
         ProtocolJson.encodeToJsonElement(PageReadResult.serializer(), PageReadResult(html))
     },
     ExtensionRoute(FeatureRequests.APP_IN_FRONT.name, ownerId) { raw, _ ->

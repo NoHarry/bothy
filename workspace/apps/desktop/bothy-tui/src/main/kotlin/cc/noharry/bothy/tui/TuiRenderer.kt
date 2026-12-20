@@ -40,7 +40,10 @@ class TuiRenderer(
         val leftHeader = theme.brand("◆ Bothy") + " " + theme.dim("v${sanitizeTerminalText(snapshot.init.serverVersion)}")
         val statusBadge = if (snapshot.modelReady) theme.ok("● ready") else theme.warn("○ setup required")
         val headerGap = (inner - TuiTheme.visibleWidth(leftHeader) - TuiTheme.visibleWidth(statusBadge)).coerceAtLeast(2)
-        val modelSpec = TuiTheme.truncatePlain(sanitizeTerminalText("${snapshot.config.providerId}/${snapshot.config.model}"), (inner - 16).coerceAtLeast(18))
+        val modelSpec = TuiTheme.truncatePlain(
+            sanitizeTerminalText(TuiConfigCommands.formatModelDisplay(snapshot.config.providerId, snapshot.config.model, snapshot.config.baseUrl)),
+            (inner - 16).coerceAtLeast(18),
+        )
         val dirDisplay = TuiTheme.shortenPath(sanitizeTerminalText(snapshot.workspaceDir), (inner - 14).coerceAtLeast(20))
         val rows = listOf(
             leftHeader + " ".repeat(headerGap) + statusBadge,
@@ -61,8 +64,9 @@ class TuiRenderer(
         val inner = width - 4
         val ready = config.model.isNotBlank() && (config.hasApiKey || isLocalOrMock(config))
         val readyBadge = if (ready) theme.ok("● ready") else theme.warn("○ not ready")
+        val modelLabel = TuiConfigCommands.formatModelDisplay(config.providerId, config.model, config.baseUrl)
         val rows = mutableListOf(
-            kvRow("model", "${theme.accentBold(sanitizeTerminalText("${config.providerId}/${config.model}"))}  $readyBadge"),
+            kvRow("model", "${theme.accentBold(sanitizeTerminalText(modelLabel))}  $readyBadge"),
             kvRow("auth", theme.subtle(if (config.hasApiKey) "configured" else if (isLocalOrMock(config)) "local" else "none")),
             kvRow("wire api", theme.subtle(sanitizeTerminalText(config.wire.ifBlank { "default" }))),
         )
@@ -70,7 +74,8 @@ class TuiRenderer(
             rows += kvRow("baseURL", theme.subtle(TuiTheme.truncatePlain(sanitizeTerminalText(redactor.clean(config.baseUrl)), inner - 14)))
         }
         rows += kvRow("reasoning", theme.accent(sanitizeTerminalText(workspace?.reasoningEffort ?: "auto")))
-        rows += kvRow("runtime", theme.subtle("approval=${config.approvalMode.wireLabel()} · sandbox=${config.sandboxMode.name.lowercase()} · shell=${config.shellEnabled} · edit=${config.fileEditEnabled}"))
+        val sandboxPart = if (config.sandboxMode.name == "STRICT") " · sandbox=strict" else ""
+        rows += kvRow("runtime", theme.subtle("approval=${config.approvalMode.wireLabel()}$sandboxPart · shell=${config.shellEnabled} · edit=${config.fileEditEnabled}"))
         workspace?.storageDir?.takeIf { it.isNotBlank() }?.let { rows += kvRow("storage", theme.dim(TuiTheme.shortenPath(sanitizeTerminalText(it), inner - 14))) }
         workspace?.mcpServerIds?.takeIf { it.isNotEmpty() }?.let { rows += kvRow("mcp", theme.subtle(sanitizeTerminalText(it.joinToString(", ")))) }
         theme.box(title = "Configuration (rev ${config.revision})", lines = rows, width = width).forEach(console::printlnStyled)
@@ -222,6 +227,12 @@ class TuiRenderer(
             is TuiTraceEvent.TextDelta -> handleTextDelta(event)
             is TuiTraceEvent.ReasoningCompleted -> closeReasoningStream()
             is TuiTraceEvent.ToolOutputDelta -> handleToolOutputDelta(event)
+            is TuiTraceEvent.SubagentEvent -> {
+                console.stopSpinner(); closeOpenStreams()
+                val label = sanitizeTerminalText(event.label?.ifBlank { null } ?: event.childSessionId.take(8))
+                val state = event.status?.name?.lowercase() ?: event.kind
+                console.printlnStyled("  ${theme.accent("◇")} ${theme.bold("Subagent")} ${theme.subtle(label)} ${theme.dim("[$state]")}")
+            }
             is TuiTraceEvent.TurnFinished -> { console.stopSpinner(); closeOpenStreams() }
             is TuiTraceEvent.OutputInvalidated -> handleInvalidated(event)
             is TuiTraceEvent.AssistantMessage -> handleAssistantMessage(event)

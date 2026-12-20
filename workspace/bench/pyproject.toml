@@ -1,7 +1,7 @@
 [project]
 name = "bothy-bench"
 version = "0.1.0"
-description = "Unified Inspect AI harness benchmark suite for android-agent-runtime (JVM) and Bothy (Android device)."
+description = "Unified Inspect AI harness benchmark suite for kmp-agent-runtime (JVM) and Bothy (Android device)."
 requires-python = ">=3.11"
 dependencies = [
     "inspect-ai>=0.3.100",

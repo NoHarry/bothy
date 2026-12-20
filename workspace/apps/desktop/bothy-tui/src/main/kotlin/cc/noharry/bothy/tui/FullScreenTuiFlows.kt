@@ -35,13 +35,13 @@ internal class FullScreenTuiFlows(
             else runCatching { session.fetchModels(cfg.providerId) }.getOrNull()?.models.orEmpty()
             postUi {
                 model.applyConfig(cfg, updatePolicy = false)
+                val providerLabel = TuiConfigCommands.displayProviderLabel(cfg.providerId, cfg.baseUrl)
                 val items = models.map { m ->
-                    val full = "${cfg.providerId}/$m"
-                    TuiSelectItem(full, full, cfg.providerId, active = m == cfg.model)
+                    TuiSelectItem("${cfg.providerId}/$m", m, providerLabel, active = m == cfg.model)
                 }
                 model.modal = FullScreenModal.Picker(
                     title = "Select Model",
-                    subtitle = "Type to filter, or enter any <provider>/<model>.",
+                    subtitle = "$providerLabel · Type to filter, or enter a model ID.",
                     items = items,
                     allowCustomInput = true,
                     onConfirm = ::applyModelSwitch,
@@ -56,7 +56,7 @@ internal class FullScreenTuiFlows(
             TuiSelectItem(id, if (id == "default") "default (auto)" else id, desc, active = model.reasoningEffort.equals(id, true) || (id == "default" && model.reasoningEffort == null))
         }
         model.modal = FullScreenModal.Picker(
-            title = "Reasoning Effort (${model.activeProvider}/${model.activeModel})",
+            title = "Reasoning Effort (${model.activeModel.ifBlank { model.displayProvider }})",
             subtitle = "Applied live on the next turn.",
             items = items,
             onConfirm = ::applyReasoningEffort,
@@ -74,9 +74,10 @@ internal class FullScreenTuiFlows(
                 postUi { model.appendNotice("Failed to load config: ${err.message}", NoticeKind.ERROR) }; return@launch
             }
             postUi {
+                val providerLabel = TuiConfigCommands.displayProviderLabel(cfg.providerId, cfg.baseUrl)
                 val items = TuiConfigCommands.SUPPORTED_WIRES.map { (id, desc) -> TuiSelectItem(id, id, desc, active = id.equals(cfg.wire, true)) }
                 model.modal = FullScreenModal.Picker(
-                    title = "Switch Wire Protocol (${cfg.providerId})",
+                    title = "Switch Wire Protocol ($providerLabel)",
                     subtitle = "Current: ${cfg.wire} · ${cfg.baseUrl}",
                     items = items,
                     allowCustomInput = true,
@@ -104,14 +105,16 @@ internal class FullScreenTuiFlows(
                         val cfg = session.getConfig(); val ws = session.refreshWorkspaceStatus()
                         postUi {
                             model.applyConfig(cfg, updatePolicy = false)
+                            model.applyWorkspaceStatus(ws)
                             model.appendInfoCard("Configuration (rev ${cfg.revision})", model.buildConfigCardLines(cfg, ws))
                         }
                     }
                     trimmed.equals("reload", true) -> {
-                        val cfg = session.reloadConfig()
+                        val cfg = session.reloadConfig(); val ws = session.refreshWorkspaceStatus()
                         postUi {
                             model.applyConfig(cfg, updatePolicy = true)
-                            model.appendNotice("Reloaded config → ${cfg.providerId}/${cfg.model} (rev ${cfg.revision})", NoticeKind.OK)
+                            model.applyWorkspaceStatus(ws)
+                            model.appendNotice("Reloaded config → ${TuiConfigCommands.formatModelDisplay(cfg.providerId, cfg.model, cfg.baseUrl)} (rev ${cfg.revision})", NoticeKind.OK)
                         }
                     }
                     else -> applyConfigSet(trimmed)
@@ -128,10 +131,11 @@ internal class FullScreenTuiFlows(
             val ws = session.refreshWorkspaceStatus()
             postUi {
                 model.applyConfig(cfg, updatePolicy = false)
+                model.applyWorkspaceStatus(ws)
                 val status = if (model.modelReady) "READY" else "NOT READY"
                 val sess = model.sessionTitle ?: "new chat"
                 model.appendNotice(
-                    "$status · ${cfg.providerId}/${cfg.model} [${cfg.wire} · effort=${cfg.reasoningEffort ?: ws?.reasoningEffort ?: "auto"}] · $sess",
+                    "$status · ${TuiConfigCommands.formatModelDisplay(cfg.providerId, cfg.model, cfg.baseUrl)} [${cfg.wire} · effort=${cfg.reasoningEffort ?: ws?.reasoningEffort ?: "auto"}] · $sess",
                     if (model.modelReady) NoticeKind.OK else NoticeKind.WARN,
                 )
             }
@@ -229,8 +233,9 @@ internal class FullScreenTuiFlows(
     }
 
     private fun openProviderPicker(cfg: ConfigSnapshotDto) {
+        val shadowed = TuiConfigCommands.isShadowedGenericProvider(cfg.providerId, cfg.baseUrl)
         val items = TuiConfigCommands.KNOWN_PROVIDERS.map { (id, desc) ->
-            TuiSelectItem(id, id, desc, active = id.equals(cfg.providerId, true))
+            TuiSelectItem(id, id, desc, active = !shadowed && id.equals(cfg.providerId, true))
         } + TuiSelectItem("__custom__", "custom", "Custom OpenAI / Anthropic-compatible gateway", badge = "+ new")
         model.modal = FullScreenModal.Picker(
             title = "Connect Provider",
@@ -254,8 +259,9 @@ internal class FullScreenTuiFlows(
         model.modal = FullScreenModal.Picker("Connect $providerId — Wire Protocol", items = items, allowCustomInput = true, onConfirm = { wire ->
             model.modal = FullScreenModal.TextPrompt("Connect $providerId — Base URL", if (defaultBase.isNotBlank()) "Enter for $defaultBase" else "Enter endpoint Base URL", "Base URL", defaultBase.ifBlank { "https://api.example.com/v1" }, allowEmpty = defaultBase.isNotBlank() || providerId.equals("mock", true), onConfirm = { urlInput ->
                 val base = urlInput.ifBlank { defaultBase }
-                model.modal = FullScreenModal.TextPrompt("Connect $providerId — API Key", "Paste API key or press Enter to keep existing.", "API Key", "sk-...", masked = true, allowEmpty = true, onConfirm = { rawKey ->
-                    fetchAndFinishConnect(cfg, providerId, wire, base, rawKey)
+                val effectiveProvider = TuiConfigCommands.deriveConnectProviderId(providerId, base)
+                model.modal = FullScreenModal.TextPrompt("Connect $effectiveProvider — API Key", "Paste API key or press Enter to keep existing.", "API Key", "sk-...", masked = true, allowEmpty = true, onConfirm = { rawKey ->
+                    fetchAndFinishConnect(cfg, effectiveProvider, wire, base, rawKey)
                 })
             })
         })
@@ -268,9 +274,11 @@ internal class FullScreenTuiFlows(
                     val updated = session.connectModel(
                         ConfigConnectParams(providerId, baseUrl.ifBlank { "http://127.0.0.1:8080/v1" }, wire, selectedModel.takeIf { it.isNotBlank() }, rawKey.takeIf { it.isNotBlank() }, setActive = true),
                     )
+                    val ws = session.refreshWorkspaceStatus()
                     postUi {
                         model.applyConfig(updated, updatePolicy = true)
-                        model.appendNotice("Connected ${updated.providerId}/${updated.model} [${updated.wire}]", if (model.modelReady) NoticeKind.OK else NoticeKind.WARN)
+                        model.applyWorkspaceStatus(ws)
+                        model.appendNotice("Connected ${TuiConfigCommands.formatModelDisplay(updated.providerId, updated.model, updated.baseUrl)} [${updated.wire}]", if (model.modelReady) NoticeKind.OK else NoticeKind.WARN)
                     }
                 } catch (e: Exception) {
                     postUi { model.appendNotice("Connect failed: ${e.message ?: e::class.simpleName}", NoticeKind.ERROR) }
@@ -299,12 +307,14 @@ internal class FullScreenTuiFlows(
         val (providerId, modelId) = TuiConfigCommands.splitProviderModel(spec)
         scope.launch {
             runCatching {
-                if (providerId.equals("mock", true)) session.connectModel(ConfigConnectParams("mock", "http://127.0.0.1/mock", "mock", modelId, setActive = true))
+                val updated = if (providerId.equals("mock", true)) session.connectModel(ConfigConnectParams("mock", "http://127.0.0.1/mock", "mock", modelId, setActive = true))
                 else session.setModel(model = modelId, providerId = providerId)
-            }.onSuccess { updated ->
+                updated to session.refreshWorkspaceStatus()
+            }.onSuccess { (updated, ws) ->
                 postUi {
                     model.applyConfig(updated, updatePolicy = true)
-                    model.appendNotice("Switched model → ${updated.providerId}/${updated.model}", if (model.modelReady) NoticeKind.OK else NoticeKind.WARN)
+                    model.applyWorkspaceStatus(ws)
+                    model.appendNotice("Switched model → ${TuiConfigCommands.formatModelDisplay(updated.providerId, updated.model, updated.baseUrl)}", if (model.modelReady) NoticeKind.OK else NoticeKind.WARN)
                 }
             }.onFailure { e -> postUi { model.appendNotice("Switch failed: ${e.message ?: e::class.simpleName}", NoticeKind.ERROR) } }
         }
@@ -314,9 +324,10 @@ internal class FullScreenTuiFlows(
         scope.launch {
             try {
                 val updated = session.setConfigOption("reasoningEffort", raw)
-                session.refreshWorkspaceStatus()
+                val ws = session.refreshWorkspaceStatus()
                 postUi {
                     model.applyConfig(updated, updatePolicy = false)
+                    model.applyWorkspaceStatus(ws)
                     model.appendNotice("Reasoning effort → ${model.reasoningEffort ?: "auto"}", NoticeKind.OK)
                 }
             } catch (e: Exception) {
@@ -331,8 +342,10 @@ internal class FullScreenTuiFlows(
                 val updated = session.connectModel(
                     ConfigConnectParams(providerId, baseUrl?.takeIf { it.isNotBlank() } ?: session.getConfig().baseUrl, wire, model.activeModel.takeIf { it.isNotBlank() }, setActive = true),
                 )
+                val ws = session.refreshWorkspaceStatus()
                 postUi {
                     model.applyConfig(updated, updatePolicy = false)
+                    model.applyWorkspaceStatus(ws)
                     model.appendNotice("Endpoint → ${updated.providerId} [${updated.wire} · ${updated.baseUrl}]", if (model.modelReady) NoticeKind.OK else NoticeKind.WARN)
                 }
             } catch (e: Exception) {
@@ -349,8 +362,10 @@ internal class FullScreenTuiFlows(
         }
         val (normKey, normVal) = TuiConfigCommands.normalizeOptionKeyValue(tokens[1], tokens[2])
         val updated = session.setConfigOption(normKey, normVal)
+        val ws = session.refreshWorkspaceStatus()
         postUi {
             model.applyConfig(updated, updatePolicy = true)
+            model.applyWorkspaceStatus(ws)
             model.appendNotice("Updated '$normKey' (rev ${updated.revision}).", NoticeKind.OK)
         }
     }

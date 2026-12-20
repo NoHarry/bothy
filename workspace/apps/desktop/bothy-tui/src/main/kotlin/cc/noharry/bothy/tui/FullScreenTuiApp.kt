@@ -5,13 +5,21 @@ import cc.noharry.agent.appserver.protocol.ApprovalMode
 import cc.noharry.agent.appserver.protocol.ApprovalRequestParams
 import cc.noharry.agent.appserver.protocol.ApprovalRespondParams
 import cc.noharry.agent.appserver.protocol.QuestionAnswerParams
+import cc.noharry.agent.appserver.protocol.TurnStatus
+import java.io.OutputStream
+import java.io.PrintStream
 import java.io.PrintWriter
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -34,17 +42,25 @@ internal class FullScreenTuiApp(
 ) {
     private val theme = TuiTheme(ansi = true)
     private val model = FullScreenTuiModel(theme, session.redactor, endpointLabel, session.swarmState)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scopeErrorHandler = CoroutineExceptionHandler { _, err ->
+        appendTuiLog("Uncaught TUI coroutine error: ${err::class.simpleName}: ${err.message}")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + scopeErrorHandler)
     private val actions = Channel<UiAction>(Channel.UNLIMITED)
     private val running = AtomicBoolean(true)
     private val activeTurnIdRef = AtomicReference<String?>(null)
     private val flows = FullScreenTuiFlows(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
-    private val swarmFlows = FullScreenSwarmFlows(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
+    private val extraFlows = FullScreenExtraFlows(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
+    private val childInspector = TuiChildInspector(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
+    private val swarmFlows = FullScreenSwarmFlows(session, model, scope, { block -> actions.trySend(UiAction.RunUi(block)) }) { display, modelPrompt ->
+        launchUserTurn(modelPrompt, displayPrompt = display)
+    }
 
     private var lastRows: List<String> = emptyList()
     private var lastWidth: Int = 0
     private var lastHeight: Int = 0
     private var ctrlCNoticeTime: Long = 0L
+    private var copyFeedbackJob: Job? = null
 
     private sealed interface UiAction {
         data class Key(val event: TuiKeyEvent) : UiAction
@@ -69,7 +85,8 @@ internal class FullScreenTuiApp(
     suspend fun runLoop(): Int {
         initSessionState()
         val savedAttrs = terminal.enterRawMode()
-        runCatching { terminal.trackMouse(JLineTerminal.MouseTracking.Normal) }
+        val stderrGuard = redirectStderrForFullScreen()
+        runCatching { terminal.trackMouse(JLineTerminal.MouseTracking.Button) }
         val writer = terminal.writer()
         enterFullScreen(writer)
         terminal.handle(JLineTerminal.Signal.WINCH) { actions.trySend(UiAction.Resize) }
@@ -89,10 +106,12 @@ internal class FullScreenTuiApp(
             session.stopResyncWatcher()
             session.stopSwarmWatcher()
             tickerJob.cancel()
+            runCatching { childInspector.close() }
             scope.cancel()
             keyReaderThread.interrupt()
             runCatching { terminal.trackMouse(JLineTerminal.MouseTracking.Off) }
             leaveFullScreen(writer)
+            runCatching { stderrGuard.close() }
             runCatching { terminal.setAttributes(savedAttrs) }
         }
         return 0
@@ -116,8 +135,15 @@ internal class FullScreenTuiApp(
         session.startResyncWatcher(scope) { read, reason ->
             actions.trySend(UiAction.RunUi { model.applyResyncItems(read.items, reason) })
         }
-        session.startSwarmWatcher(scope) {
-            actions.trySend(UiAction.RunUi { if (model.swarmPanelOpen) model.scrollToBottom() })
+        session.startSwarmWatcher(
+            scope = scope,
+            onUpdated = { actions.trySend(UiAction.RunUi { if (model.swarmPanelOpen) model.scrollToBottom() }) },
+            onError = { err -> appendTuiLog("Swarm watcher error: ${err::class.simpleName}: ${err.message}") },
+        )
+        scope.launch { model.filePicker.refresh(model.workspaceDir) }
+        scope.launch {
+            runCatching { session.listDesktopSkills(refresh = false).skills }
+                .onSuccess { skills -> actions.trySend(UiAction.RunUi { model.updateDiscoveredSkills(skills) }) }
         }
     }
 
@@ -138,7 +164,16 @@ internal class FullScreenTuiApp(
             UiAction.Resize -> repaint(forceFull = true)
             UiAction.Tick -> { model.spinnerTick++; repaint() }
             is UiAction.Trace -> { model.onTraceEvent(action.event); repaint() }
-            is UiAction.TurnFinished -> { activeTurnIdRef.set(null); model.finishTurnUi(action.summary); repaint() }
+            is UiAction.TurnFinished -> {
+                activeTurnIdRef.set(null); model.finishTurnUi(action.summary)
+                if (action.summary.status == TurnStatus.INTERRUPTED) {
+                    val dropped = model.clearFollowUps()
+                    if (dropped > 0) model.appendNotice("Cleared $dropped queued follow-up(s) after interrupt.", NoticeKind.INFO)
+                } else if (!drainQueuedFollowUps()) {
+                    return false
+                }
+                repaint()
+            }
             is UiAction.TurnError -> {
                 activeTurnIdRef.set(null); model.turnRunning = false
                 model.appendNotice(action.message, NoticeKind.ERROR); repaint()
@@ -157,6 +192,8 @@ internal class FullScreenTuiApp(
     }
 
     private fun handleKey(ev: TuiKeyEvent): Boolean {
+        if (handleMouseSelection(ev)) return true
+        if (model.selection != null) model.clearSelection()
         val activeModal = model.modal
         if (activeModal != null) { handleModalKey(activeModal, ev); return true }
         when (ev) {
@@ -165,14 +202,25 @@ internal class FullScreenTuiApp(
             TuiKeyEvent.PageUp -> { model.scrollUp(10); return true }
             TuiKeyEvent.PageDown -> { model.scrollDown(10); return true }
             TuiKeyEvent.CtrlL -> { repaint(forceFull = true); return true }
+            TuiKeyEvent.CtrlO -> { model.toggleDetails(); return true }
             else -> Unit
         }
-        if (model.turnRunning) {
-            if (ev == TuiKeyEvent.CtrlC || ev == TuiKeyEvent.Escape) interruptActiveTurn()
-            return true
-        }
         if (model.isSlashPopupOpen && handleSlashPopupKey(ev)) return true
+        if (model.isFilePopupOpen && handleFilePopupKey(ev)) return true
         return handleComposerKey(ev)
+    }
+
+    private fun handleFilePopupKey(ev: TuiKeyEvent): Boolean {
+        if (ev == TuiKeyEvent.Escape) { model.dismissFilePopup(); return true }
+        val matches = model.fileMatches()
+        if (matches.isEmpty()) return false
+        when (ev) {
+            TuiKeyEvent.Up, TuiKeyEvent.CtrlP -> model.fileSelectedIndex = if (model.fileSelectedIndex <= 0) matches.lastIndex else model.fileSelectedIndex - 1
+            TuiKeyEvent.Down, TuiKeyEvent.CtrlN -> model.fileSelectedIndex = (model.fileSelectedIndex + 1) % matches.size
+            TuiKeyEvent.Tab, TuiKeyEvent.Enter -> model.acceptFileSelection()
+            else -> return false
+        }
+        return true
     }
 
     private fun handleSlashPopupKey(ev: TuiKeyEvent): Boolean {
@@ -186,8 +234,12 @@ internal class FullScreenTuiApp(
             }
             TuiKeyEvent.Enter -> {
                 val picked = matches.getOrNull(model.slashSelectedIndex)?.first ?: model.inputText.trim()
-                model.clearInput()
-                if (!dispatchInput(picked)) actions.trySend(UiAction.Quit)
+                if (TuiSlashCommands.insertsDraftOnSelect(picked, model.discoveredSkills)) {
+                    model.inputText = "$picked "; model.cursorIndex = model.inputText.length; model.slashDismissed = false
+                } else {
+                    model.clearInput()
+                    if (!dispatchInput(picked)) actions.trySend(UiAction.Quit)
+                }
             }
             TuiKeyEvent.Escape -> model.slashDismissed = true
             else -> return false
@@ -198,35 +250,75 @@ internal class FullScreenTuiApp(
     private fun handleComposerKey(ev: TuiKeyEvent): Boolean {
         when (ev) {
             TuiKeyEvent.CtrlC -> {
+                if (model.turnRunning) { interruptActiveTurn(); return true }
                 if (model.inputText.isNotEmpty()) { model.clearInput(); return true }
                 val now = System.currentTimeMillis()
                 if (now - ctrlCNoticeTime < 2000L) return false
                 ctrlCNoticeTime = now
                 model.appendNotice("Press Ctrl+C again (or type /exit) to quit.", NoticeKind.INFO)
             }
-            TuiKeyEvent.CtrlD -> return model.inputText.isNotEmpty()
+            TuiKeyEvent.CtrlD -> return model.inputText.isNotEmpty() || model.turnRunning
+            TuiKeyEvent.Tab -> if (model.inputText.isEmpty()) cycleAgentView()
             TuiKeyEvent.Escape -> when {
                 model.inputText.isNotEmpty() -> model.clearInput()
+                model.inspectedAgent != null -> { stopAgentInspection(); model.selectMainView() }
                 model.swarmPanelOpen -> { model.swarmPanelOpen = false; model.scrollToBottom() }
+                model.turnRunning -> interruptActiveTurn()
                 else -> model.scrollToBottom()
             }
-            TuiKeyEvent.Enter -> {
-                val text = model.inputText.trim(); model.clearInput()
-                if (text.isNotEmpty()) { model.recordHistory(text); return dispatchInput(text) }
-            }
+            TuiKeyEvent.Enter -> return submitComposerInput()
+            TuiKeyEvent.NewLine -> model.insertInput("\n")
             TuiKeyEvent.Backspace -> model.backspaceInput()
             TuiKeyEvent.Delete -> model.deleteForwardInput()
             TuiKeyEvent.Left -> model.moveCursorLeft()
             TuiKeyEvent.Right -> model.moveCursorRight()
             TuiKeyEvent.Home, TuiKeyEvent.CtrlA -> model.moveCursorHome()
             TuiKeyEvent.End, TuiKeyEvent.CtrlE -> if (model.inputText.isEmpty() && model.scrollOffset > 0) model.scrollToBottom() else model.moveCursorEnd()
-            TuiKeyEvent.Up, TuiKeyEvent.CtrlP -> model.historyPrev()
-            TuiKeyEvent.Down, TuiKeyEvent.CtrlN -> model.historyNext()
+            TuiKeyEvent.Up, TuiKeyEvent.CtrlP -> model.moveCursorUpOrHistory()
+            TuiKeyEvent.Down, TuiKeyEvent.CtrlN -> model.moveCursorDownOrHistory()
             TuiKeyEvent.CtrlU -> model.clearInput()
             TuiKeyEvent.CtrlW -> model.deleteWordBackward()
             is TuiKeyEvent.CharInput -> model.insertInput(ev.ch.toString())
             is TuiKeyEvent.Paste -> model.insertInput(ev.text)
             else -> Unit
+        }
+        return true
+    }
+
+    private fun submitComposerInput(): Boolean {
+        val raw = model.inputText; model.clearInput()
+        if (raw.isBlank()) return true
+        val text = if ('\n' in raw) raw.trim('\r', '\n') else raw.trim()
+        if (model.turnRunning) return dispatchWhileTurnRunning(text)
+        model.recordHistory(text)
+        return dispatchInput(text)
+    }
+
+    private fun dispatchWhileTurnRunning(text: String): Boolean {
+        val parts = text.split(Regex("\\s+"), limit = 2)
+        val cmd = parts[0].lowercase()
+        val arg = parts.getOrNull(1)?.trim().orEmpty()
+        return when {
+            cmd == "/steer" -> { extraFlows.handleSteerCommand(arg, activeTurnIdRef.get()); true }
+            cmd == "/agents" || cmd == "/agent" || (cmd == "/swarm" && arg.isEmpty()) -> { model.toggleSwarmPanel(); true }
+            cmd == "/tasks" || cmd == "/task" -> { extraFlows.handleTasksCommand(arg); true }
+            cmd == "/plan" -> { extraFlows.handlePlanCommand(arg); true }
+            cmd == "/status" -> { flows.handleStatusCommand(); true }
+            cmd == "/skills" -> { extraFlows.handleSkillsCommand(); true }
+            cmd == "/reload-skills" -> { extraFlows.handleReloadSkillsCommand(); true }
+            cmd == "/usage" -> { model.appendInfoCard("Token Usage", model.buildUsageCardLines()); true }
+            cmd == "/help" -> { model.appendInfoCard("Help", model.buildHelpCardLines()); true }
+            cmd == "/clear" -> { model.clearTranscript(); true }
+            cmd == "/exit" || cmd == "/quit" -> false
+            else -> { model.enqueueFollowUp(text); true }
+        }
+    }
+
+    private fun drainQueuedFollowUps(): Boolean {
+        while (!model.turnRunning) {
+            val next = model.dequeueFollowUp() ?: break
+            model.recordHistory(next)
+            if (!dispatchInput(next)) return false
         }
         return true
     }
@@ -319,29 +411,46 @@ internal class FullScreenTuiApp(
             "/endpoint", "/api", "/protocol" -> { flows.openEndpointFlow(arg); true }
             "/config" -> { flows.handleConfigCommand(arg); true }
             "/status" -> { flows.handleStatusCommand(); true }
+            "/skills" -> { extraFlows.handleSkillsCommand(); true }
+            "/reload-skills" -> { extraFlows.handleReloadSkillsCommand(); true }
+            "/agents", "/agent" -> { model.toggleSwarmPanel(); true }
             "/swarm" -> { swarmFlows.handleSwarmCommand(arg); true }
             "/worktrees", "/worktree" -> { swarmFlows.handleWorktreeCommand(cmd, arg); true }
             "/new" -> { flows.launchNewSession(); true }
+            "/fork" -> { extraFlows.launchForkSession(arg); true }
+            "/plan" -> { extraFlows.handlePlanCommand(arg); true }
+            "/tasks", "/task" -> { extraFlows.handleTasksCommand(arg); true }
+            "/compact" -> { extraFlows.handleCompactCommand(arg); true }
             "/sessions" -> { flows.launchListSessions(); true }
             "/resume" -> { flows.openResumeFlow(arg); true }
             "/undo" -> { flows.launchUndoTurn(arg.takeIf { it.isNotBlank() }); true }
             "/checkpoints" -> { flows.launchListCheckpoints(); true }
             "/approval" -> { flows.openApprovalFlow(arg); true }
             "/usage" -> { model.appendInfoCard("Token Usage", model.buildUsageCardLines()); true }
-            "/steer" -> { model.appendNotice("Live steering is unavailable in chat. Enter a follow-up as a normal message.", NoticeKind.INFO); true }
-            else -> { model.appendNotice("Unknown command '$cmd'. Type / for commands.", NoticeKind.WARN); true }
+            "/steer" -> { extraFlows.handleSteerCommand(arg, activeTurnIdRef.get()); true }
+            else -> dispatchDynamicSkillOrUnknown(cmd, arg, text)
         }
     }
 
-    private fun launchUserTurn(prompt: String) {
+    private fun dispatchDynamicSkillOrUnknown(cmd: String, arg: String, rawText: String): Boolean {
+        val skill = TuiSlashCommands.resolveSkillCommand(cmd, model.discoveredSkills)
+        if (skill != null) {
+            launchUserTurn(TuiSlashCommands.buildSkillInvocationPrompt(skill.name, arg), displayPrompt = rawText)
+            return true
+        }
+        model.appendNotice("Unknown command '$cmd'. Type / for commands.", NoticeKind.WARN)
+        return true
+    }
+
+    private fun launchUserTurn(prompt: String, displayPrompt: String = prompt) {
         val qid = model.pendingQuestionId
         if (qid != null) {
             model.pendingQuestionId = null
-            model.appendUserMessage(prompt)
+            model.appendUserMessage(displayPrompt)
             scope.launch { runCatching { session.client.answerQuestion(QuestionAnswerParams(session.focusedSessionId, qid, prompt)) } }
             return
         }
-        model.appendUserMessage(prompt)
+        model.appendUserMessage(displayPrompt)
         model.startTurnUi()
         val pol = model.approvalMode
         val effort = model.reasoningEffort
@@ -353,6 +462,7 @@ internal class FullScreenTuiApp(
                     approvalMode = pol,
                     interactive = true,
                     reasoningEffort = effort,
+                    titleHint = displayPrompt,
                     onStarted = { tid -> if (tid.isNotBlank()) activeTurnIdRef.set(tid) },
                 )
                 actions.trySend(UiAction.TurnFinished(summary))
@@ -383,11 +493,99 @@ internal class FullScreenTuiApp(
         lastRows = frame.rows; lastWidth = w; lastHeight = h
     }
 
+    private fun handleMouseSelection(ev: TuiKeyEvent): Boolean = when (ev) {
+        is TuiKeyEvent.MouseLeftPress -> {
+            copyFeedbackJob?.cancel()
+            model.beginSelection(ev.col, ev.row)
+            true
+        }
+        is TuiKeyEvent.MouseLeftDrag -> {
+            model.updateSelection(ev.col, ev.row)
+            true
+        }
+        is TuiKeyEvent.MouseLeftRelease -> {
+            val copied = model.finishSelection(ev.col, ev.row)
+            if (copied != null) triggerAutoCopy(copied)
+            else if (model.modal == null) model.hitZoneAt(ev.row, ev.col)?.let(::handleClickAction)
+            true
+        }
+        else -> false
+    }
+
+    private fun handleClickAction(action: TuiClickAction) {
+        when (action) {
+            TuiClickAction.SelectMain -> { stopAgentInspection(); model.selectMainView() }
+            is TuiClickAction.InspectAgent -> openAgentInspection(action.agent)
+            TuiClickAction.ToggleBoard -> { stopAgentInspection(); model.inspectedAgent = null; swarmFlows.handleSwarmCommand("") }
+            TuiClickAction.ToggleTodoCollapse -> { model.todoCollapsed = !model.todoCollapsed }
+            TuiClickAction.ToggleDetails -> { model.toggleDetails() }
+        }
+    }
+
+    private fun cycleAgentView() {
+        val agents = model.dockAgents()
+        if (agents.isEmpty()) { model.toggleSwarmPanel(); return }
+        if (model.swarmPanelOpen) { stopAgentInspection(); model.selectMainView(); return }
+        val cur = model.inspectedAgent
+        if (cur == null) { openAgentInspection(agents.first()); return }
+        val idx = agents.indexOfFirst { it.sessionId == cur.sessionId }
+        if (idx in 0 until agents.lastIndex) openAgentInspection(agents[idx + 1])
+        else { stopAgentInspection(); model.inspectedAgent = null; swarmFlows.handleSwarmCommand("") }
+    }
+
+    private fun openAgentInspection(agent: TuiDockAgent) = childInspector.open(agent)
+
+    private fun stopAgentInspection() = childInspector.stop()
+
+    private fun triggerAutoCopy(copied: String) {
+        val toastText = TuiSelection.formatCopyToast(copied)
+        model.transientToast = toastText
+        TuiClipboard.buildOsc52Sequence(copied)?.let { seq ->
+            runCatching { terminal.writer().apply { print(seq); flush() } }
+        }
+        scope.launch { TuiClipboard.copyToSystemClipboard(copied) }
+        copyFeedbackJob?.cancel()
+        copyFeedbackJob = scope.launch {
+            delay(450L)
+            actions.trySend(UiAction.RunUi { if (model.selection?.dragging == false) model.clearSelection() })
+            delay(1_550L)
+            actions.trySend(UiAction.RunUi { if (model.transientToast == toastText) model.transientToast = null })
+        }
+    }
+
     private fun enterFullScreen(writer: PrintWriter) {
-        writer.print("\u001B[?1049h\u001B[?7l\u001B[?2004h\u001B[?1000h\u001B[?1006h\u001B[2J\u001B[H"); writer.flush()
+        writer.print("\u001B[?1049h\u001B[?7l\u001B[?2004h\u001B[?1002h\u001B[?1006h\u001B[2J\u001B[H"); writer.flush()
     }
 
     private fun leaveFullScreen(writer: PrintWriter) {
-        writer.print("\u001B[?1006l\u001B[?1000l\u001B[?2004l\u001B[?7h\u001B[?25h\u001B[?1049l"); writer.flush()
+        writer.print("\u001B[?1006l\u001B[?1002l\u001B[?1000l\u001B[?2004l\u001B[?7h\u001B[?25h\u001B[?1049l"); writer.flush()
+    }
+
+    private fun redirectStderrForFullScreen(): AutoCloseable {
+        val prev = System.err
+        val sink = runCatching {
+            val logPath = tuiLogPath()
+            Files.createDirectories(logPath.parent)
+            PrintStream(Files.newOutputStream(logPath, StandardOpenOption.CREATE, StandardOpenOption.APPEND), true, Charsets.UTF_8)
+        }.getOrElse { PrintStream(OutputStream.nullOutputStream()) }
+        System.setErr(sink)
+        return AutoCloseable {
+            System.setErr(prev)
+            runCatching { sink.flush(); sink.close() }
+        }
+    }
+
+    private fun appendTuiLog(line: String) {
+        runCatching {
+            val logPath = tuiLogPath()
+            Files.createDirectories(logPath.parent)
+            Files.writeString(logPath, "$line\n", Charsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+        }
+    }
+
+    private fun tuiLogPath(): Path {
+        val bothyHome = System.getenv("BOTHY_HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+            ?: Path.of(System.getenv("HOME")?.takeIf { it.isNotBlank() } ?: System.getProperty("user.home", "."), ".bothy")
+        return bothyHome.resolve("logs").resolve("tui.log")
     }
 }

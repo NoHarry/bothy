@@ -8,18 +8,28 @@ import cc.noharry.agent.ItemStatus
 import cc.noharry.agent.RespondResult
 import cc.noharry.agent.TurnInput
 import cc.noharry.agent.TurnOptions
+import cc.noharry.agent.androiduse.appserver.saveAndroidUseEnabled
 import cc.noharry.agent.appserver.AppServerTesting
+import cc.noharry.agent.appserver.memory.MemoryPlugin
 import cc.noharry.agent.appserver.protocol.ApprovalMode
 import cc.noharry.agent.appserver.protocol.ClientRequests
 import cc.noharry.agent.appserver.protocol.ConfigSetOptionParams
+import cc.noharry.agent.appserver.protocol.DataClearParams
 import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.InitializeParams
+import cc.noharry.agent.appserver.protocol.MemoryCategory
+import cc.noharry.agent.appserver.protocol.MemoryRequests
+import cc.noharry.agent.appserver.protocol.MemoryView
+import cc.noharry.agent.appserver.protocol.MemoryWriteParams
 import cc.noharry.agent.appserver.protocol.PROTOCOL_VERSION
+import cc.noharry.agent.appserver.protocol.PluginRequests
 import cc.noharry.agent.appserver.protocol.ServerFeatures
 import cc.noharry.agent.appserver.protocol.ServiceRequests
 import cc.noharry.agent.appserver.protocol.SessionCreateParams
 import cc.noharry.agent.appserver.protocol.SessionListParams
+import cc.noharry.agent.appserver.protocol.SettingsRequests
 import cc.noharry.agent.appserver.protocol.client.AppClient
+import cc.noharry.agent.appserver.protocol.jsonrpc.RequestMethod
 import cc.noharry.agent.runtime.DefaultAgentRuntime
 import cc.noharry.agent.runtime.RuntimeConfig
 import cc.noharry.agent.session.SessionItem
@@ -41,6 +51,8 @@ import cc.noharry.agent.spi.model.ModelRequest
 import cc.noharry.agent.store.MemorySessionStore
 import cc.noharry.bothy.mobile.core.MOBILE_FEATURE_FLAG
 import cc.noharry.bothy.mobile.core.MOBILE_SERVER_NAME
+import cc.noharry.bothy.mobile.core.MobileFrontierPlugin
+import cc.noharry.bothy.mobile.core.MobilePlanMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -105,10 +117,91 @@ class MobileServerTest {
                 ConfigSetOptionParams("approvalMode", JsonPrimitive("APPROVE_ALL")),
             )
             assertEquals(ApprovalMode.APPROVE_ALL, updatedApproval.approvalMode)
+
+            val plugins = client.request(PluginRequests.LIST, Empty).plugins.map { it.id }.toSet()
+            assertTrue(MobileFrontierPlugin.PLUGIN_ID in plugins)
+
+            val planOn = client.request(ClientRequests.CONFIG_SET_OPTION, ConfigSetOptionParams("planMode", JsonPrimitive(true)))
+            assertTrue(planOn.planMode)
+            val planOff = client.request(ClientRequests.CONFIG_SET_OPTION, ConfigSetOptionParams("planMode", JsonPrimitive(false)))
+            assertFalse(planOff.planMode)
+
+            val planGate = MobileActionGate(planModeSupplier = { true })
+            val denied = decide(planGate, "android_action", """{"action":"tap"}""", toolCallId = "plan-1")
+            assertTrue(denied is HookDecision.Deny && denied.reason.contains(MobilePlanMode.ERROR_CODE))
+            assertTrue(decide(planGate, "android_observe", "{}", toolCallId = "plan-2") is HookDecision.Allow)
         } finally {
             client.close()
             scope.cancel()
         }
+    }
+
+    @Test
+    fun clearAllSessionsPaginatedDrainsMultiplePagesAndPropagatesFailures() = runBlocking {
+        val backing = mutableListOf("s1", "s2", "s3", "s4", "s5")
+        val deleted = clearAllSessionsPaginated(
+            pageLimit = 2,
+            listPage = { limit -> backing.take(limit) },
+            deleteSession = { id -> assertTrue(backing.remove(id)) },
+        )
+        assertEquals(5, deleted)
+        assertTrue(backing.isEmpty())
+
+        val failingBacking = mutableListOf("s1", "s2")
+        val deleteFailure = runCatching {
+            clearAllSessionsPaginated(
+                pageLimit = 1,
+                listPage = { limit -> failingBacking.take(limit) },
+                deleteSession = { id ->
+                    if (id == "s2") error("disk write error")
+                    failingBacking.remove(id)
+                },
+            )
+        }.exceptionOrNull()
+        assertEquals("disk write error", deleteFailure?.message)
+
+        val stuckFailure = runCatching {
+            clearAllSessionsPaginated(
+                pageLimit = 2,
+                listPage = { listOf("stuck-id") },
+                deleteSession = { /* intentionally fails to remove */ },
+            )
+        }.exceptionOrNull()
+        assertTrue(stuckFailure is IllegalStateException)
+    }
+
+    @Test
+    fun dataClearRpcDeletesAllSessionsAndMemoryEndToEnd() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        BothyMobileServer.install(app)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val client = AppClient(BothyMobileServer.connect(app), scope)
+        try {
+            client.initialize(InitializeParams(clientName = "bothy-mobile-clear-test", clientVersion = "1.0.0"))
+            repeat(3) { idx -> client.createSession(SessionCreateParams(title = "Session $idx")) }
+            val readMemory = RequestMethod(MemoryPlugin.MEMORY_READ_METHOD, Empty.serializer(), MemoryView.serializer())
+            client.request(MemoryRequests.WRITE, MemoryWriteParams(MemoryCategory.IDENTITY, "Prefers concise replies"))
+            assertEquals(3, client.listSessions(SessionListParams()).items.size)
+            assertTrue(client.request(readMemory, Empty).memories.isNotEmpty())
+
+            val result = client.request(SettingsRequests.DATA_CLEAR, DataClearParams(also = listOf("memory")))
+            assertTrue(result.cleared)
+            assertTrue(client.listSessions(SessionListParams()).items.isEmpty())
+            assertTrue(client.request(readMemory, Empty).memories.isEmpty())
+        } finally {
+            client.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun deviceCapabilityStatusReadsPersistedAndroidUseEnabledSwitch() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        saveAndroidUseEnabled(app, false)
+        assertFalse(BothyMobileServer.deviceCapabilityStatus(app).androidUseEnabled)
+        saveAndroidUseEnabled(app, true)
+        assertTrue(BothyMobileServer.deviceCapabilityStatus(app).androidUseEnabled)
     }
 
     @Test

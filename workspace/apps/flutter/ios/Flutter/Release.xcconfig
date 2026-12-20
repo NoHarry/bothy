@@ -1,3 +1,0 @@
-#include "Generated.xcconfig"
-// BothyMobileCore.xcframework targets arm64 device and Apple Silicon arm64 simulator (no x86_64 simulator slice).
-EXCLUDED_ARCHS[sdk=iphonesimulator*]=$(inherited) x86_64

@@ -1,7 +1,7 @@
 package cc.noharry.agent.appserver.image
+
 import android.content.Context
 import android.graphics.BitmapFactory
-import android.util.Base64
 import cc.noharry.agent.appserver.protocol.GeneratedImageResult
 import cc.noharry.agent.appserver.protocol.ImageModelConfig
 import cc.noharry.agent.appserver.protocol.view.GENERATED_IMAGES_DIR
@@ -15,13 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -31,20 +25,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
 
-internal sealed interface ImageResult {
-    data class Success(val image: GeneratedImageResult) : ImageResult
-    data class Failure(val message: String, val elapsedMillis: Long) : ImageResult
-}
-
-/** What an images/generations response carried for its first image. */
-internal sealed interface ImagePayload {
-    class Inline(val bytes: ByteArray) : ImagePayload
-    data class Remote(val url: String) : ImagePayload
-}
-
 /**
- * Calls an OpenAI-compatible image endpoint. A run hands its bytes to the log writer; settings and debug calls
- * keep their existing small file cache. Only the resulting reference reaches tool results and model input.
+ * Android OkHttp + BitmapFactory implementation calling an OpenAI-compatible image endpoint.
  */
 internal class ImageGenerator(private val context: Context) {
     suspend fun generate(
@@ -62,7 +44,6 @@ internal class ImageGenerator(private val context: Context) {
             config.validationError() != null -> return@withContext failure(config.validationError().orEmpty())
             prompt.isBlank() -> return@withContext failure("The prompt is empty.")
         }
-        // One shared pool and dispatcher; only the timeouts differ per configuration.
         val client = SHARED_CLIENT.newBuilder().callTimeout(config.timeoutMillis, TimeUnit.MILLISECONDS)
             .readTimeout(config.timeoutMillis, TimeUnit.MILLISECONDS).build()
         try {
@@ -71,12 +52,10 @@ internal class ImageGenerator(private val context: Context) {
                 .header("Authorization", "Bearer $key").post(body).build()
             val reply = client.newCall(request).await(MAX_RESPONSE_BYTES)
             val raw = reply.body.toString(Charsets.UTF_8)
-            // Some providers echo the presented key in auth errors.
             if (!reply.ok) return@withContext failure("HTTP ${reply.code}: ${raw.replace(key, "***").take(ERROR_BODY_CHARS)}")
             val response = Json.parseToJsonElement(raw).jsonObject
             val bytes = when (val payload = parseImagePayload(response)) {
                 is ImagePayload.Inline -> payload.bytes
-                // Signed result URLs carry their own authorisation; the API key is not sent to them.
                 is ImagePayload.Remote -> {
                     val image = client.newCall(Request.Builder().url(payload.url).build()).await(MAX_IMAGE_BYTES)
                     if (!image.ok) return@withContext failure("Image download failed: HTTP ${image.code}")
@@ -96,10 +75,6 @@ internal class ImageGenerator(private val context: Context) {
 
 private class HttpReply(val code: Int, val ok: Boolean, val body: ByteArray)
 
-/**
- * Runs the call so a cancelled run (Stop) cancels the HTTP exchange at once instead of waiting out the timeout, and
- * reads at most [maxBytes] so an oversized reply fails instead of exhausting memory.
- */
 private suspend fun Call.await(maxBytes: Long): HttpReply = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
@@ -139,7 +114,6 @@ private fun saveGeneratedImage(directory: File, bytes: ByteArray, keep: Int): Ge
     directory.mkdirs()
     val file = File(directory, "${screenFileName(IMAGE_NAME_PREFIX)}.${imageExtension(bytes)}")
     file.writeBytes(bytes)
-    // Generated files are a cache for the screen, not a gallery: only a session's newest are kept.
     directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(keep)?.forEach { it.delete() }
     return GeneratedImageResult(
         reference = "$GENERATED_IMAGES_DIR/${directory.name}/${file.name}",
@@ -151,35 +125,9 @@ private fun saveGeneratedImage(directory: File, bytes: ByteArray, keep: Int): Ge
     )
 }
 
-internal fun imageRequestBody(config: ImageModelConfig, prompt: String): JsonObject = buildJsonObject {
-    put("model", config.model)
-    put("prompt", prompt)
-    put("n", 1)
-    if (config.size.isNotBlank()) put("size", config.size)
-}
-
-/** The first image of an images/generations response: inline base64 wins over a URL. */
-internal fun parseImagePayload(response: JsonObject): ImagePayload? {
-    val first = response["data"]?.jsonArray?.firstOrNull()?.jsonObject ?: return null
-    first["b64_json"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { encoded ->
-        return ImagePayload.Inline(Base64.decode(encoded.substringAfter("base64,"), Base64.DEFAULT))
-    }
-    return first["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-        ?.let(ImagePayload::Remote)
-}
-
-private fun revisedPrompt(response: JsonObject): String? =
-    response["data"]?.jsonArray?.firstOrNull()?.jsonObject?.get("revised_prompt")?.jsonPrimitive?.contentOrNull
-
-/** Folder for generations started outside a session (settings test, adb); cleared with runtime data. */
-internal const val IMAGE_TEST_SESSION = "image-model-test"
-
-/** Test pictures only need to outlive their preview. */
-internal const val TEST_IMAGES_KEPT = 3
 private const val IMAGE_NAME_PREFIX = "img"
 private const val MAX_KEPT_IMAGES = 30
 private const val MEGABYTE = 1_048_576L
-/** A 4K PNG as base64 is about 16 MB; JSON beyond this is not an image reply. */
 private const val MAX_RESPONSE_BYTES = 32 * MEGABYTE
 private const val MAX_IMAGE_BYTES = 24 * MEGABYTE
 private const val BUFFER_BYTES = 64 * 1024

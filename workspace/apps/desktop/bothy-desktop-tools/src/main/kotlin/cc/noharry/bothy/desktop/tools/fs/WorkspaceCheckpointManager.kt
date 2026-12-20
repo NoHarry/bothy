@@ -114,11 +114,18 @@ class WorkspaceCheckpointManager(
         activeBaselines.clear()
     }
 
-    fun recordManagedMutation(threadId: String, mutation: ManagedFileMutation) { activeBaselines[threadId]?.recordManaged(mutation) }
+    fun recordManagedMutation(threadId: String, mutation: ManagedFileMutation) {
+        val baseline = activeBaselines[threadId]
+        if (baseline != null) baseline.recordManaged(mutation) else if (activeBaselines.isNotEmpty()) store.markExternalMutation()
+    }
     fun recordManagedMutation(baseline: TurnBaseline, mutation: ManagedFileMutation) { baseline.recordManaged(mutation) }
     fun recordShellActivity(threadId: String? = null) {
         val exact = threadId?.let { activeBaselines[it] }
-        if (exact != null) exact.shellOrUnattributed = true else activeBaselines.values.forEach { it.shellOrUnattributed = true }
+        when {
+            exact != null -> exact.recordShell()
+            activeBaselines.isNotEmpty() -> activeBaselines.values.forEach { it.recordShell() }
+            else -> store.markExternalMutation()
+        }
     }
     fun recordUnattributedActivity(threadId: String? = null) = recordShellActivity(threadId)
 
@@ -145,11 +152,13 @@ class WorkspaceCheckpointManager(
         return WorkspaceMutationDiff(added.isNotEmpty() || modified.isNotEmpty() || deleted.isNotEmpty(), added.sorted(), modified.sorted(), deleted.sorted(), beforeComplete && afterComplete)
     }
 
-    fun beginTurn(threadId: String, turnId: String): TurnBaseline {
+    @JvmOverloads
+    fun beginTurn(threadId: String, turnId: String, readOnly: Boolean = false): TurnBaseline {
         ensureOpen()
-        val hold = store.acquireTurnHold()
-        val baseline = TurnBaseline(turnId, threadId, hold)
-        if (hasExternalActiveProcesses()) hold.overlapped = true
+        val hold = store.acquireTurnHold(readOnly = readOnly)
+        val baseline = TurnBaseline(turnId, threadId, hold, readOnly = readOnly)
+        if (readOnly) return baseline
+        if (hasExternalActiveProcesses()) { hold.sawWriterOverlap = true; hold.overlapped = true }
         activeBaselines[threadId]?.let { prev -> prev.lockHold.overlapped = true; hold.overlapped = true }
         activeBaselines[threadId] = baseline
         try {
@@ -163,12 +172,18 @@ class WorkspaceCheckpointManager(
         val effectiveTurnId = turnIdOverride?.takeIf { it.isNotBlank() } ?: baseline.turnId
         try {
             ensureOpen()
-            if (baseline.lockHold.overlapped || hasExternalActiveProcesses()) {
-                store.recordBlocked(profileBytes, baseline.threadId, effectiveTurnId, "overlapped-concurrent-turn-or-process"); return null
+            if (baseline.readOnly) return null
+            val hasLocalMutations = baseline.shellOrUnattributed || baseline.managedMutations.isNotEmpty()
+            if (baseline.lockHold.isOverlappedForCommit(hasLocalMutations) || hasExternalActiveProcesses()) {
+                if (hasLocalMutations) store.recordBlocked(profileBytes, baseline.threadId, effectiveTurnId, "overlapped-concurrent-turn-or-process")
+                return null
             }
             val (entries, preimages, blockedReason) = computeDiff(baseline)
             if (blockedReason != null) { store.recordBlocked(profileBytes, baseline.threadId, effectiveTurnId, blockedReason); return null }
-            if (entries.isEmpty() || (!baseline.shellOrUnattributed && baseline.managedMutations.isEmpty() && entries.none { it.attributed })) return null
+            if (entries.isEmpty() || (!hasLocalMutations && entries.none { it.attributed })) return null
+            if (baseline.lockHold.isOverlappedForCommit(hasLocalMutations = true) || hasExternalActiveProcesses()) {
+                store.recordBlocked(profileBytes, baseline.threadId, effectiveTurnId, "overlapped-concurrent-turn-or-process"); return null
+            }
             return store.recordReady(profileBytes, baseline.threadId, effectiveTurnId, System.currentTimeMillis(), entries, preimages)
         } catch (err: Throwable) {
             if (!closed.get()) runCatching { store.recordBlocked(profileBytes, baseline.threadId, effectiveTurnId, "checkpoint-commit-failed") }
@@ -469,12 +484,24 @@ class WorkspaceCheckpointManager(
         val currentPerms: Set<PosixFilePermission>?, val beforeBytes: ByteArray?, val beforePerms: Set<PosixFilePermission>?,
     )
 
-    class TurnBaseline internal constructor(val turnId: String, val threadId: String, internal val lockHold: WorkspaceCheckpointStore.TurnLockHold) {
+    class TurnBaseline internal constructor(
+        val turnId: String,
+        val threadId: String,
+        internal val lockHold: WorkspaceCheckpointStore.TurnLockHold,
+        val readOnly: Boolean = false,
+    ) {
         internal val entries = LinkedHashMap<String, BaselineEntry>()
         internal val managedMutations = ConcurrentHashMap<String, MutableList<ManagedFileMutation>>()
         @Volatile internal var complete: Boolean = true
         @Volatile internal var shellOrUnattributed: Boolean = false
-        internal fun recordManaged(mutation: ManagedFileMutation) { managedMutations.computeIfAbsent(mutation.path) { mutableListOf() }.add(mutation) }
+        internal fun recordManaged(mutation: ManagedFileMutation) {
+            managedMutations.computeIfAbsent(mutation.path) { mutableListOf() }.add(mutation)
+            lockHold.markMutated()
+        }
+        internal fun recordShell() {
+            shellOrUnattributed = true
+            lockHold.markMutated()
+        }
         internal fun releaseLock() = lockHold.release()
     }
 
@@ -491,8 +518,13 @@ class WorkspaceCheckpointManager(
 
         fun defaultBothyHome(envLookup: (String) -> String? = System::getenv): Path = WorkspaceCheckpointStore.defaultBothyHome(envLookup)
 
-        fun acquireWorkspaceTurnHold(canonicalWorkspaceRoot: Path, bothyHome: Path = WorkspaceCheckpointStore.defaultBothyHome()): AutoCloseable {
-            val hold = WorkspaceCheckpointStore(canonicalWorkspaceRoot, bothyHome).acquireTurnHold()
+        @JvmOverloads
+        fun acquireWorkspaceTurnHold(
+            canonicalWorkspaceRoot: Path,
+            bothyHome: Path = WorkspaceCheckpointStore.defaultBothyHome(),
+            readOnly: Boolean = false,
+        ): AutoCloseable {
+            val hold = WorkspaceCheckpointStore(canonicalWorkspaceRoot, bothyHome).acquireTurnHold(readOnly = readOnly)
             return AutoCloseable { hold.release() }
         }
 

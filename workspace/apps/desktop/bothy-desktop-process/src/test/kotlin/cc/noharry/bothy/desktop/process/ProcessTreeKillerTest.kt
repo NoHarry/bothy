@@ -22,12 +22,13 @@ class ProcessTreeKillerTest {
         val child = ProcessBuilder(
             "python3",
             "-c",
-            "import fcntl, sys, time; f = open(sys.argv[1], 'r+'); fcntl.flock(f.fileno(), fcntl.LOCK_EX); print('LOCKED', flush=True); time.sleep(0.4)",
+            "import fcntl, sys; f = open(sys.argv[1], 'r+'); fcntl.flock(f.fileno(), fcntl.LOCK_EX); print('LOCKED', flush=True); sys.stdin.readline()",
             lockFile.toString(),
         ).start()
         try {
             assertEquals("LOCKED", child.inputStream.bufferedReader().readLine())
             assertTrue("isFlockHeld must detect active flock(2)", ProcessTreeKiller.isFlockHeld(lockFile))
+            child.outputStream.close()
             assertEquals(0, child.waitFor())
             assertFalse("isFlockHeld must report released flock(2) as not held", ProcessTreeKiller.isFlockHeld(lockFile))
         } finally {

@@ -4,7 +4,7 @@
 
 ## 目标
 
-Bothy 车机/平板版的手机界面、平板/车机控制台和悬浮窗共用同一个 `bothy-server`，像 Codex 的 app-server：前端都是它的客户端，只通过协议说话。独立手机版（Flutter，`workspace/apps/flutter/`）则运行轻量的 `bothy-mobile-server`（无车机/语音/本地大模型依赖），经平台通道桥接同一通用协议。
+Bothy 车机/平板版的手机界面、平板/车机控制台和悬浮窗共用同一个 `bothy-server`，像 Codex 的 app-server：前端都是它的客户端，只通过协议说话。独立手机版（Compose Multiplatform，`bothy-mobile-android` 与 `workspace/apps/ios/`）则运行轻量的 `bothy-mobile-server` / `bothy-mobile-core`（无车机/语音/本地大模型依赖），经纯 KMP `bothy-client` 进程内通道桥接同一通用协议。
 
 - 通用的运行时、会话、模型、MCP、用量等逻辑在运行时仓的 `agent-app-server`；模型服务（含 DeepSeek）和操作屏幕来自运行时发布的 `agent-app-models` 和 `agent-android-use`；设备工具、卡片、画页面、记忆、生图、计划和 A2A 各是本仓 `workspace/apps/android/plugins/` 下的一个源码模块。服务端从 manifest 加载模型服务、操作屏幕和设备工具插件；Bothy 自己的语音、本机模型、检查和 Playground 在 `bothy-server`，都不含界面。
 - 前端只通过协议（通用的 `agent-app-protocol` 加上 Bothy 的 `bothy-protocol`）和服务端说话：发请求、收通知、答服务端发来的请求（审批）。

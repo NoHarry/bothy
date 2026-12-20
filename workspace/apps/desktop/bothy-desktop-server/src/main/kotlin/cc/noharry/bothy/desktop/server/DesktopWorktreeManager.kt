@@ -52,7 +52,29 @@ internal class DesktopWorktreeManager(
 
     fun bindServer(server: AppServer) { serverRef.set(server) }
     internal fun activeResourcesFor(workspaceId: String): WorkspaceResources? = resources[workspaceId]
+    internal fun allActiveResources(): List<WorkspaceResources> = resources.values.toList()
     suspend fun isIsolatedWorktreeSession(sessionId: String): Boolean = resolveSessionWorkspaceId(sessionId) != null
+
+    internal suspend fun provisionForSubagent(
+        parentSessionId: SessionId,
+        childSessionId: SessionId,
+        policy: AgentProfilePolicy,
+    ): String? {
+        if (policy.workspace == WorkspaceIsolationMode.INHERIT) return null
+        val parentRec = store.getSummary(parentSessionId, includeDeleted = false)
+        val treeId = parentRec?.treeId ?: TreeId(parentSessionId.value.substringBefore(':'))
+        val memberSuffix = childSessionId.value.removePrefix("${treeId.value}:").replace(':', '-').ifBlank { childSessionId.value }
+        val wsId = resolveWorkspaceId(
+            treeId = treeId,
+            memberName = memberSuffix,
+            preset = policy.basePreset,
+            isolation = policy.workspace,
+            requestedWorkspaceId = null,
+            parallelWriterCount = resources.size,
+        ) ?: return null
+        sessionWorkspaceCache[childSessionId.value] = wsId
+        return wsId
+    }
 
     fun routingToolProviders(): List<ToolProvider> = primary.toolProviders().map { base ->
         WorkspaceRoutingToolProvider(base, base.providerId == ApplyPatchToolProvider.PROVIDER_ID) { sid, pid ->
@@ -75,11 +97,8 @@ internal class DesktopWorktreeManager(
         return when (isolation) {
             WorkspaceIsolationMode.INHERIT -> null
             WorkspaceIsolationMode.ISOLATED -> provisionNew(treeId, memberName, role)
-            WorkspaceIsolationMode.ISOLATED_WHEN_PARALLEL -> when {
-                io { backend.isGitRepository() } -> provisionNew(treeId, memberName, role)
-                parallelWriterCount >= 1 -> throw WorktreeException(WorktreeErrorCodes.NOT_A_GIT_REPO, "Parallel Swarm writers require a Git repository for isolated worktrees.")
-                else -> null
-            }
+            WorkspaceIsolationMode.ISOLATED_WHEN_PARALLEL ->
+                if (io { backend.isGitRepository() }) provisionNew(treeId, memberName, role) else null
             WorkspaceIsolationMode.ISOLATED_WHEN_NEEDED -> if (parallelWriterCount >= 1 && io { backend.isGitRepository() }) provisionNew(treeId, memberName, role) else null
         }
     }

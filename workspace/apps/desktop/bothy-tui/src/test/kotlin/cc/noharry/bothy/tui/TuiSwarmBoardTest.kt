@@ -141,6 +141,8 @@ class TuiSwarmBoardTest {
         assertEquals(ParsedSwarmCommand.Close("worker-1", "done"), TuiSwarmCommandParser.parseSwarm("close worker-1 done"))
         assertEquals(ParsedSwarmCommand.Close(null, null), TuiSwarmCommandParser.parseSwarm("close all"))
         assertTrue(TuiSwarmCommandParser.parseSwarm("post ").let { it is ParsedSwarmCommand.UsageError })
+        assertEquals(ParsedSwarmCommand.LaunchTask("帮我并行重构模块"), TuiSwarmCommandParser.parseSwarm("帮我并行重构模块"))
+        assertTrue(TuiSwarmCommandParser.parseSwarm("help").let { it is ParsedSwarmCommand.UsageError })
 
         assertEquals(ParsedWorktreeCommand.ListAll, TuiSwarmCommandParser.parseWorktree("/worktrees", ""))
         assertEquals(ParsedWorktreeCommand.Diff("wt-1"), TuiSwarmCommandParser.parseWorktree("/worktree", "diff wt-1"))
@@ -278,7 +280,10 @@ class TuiSwarmBoardTest {
                     val session = TuiClientSession(AppClient(channel, scope))
                     try {
                         session.initialize(interactive = true, maxApprovalMode = ApprovalMode.APPROVE_ALL)
-                        val created = session.createAndFocusSession(title = "uds-swarm")
+                        val created = session.createAndFocusSession(title = null)
+                        val sum = session.runTurn(prompt = "[Swarm Mode] task", titleHint = "/swarm 绘制鹈鹕骑车动画")
+                        assertEquals("绘制鹈鹕骑车动画", sum.sessionTitle)
+                        assertEquals("绘制鹈鹕骑车动画", session.listSessions().items.first { it.sessionId == created.sessionId }.title)
                         val status = session.swarmStatus()
                         assertEquals(created.sessionId, status.sessionId)
                         assertTrue(status.members.isEmpty())

@@ -3229,6 +3229,9 @@
               "type": "null"
             }
           ]
+        },
+        "planMode": {
+          "type": "boolean"
         }
       },
       "required": [

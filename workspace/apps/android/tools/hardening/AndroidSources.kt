@@ -1,6 +1,8 @@
 package cc.noharry.bothy.hardening
 
-private val testSource = Regex("""(?:test|androidTest|screenshotTest|testFixtures|unitTest)(?:$|[A-Z])""")
+private val testSource = Regex(
+    """(?:test|androidTest|androidUnitTest|androidHostTest|androidInstrumentedTest|commonTest|jvmTest|iosTest|iosArm64Test|iosSimulatorArm64Test|screenshotTest|testFixtures|unitTest)(?:$|[A-Z])""",
+)
 
 internal fun isProductionSourceSet(name: String): Boolean = !testSource.matchesAt(name, 0)
 

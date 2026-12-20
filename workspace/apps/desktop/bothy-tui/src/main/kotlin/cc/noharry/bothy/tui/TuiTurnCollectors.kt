@@ -3,6 +3,7 @@ package cc.noharry.bothy.tui
 import cc.noharry.agent.appserver.protocol.ServerNotifications
 import cc.noharry.agent.appserver.protocol.TurnStatus
 import cc.noharry.agent.appserver.protocol.client.AppClient
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -18,44 +19,64 @@ internal fun CoroutineScope.launchTurnCollectors(
     launchStatusCollectors(client, state, listener, advanceCursor) +
     launchTerminalCollectors(client, state, listener, advanceCursor)
 
+internal fun mapItemDelta(kind: String?, itemId: String, text: String, attemptId: String?): TuiTraceEvent = when {
+    ".toolprep." in itemId -> TuiTraceEvent.ToolCallDrafting(
+        itemId = itemId,
+        tool = itemId.substringAfter(".toolprep.").ifBlank { "tool" },
+        deltaChars = text.toIntOrNull() ?: text.length,
+        attemptId = attemptId,
+    )
+    kind == "reasoning" || itemId.endsWith(".reason") -> TuiTraceEvent.ReasoningDelta(itemId, text, attemptId)
+    kind == "tool_call" -> TuiTraceEvent.ToolOutputDelta(itemId, text, attemptId)
+    else -> TuiTraceEvent.TextDelta(itemId, text, attemptId)
+}
+
 private fun CoroutineScope.launchItemCollectors(
     client: AppClient,
     state: TurnCollectState,
     listener: TuiTurnListener,
     advanceCursor: (Long) -> Unit,
-): List<Job> = listOf(
-    launch(start = CoroutineStart.UNDISPATCHED) {
-        client.notificationsOf(ServerNotifications.ITEM_DELTA).collect { n ->
-            if (n.sessionId == state.sid) listener.onEvent(TuiTraceEvent.TextDelta(n.itemId, n.text, n.attemptId))
-        }
-    },
-    launch(start = CoroutineStart.UNDISPATCHED) {
-        client.notificationsOf(ServerNotifications.ITEM_STARTED).collect { n ->
-            if (n.sessionId != state.sid) return@collect
-            advanceCursor(n.cursorSeq)
-            if (n.item.kind == "tool_call") state.seenToolIds += n.item.itemId
-            emitSessionItemStarted(n.item, listener)
-        }
-    },
-    launch(start = CoroutineStart.UNDISPATCHED) {
-        client.notificationsOf(ServerNotifications.ITEM_COMPLETED).collect { n ->
-            if (n.sessionId != state.sid) return@collect
-            advanceCursor(n.cursorSeq)
-            if (n.item.kind == "tool_call") state.seenToolIds += n.item.itemId
-            emitSessionItemCompleted(n.item, listener)
-        }
-    },
-    launch(start = CoroutineStart.UNDISPATCHED) {
-        client.notificationsOf(ServerNotifications.ITEM_INVALIDATED).collect { n ->
-            if (n.sessionId == state.sid) listener.onEvent(TuiTraceEvent.OutputInvalidated(n.turnId, n.attemptId, n.itemIds, n.reason))
-        }
-    },
-    launch(start = CoroutineStart.UNDISPATCHED) {
-        client.notificationsOf(ServerNotifications.USAGE_UPDATED).collect { n ->
-            if (n.sessionId == state.sid) { state.lastUsage.set(n.usage); listener.onEvent(TuiTraceEvent.UsageSnapshot(n.usage)) }
-        }
-    },
-)
+): List<Job> {
+    val itemKindById = ConcurrentHashMap<String, String>()
+    return listOf(
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            client.notificationsOf(ServerNotifications.ITEM_DELTA).collect { n ->
+                if (n.sessionId == state.sid) listener.onEvent(mapItemDelta(itemKindById[n.itemId], n.itemId, n.text, n.attemptId))
+            }
+        },
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            client.notificationsOf(ServerNotifications.ITEM_STARTED).collect { n ->
+                if (n.sessionId != state.sid) return@collect
+                advanceCursor(n.cursorSeq); itemKindById[n.item.itemId] = n.item.kind
+                if (n.item.kind == "tool_call") state.seenToolIds += n.item.itemId
+                emitSessionItemStarted(n.item, listener)
+            }
+        },
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            client.notificationsOf(ServerNotifications.ITEM_UPDATED).collect { n ->
+                if (n.sessionId == state.sid) itemKindById[n.item.itemId] = n.item.kind
+            }
+        },
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            client.notificationsOf(ServerNotifications.ITEM_COMPLETED).collect { n ->
+                if (n.sessionId != state.sid) return@collect
+                advanceCursor(n.cursorSeq); itemKindById[n.item.itemId] = n.item.kind
+                if (n.item.kind == "tool_call") state.seenToolIds += n.item.itemId
+                emitSessionItemCompleted(n.item, listener)
+            }
+        },
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            client.notificationsOf(ServerNotifications.ITEM_INVALIDATED).collect { n ->
+                if (n.sessionId == state.sid) listener.onEvent(TuiTraceEvent.OutputInvalidated(n.turnId, n.attemptId, n.itemIds, n.reason))
+            }
+        },
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            client.notificationsOf(ServerNotifications.USAGE_UPDATED).collect { n ->
+                if (n.sessionId == state.sid) { state.lastUsage.set(n.usage); listener.onEvent(TuiTraceEvent.UsageSnapshot(n.usage)) }
+            }
+        },
+    )
+}
 
 private fun CoroutineScope.launchStatusCollectors(
     client: AppClient,
@@ -76,6 +97,11 @@ private fun CoroutineScope.launchStatusCollectors(
     launch(start = CoroutineStart.UNDISPATCHED) {
         client.notificationsOf(ServerNotifications.QUESTION_ASKED).collect { n ->
             if (n.sessionId == state.sid) { state.pendingQuestion.set(n.questionId); listener.onEvent(TuiTraceEvent.QuestionAsked(n.questionId, n.text, n.choices)) }
+        }
+    },
+    launch(start = CoroutineStart.UNDISPATCHED) {
+        client.notificationsOf(ServerNotifications.SESSION_SUBAGENT_EVENT).collect { n ->
+            if (n.sessionId == state.sid) { advanceCursor(n.cursorSeq); listener.onEvent(TuiTraceEvent.SubagentEvent(n.childSessionId, n.kind, n.label, n.status)) }
         }
     },
 )

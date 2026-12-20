@@ -6,27 +6,31 @@ import com.github.ajalt.mordant.rendering.TextStyles
 import java.util.Locale
 
 /**
- * Refined Codex / OpenCode-inspired dark terminal palette & box-drawing helpers.
- * Automatically degrades to clean plain text when ANSI is disabled (pipes / tests).
+ * Refined Bothy / Claude Code / Codex-inspired dark terminal palette & box-drawing helpers.
+ * Matches Bothy Desktop's calm emerald + slate identity and degrades cleanly when ANSI is off.
  */
 internal class TuiTheme(val ansi: Boolean) {
-    private val accentColor = TextColors.rgb("#7dcfff")
-    private val brandColor = TextColors.rgb("#89b4fa")
-    private val borderColor = TextColors.rgb("#45475a")
-    private val mutedColor = TextColors.rgb("#7f849c")
-    private val subtleColor = TextColors.rgb("#a6adc8")
-    private val okColor = TextColors.rgb("#a6e3a1")
-    private val warnColor = TextColors.rgb("#f9e2af")
-    private val errColor = TextColors.rgb("#f38ba8")
-    private val codeColor = TextColors.rgb("#cba6f7")
-    private val selBg = TextColors.rgb("#313244").bg
-    private val selText = (TextStyles.bold + TextColors.rgb("#cdd6f4") + selBg)
+    private val accentColor = TextColors.rgb("#78d5a3")
+    private val brandColor = TextColors.rgb("#78d5a3")
+    private val infoColor = TextColors.rgb("#89b4fa")
+    private val borderColor = TextColors.rgb("#3a3d46")
+    private val mutedColor = TextColors.rgb("#767b89")
+    private val subtleColor = TextColors.rgb("#b4bac8")
+    private val okColor = TextColors.rgb("#78d5a3")
+    private val warnColor = TextColors.rgb("#f0b86e")
+    private val errColor = TextColors.rgb("#e87d8c")
+    private val codeColor = TextColors.rgb("#c9a6f5")
+    private val userBg = TextColors.rgb("#252830").bg
+    private val userText = (TextColors.rgb("#eceff4") + userBg)
+    private val selBg = TextColors.rgb("#26352e").bg
+    private val selText = (TextStyles.bold + TextColors.rgb("#eceff4") + selBg)
 
     private fun apply(style: TextStyle, s: String): String = if (ansi) style(s) else s
 
     fun brand(s: String): String = apply(TextStyles.bold + brandColor, s)
     fun accent(s: String): String = apply(accentColor, s)
     fun accentBold(s: String): String = apply(TextStyles.bold + accentColor, s)
+    fun info(s: String): String = apply(infoColor, s)
     fun bold(s: String): String = if (ansi) TextStyles.bold(s) else s
     fun dim(s: String): String = apply(mutedColor, s)
     fun subtle(s: String): String = apply(subtleColor, s)
@@ -36,6 +40,7 @@ internal class TuiTheme(val ansi: Boolean) {
     fun err(s: String): String = apply(errColor, s)
     fun code(s: String): String = apply(codeColor, s)
     fun italicDim(s: String): String = apply(TextStyles.italic + mutedColor, s)
+    fun userBar(s: String): String = apply(userText, s)
     fun selectedRow(s: String): String = apply(selText, s)
 
     fun rule(width: Int): String = border("─".repeat(width.coerceIn(24, 100)))

@@ -13,6 +13,7 @@ import cc.noharry.agent.appserver.protocol.InitializeResult
 import cc.noharry.agent.appserver.protocol.ServerNotifications
 import cc.noharry.agent.appserver.protocol.SessionCreateParams
 import cc.noharry.agent.appserver.protocol.SessionExportMetricsResult
+import cc.noharry.agent.appserver.protocol.SessionForkParams
 import cc.noharry.agent.appserver.protocol.SessionItemDto
 import cc.noharry.agent.appserver.protocol.SessionListParams
 import cc.noharry.agent.appserver.protocol.SessionOpenParams
@@ -21,6 +22,7 @@ import cc.noharry.agent.appserver.protocol.SessionReadParams
 import cc.noharry.agent.appserver.protocol.SessionReadResult
 import cc.noharry.agent.appserver.protocol.SessionResyncRequiredNotification
 import cc.noharry.agent.appserver.protocol.SessionSummaryDto
+import cc.noharry.agent.appserver.protocol.SessionUpdateMetadataParams
 import cc.noharry.agent.appserver.protocol.SwarmBoardParams
 import cc.noharry.agent.appserver.protocol.SwarmBoardResult
 import cc.noharry.agent.appserver.protocol.SwarmCloseParams
@@ -30,19 +32,29 @@ import cc.noharry.agent.appserver.protocol.SwarmPostResult
 import cc.noharry.agent.appserver.protocol.SwarmStatusResult
 import cc.noharry.agent.appserver.protocol.TurnStartParams
 import cc.noharry.agent.appserver.protocol.TurnStatus
+import cc.noharry.agent.appserver.protocol.TurnSteerParams
+import cc.noharry.agent.appserver.protocol.TurnSteerResult
 import cc.noharry.agent.appserver.protocol.UsageDto
 import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.bothy.desktop.protocol.CheckpointListResult
+import cc.noharry.bothy.desktop.protocol.DesktopProcessKillResult
+import cc.noharry.bothy.desktop.protocol.DesktopProcessesListResult
+import cc.noharry.bothy.desktop.protocol.DesktopSessionCompactResult
+import cc.noharry.bothy.desktop.protocol.DesktopSkillsListResult
 import cc.noharry.bothy.desktop.protocol.TurnUndoResult
 import cc.noharry.bothy.desktop.protocol.WorkspaceStatusResult
 import cc.noharry.bothy.desktop.protocol.WorktreeDiffResult
 import cc.noharry.bothy.desktop.protocol.WorktreeDiscardResult
 import cc.noharry.bothy.desktop.protocol.WorktreeIntegrateResult
 import cc.noharry.bothy.desktop.protocol.WorktreeListResult
+import cc.noharry.bothy.desktop.protocol.compactDesktopSession
 import cc.noharry.bothy.desktop.protocol.diffWorktree
 import cc.noharry.bothy.desktop.protocol.discardWorktree
 import cc.noharry.bothy.desktop.protocol.integrateWorktree
+import cc.noharry.bothy.desktop.protocol.killDesktopProcess
 import cc.noharry.bothy.desktop.protocol.listCheckpoints
+import cc.noharry.bothy.desktop.protocol.listDesktopProcesses
+import cc.noharry.bothy.desktop.protocol.listDesktopSkills
 import cc.noharry.bothy.desktop.protocol.listWorktrees
 import cc.noharry.bothy.desktop.protocol.undoTurn
 import cc.noharry.bothy.desktop.protocol.workspaceStatus
@@ -74,6 +86,7 @@ class TuiClientSession(
 ) {
     var client: AppClient = initialClient; private set
     var focusedSessionId: String = ""; private set
+    var focusedSessionTitle: String? = null; private set
     var lastCursorSeq: Long = 0L; private set
     var lastInit: InitializeResult? = preInitialized; private set
     var lastConfig: ConfigSnapshotDto? = null; private set
@@ -132,8 +145,12 @@ class TuiClientSession(
         resyncWatcher = null
     }
 
-    fun startSwarmWatcher(scope: CoroutineScope, onUpdated: () -> Unit = {}) {
-        swarmWatcher.start(scope, client, onUpdated)
+    fun startSwarmWatcher(
+        scope: CoroutineScope,
+        onError: (Throwable) -> Unit = {},
+        onUpdated: () -> Unit = {},
+    ) {
+        swarmWatcher.start(scope, client, onUpdated, onError)
     }
 
     fun stopSwarmWatcher() {
@@ -146,6 +163,7 @@ class TuiClientSession(
         val summary = client.createSession(SessionCreateParams(title = title, approvalMode = approvalMode))
         val sub = client.subscribe(summary.sessionId, focus = true)
         focusedSessionId = summary.sessionId
+        focusedSessionTitle = summary.title?.takeIf { it.isNotBlank() }
         lastCursorSeq = sub.cursorSeq
         swarmState.reset(summary.sessionId)
         return summary
@@ -158,9 +176,18 @@ class TuiClientSession(
         val read = client.readSession(SessionReadParams(sessionId = summary.sessionId, limit = 200))
         val sub = client.subscribe(summary.sessionId, afterSeq = read.cursorSeq, focus = true)
         focusedSessionId = summary.sessionId
+        focusedSessionTitle = summary.title?.takeIf { it.isNotBlank() }
         lastCursorSeq = maxOf(read.cursorSeq, sub.cursorSeq)
         swarmState.reset(summary.sessionId)
         return summary to read
+    }
+
+    suspend fun forkAndFocusSession(title: String? = null): Pair<SessionSummaryDto, SessionReadResult> {
+        val sourceId = focusedSessionId.also { require(it.isNotBlank()) { "No focused session." } }
+        val forked = client.forkSession(
+            SessionForkParams(sessionId = sourceId, title = title?.trim()?.takeIf { it.isNotEmpty() }),
+        )
+        return openAndFocusSession(forked.sessionId)
     }
 
     suspend fun listSessions(cursor: String? = null, limit: Int = 50): SessionPageDto =
@@ -237,6 +264,25 @@ class TuiClientSession(
     suspend fun interruptTurn(reason: String? = null): Boolean =
         if (focusedSessionId.isBlank()) false else client.interruptTurn(focusedSessionId, reason).interrupted
 
+    suspend fun steerTurn(text: String, turnId: String? = null): TurnSteerResult {
+        val sid = focusedSessionId.also { require(it.isNotBlank()) { "No focused session." } }
+        return client.steerTurn(TurnSteerParams(sessionId = sid, text = text, turnId = turnId?.takeIf { it.isNotBlank() }))
+    }
+
+    suspend fun listDesktopProcesses(sessionId: String? = null, includeExited: Boolean = true): DesktopProcessesListResult =
+        client.listDesktopProcesses(sessionId = sessionId, includeExited = includeExited)
+
+    suspend fun killDesktopProcess(processId: String, sessionId: String? = null): DesktopProcessKillResult =
+        client.killDesktopProcess(processId = processId, sessionId = sessionId)
+
+    suspend fun compactSession(instructions: String? = null, sessionId: String = focusedSessionId): DesktopSessionCompactResult {
+        val sid = sessionId.also { require(it.isNotBlank()) { "No focused session." } }
+        return client.compactDesktopSession(sessionId = sid, instructions = instructions?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
+    suspend fun listDesktopSkills(refresh: Boolean = false): DesktopSkillsListResult =
+        client.listDesktopSkills(refresh = refresh)
+
     suspend fun getConfig(): ConfigSnapshotDto = client.getConfig().also { lastConfig = it }
 
     suspend fun refreshWorkspaceStatus(): WorkspaceStatusResult? =
@@ -289,6 +335,14 @@ class TuiClientSession(
     suspend fun fetchModels(providerId: String? = null, baseUrl: String? = null): ConfigFetchModelsResult =
         client.fetchModels(ConfigFetchModelsParams(providerId = providerId, baseUrl = baseUrl))
 
+    suspend fun updateSessionTitle(title: String, sessionId: String = focusedSessionId): SessionSummaryDto? {
+        val clean = title.trim()
+        if (sessionId.isBlank() || clean.isEmpty()) return null
+        val updated = client.updateMetadata(SessionUpdateMetadataParams(sessionId = sessionId, title = clean))
+        if (sessionId == focusedSessionId) focusedSessionTitle = updated.title?.takeIf { it.isNotBlank() } ?: clean
+        return updated
+    }
+
     suspend fun runTurn(
         prompt: String,
         listener: TuiTurnListener = TuiTurnListener.NOOP,
@@ -298,9 +352,11 @@ class TuiClientSession(
         deadlineMillis: Long? = defaultDeadlineMillis,
         maxToolCallsPerTurn: Int? = defaultMaxToolCallsPerTurn,
         reasoningEffort: String? = defaultReasoningEffort,
+        titleHint: String? = null,
         onStarted: (turnId: String) -> Unit = {},
     ): TuiTurnSummary = coroutineScope {
         val sid = focusedSessionId.also { require(it.isNotBlank()) { "No focused session." } }
+        val persistedTitle = maybePersistAutoTitle(sid, titleHint ?: prompt)
         val state = TurnCollectState(sid, System.currentTimeMillis())
         val activePair = state to listener
         activeTurnRef.set(activePair)
@@ -319,11 +375,18 @@ class TuiClientSession(
             state.turnIdRef.set(started.turnId)
             onStarted(started.turnId)
             state.resolveTerminal(started.turnId, listener, ::advanceCursor)
-            state.doneRef.await()
+            val summary = state.doneRef.await()
+            if (summary.sessionTitle.isNullOrBlank() && !persistedTitle.isNullOrBlank()) summary.copy(sessionTitle = persistedTitle) else summary
         } finally {
             activeTurnRef.compareAndSet(activePair, null)
             jobs.forEach { it.cancel() }
         }
+    }
+
+    private suspend fun maybePersistAutoTitle(sid: String, rawPrompt: String): String? {
+        if (!focusedSessionTitle.isNullOrBlank()) return focusedSessionTitle
+        val derived = deriveTuiSessionTitle(rawPrompt).takeIf { it.isNotBlank() } ?: return null
+        return runCatching { updateSessionTitle(derived, sid)?.title ?: derived }.getOrNull()
     }
 
     private suspend fun resyncSessionToHead(sid: String): SessionReadResult {

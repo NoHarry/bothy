@@ -32,7 +32,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "bothy"
 
-// Bothy uses the Android Agent Runtime artifacts on Maven Central at agentRuntimeVersion in gradle.properties.
+// Bothy uses the KMP Agent Runtime artifacts on Maven Central at agentRuntimeVersion in gradle.properties.
 // Pass -PagentRuntimeDir=<path> to use a source checkout as a composite build.
 val agentRuntimeDir = providers.gradleProperty("agentRuntimeDir").getOrElse("")
 if (agentRuntimeDir.isNotEmpty() && file(agentRuntimeDir).resolve("settings.gradle.kts").isFile) {
@@ -43,6 +43,10 @@ include(":bothy-protocol")
 include(":bothy-server")
 include(":bothy-mobile-core")
 include(":bothy-mobile-server")
+include(":bothy-client")
+include(":bothy-ui")
+include(":bothy-ios-framework")
+include(":bothy-mobile-android")
 include(":bothy-app")
 include(":bothy-voice")
 include(":bothy-llm")

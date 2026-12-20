@@ -99,6 +99,7 @@ object DesktopSpecRunner {
             enablePatchTool = obj.optStrictBool("enablePatchTool") ?: false,
             mcpHttpServers = parseHttpMcp(obj["mcpServers"]), mcpStdioServers = parseStdioMcp(obj["mcpStdioServers"]),
             allowedParentEnvKeys = parseStringSet(obj["allowedParentEnvKeys"]), headless = true,
+            strictVerification = obj.optStrictBool("strictVerification"),
         )
         return DesktopBenchSpec(cfg, turns, obj.optStr("sessionId"))
     }

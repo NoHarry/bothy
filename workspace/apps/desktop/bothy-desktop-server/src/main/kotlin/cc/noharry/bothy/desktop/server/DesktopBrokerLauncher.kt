@@ -59,9 +59,12 @@ object DesktopBrokerLauncher {
         val useLoopback = forceLoopbackForTest || isWindows()
         val socketPath = if (!useLoopback) resolveSafeSocketPath(runDir, slug) else null
         val endpointFile = if (useLoopback) runDir.resolve("broker-$slug.endpoint") else null
+        val lockFile = runDir.resolve("broker-$slug.lock")
+        val metaFile = metaPathForLock(lockFile)
 
+        evictStaleBrokerIfNeeded(socketPath, endpointFile, lockFile, metaFile)
         tryConnectBroker(socketPath, endpointFile, overrides, expected, scope, onApprovalRequest)?.let { return it }
-        val spawned = spawnBrokerDaemon(overrides, workspaceDir, socketPath, endpointFile, runDir.resolve("broker-$slug.lock"), runDir.resolve("broker-$slug.log"), idleTimeoutSeconds, envLookup)
+        val spawned = spawnBrokerDaemon(overrides, workspaceDir, socketPath, endpointFile, lockFile, runDir.resolve("broker-$slug.log"), idleTimeoutSeconds, envLookup)
         if (!spawned) return openEmbeddedLease(overrides, scope, onApprovalRequest, envLookup, allowUnconfiguredModel)
         val deadline = System.currentTimeMillis() + STARTUP_WAIT_MS
         while (System.currentTimeMillis() < deadline) {
@@ -191,11 +194,12 @@ object DesktopBrokerLauncher {
             overrides.maxModelRounds?.let { addAll(listOf("--max-rounds", it.toString())) }; overrides.maxToolCallsPerTurn?.let { addAll(listOf("--max-tools", it.toString())) }
             overrides.maxWallClockMillis?.let { addAll(listOf("--max-wall-ms", it.toString())) }; overrides.contextWindowTokens?.let { addAll(listOf("--context-window", it.toString())) }
             if (overrides.enableShellTools == false) add("--no-shell"); if (overrides.enablePatchTool == false) add("--no-patch")
+            if (overrides.planMode == true) add("--plan")
             overrides.sandboxMode?.let { addAll(listOf("--sandbox", it)) }
         }
         return runCatching {
             val pb = ProcessBuilder(cmd).directory(workspaceDir.toFile())
-            listOf("BOTHY_HOME", "BOTHY_CONFIG", "BOTHY_SANDBOX").forEach { k -> envLookup(k)?.let { pb.environment()[k] = it } }
+            listOf("HOME", "BOTHY_HOME", "BOTHY_CONFIG", "BOTHY_SANDBOX", "BOTHY_STRICT_VERIFICATION", "BOTHY_PLAN_MODE").forEach { k -> envLookup(k)?.let { pb.environment()[k] = it } }
             pb.redirectInput(ProcessBuilder.Redirect.from(File(if (isWindows()) "NUL" else "/dev/null")))
             pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile())).start()
             true
@@ -231,6 +235,102 @@ object DesktopBrokerLauncher {
         val port = lines.firstOrNull { it.startsWith("port=") }?.removePrefix("port=")?.trim()?.toIntOrNull()
         val token = lines.firstOrNull { it.startsWith("token=") }?.removePrefix("token=")?.trim()?.takeIf { it.length >= 32 }
         return if (port != null && token != null) port to token else null
+    }
+
+    internal fun metaPathForLock(lockFile: Path): Path =
+        lockFile.resolveSibling(lockFile.fileName.toString().removeSuffix(".lock") + ".meta")
+
+    internal fun currentBuildFingerprint(): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        DesktopProfileHost.provenance().forEach { (k, v) -> md.update("$k=$v\n".toByteArray(StandardCharsets.UTF_8)) }
+        val codePath = runCatching { Path.of(DesktopBrokerLauncher::class.java.protectionDomain.codeSource.location.toURI()) }.getOrNull()
+        if (codePath != null && Files.exists(codePath)) {
+            if (Files.isRegularFile(codePath)) {
+                val jars = runCatching {
+                    Files.list(codePath.parent).use { st ->
+                        st.filter { Files.isRegularFile(it) && it.fileName.toString().let { n -> n.startsWith("bothy-desktop-") && n.endsWith(".jar") } }
+                            .sorted(Comparator.comparing { it.fileName.toString() })
+                            .toList()
+                    }
+                }.getOrDefault(listOf(codePath))
+                jars.forEach { jar ->
+                    md.update(jar.fileName.toString().toByteArray(StandardCharsets.UTF_8))
+                    md.update(Files.readAllBytes(jar))
+                }
+            } else {
+                md.update(codePath.toAbsolutePath().normalize().toString().toByteArray(StandardCharsets.UTF_8))
+            }
+        }
+        return md.digest().take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun writeBrokerMeta(metaFile: Path, buildFingerprint: String = currentBuildFingerprint()) {
+        Files.createDirectories(metaFile.parent)
+        val pid = ProcessHandle.current().pid()
+        val tmp = metaFile.resolveSibling(".tmp-${metaFile.fileName}-$pid")
+        Files.writeString(tmp, "pid=$pid\nbuild=$buildFingerprint\n", StandardCharsets.UTF_8)
+        runCatching { Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------")) }
+        Files.move(tmp, metaFile, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    internal fun parseBrokerMeta(metaFile: Path): Pair<Long, String>? {
+        val lines = runCatching { Files.readAllLines(metaFile, StandardCharsets.UTF_8) }.getOrNull() ?: return null
+        val pid = lines.firstOrNull { it.startsWith("pid=") }?.removePrefix("pid=")?.trim()?.toLongOrNull()
+        val build = lines.firstOrNull { it.startsWith("build=") }?.removePrefix("build=")?.trim()?.takeIf { it.isNotEmpty() }
+        return if (pid != null && build != null) pid to build else null
+    }
+
+    internal fun deleteOwnBrokerMeta(metaFile: Path) {
+        val parsed = parseBrokerMeta(metaFile)
+        if (parsed == null || parsed.first == ProcessHandle.current().pid()) {
+            runCatching { Files.deleteIfExists(metaFile) }
+        }
+    }
+
+    internal suspend fun evictStaleBrokerIfNeeded(
+        socketPath: Path?,
+        endpointFile: Path?,
+        lockFile: Path,
+        metaFile: Path,
+        expectedBuild: String = currentBuildFingerprint(),
+    ): Boolean {
+        val meta = parseBrokerMeta(metaFile)
+        if (meta != null && meta.second == expectedBuild) return false
+        val hasEndpoint = (socketPath != null && Files.exists(socketPath)) || (endpointFile != null && Files.isRegularFile(endpointFile))
+        if (meta == null && !hasEndpoint) return false
+        val stalePids = if (meta != null) listOf(meta.first) else findLegacyBrokerPids(lockFile)
+        stalePids.filter { it > 0L && it != ProcessHandle.current().pid() }.forEach { terminateProcess(it) }
+        runCatching { Files.deleteIfExists(metaFile) }
+        socketPath?.let { runCatching { Files.deleteIfExists(it) } }
+        endpointFile?.let { runCatching { Files.deleteIfExists(it) } }
+        return true
+    }
+
+    private fun findLegacyBrokerPids(lockFile: Path): List<Long> {
+        val lockStr = lockFile.toAbsolutePath().normalize().toString()
+        val selfPid = ProcessHandle.current().pid()
+        return ProcessHandle.allProcesses().use { stream ->
+            stream.filter { it.pid() != selfPid && it.isAlive }
+                .filter { ph ->
+                    val cmd = ph.info().commandLine().orElse("")
+                    "--broker" in cmd && lockStr in cmd
+                }
+                .map { it.pid() }
+                .toList()
+        }
+    }
+
+    private suspend fun terminateProcess(pid: Long) {
+        val handle = ProcessHandle.of(pid).orElse(null) ?: return
+        if (!handle.isAlive) return
+        runCatching { handle.destroy() }
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (handle.isAlive && System.currentTimeMillis() < deadline) delay(50L)
+        if (handle.isAlive) {
+            runCatching { handle.destroyForcibly() }
+            val forceDeadline = System.currentTimeMillis() + 1_000L
+            while (handle.isAlive && System.currentTimeMillis() < forceDeadline) delay(50L)
+        }
     }
 
     private fun resolveJavaBinary(): String? = System.getProperty("java.home")?.takeIf { it.isNotBlank() }?.let {

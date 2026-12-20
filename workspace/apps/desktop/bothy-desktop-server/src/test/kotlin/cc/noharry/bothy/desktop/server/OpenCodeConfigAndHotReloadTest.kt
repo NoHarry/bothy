@@ -20,6 +20,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -207,6 +209,47 @@ class OpenCodeConfigAndHotReloadTest {
         assertTrue(resolved.globalAgentsExists)
         assertTrue("Global rule: be concise." in resolved.instructionsText)
         assertTrue("Workspace rule: run ./gradlew test." in resolved.instructionsText)
+        assertTrue("for code edits, run targeted checks/tests when appropriate" in resolved.instructionsText)
+        assertTrue("for simple file operations, confirming the state directly is sufficient" in resolved.instructionsText)
         assertEquals("Workspace rule: run ./gradlew test.", resolved.vfsFallbackAgentsMd)
+    }
+
+    @Test
+    fun strictVerificationDefaultsOffInteractiveOnHeadlessAndSupportsConfigOrEnvOptIn() = runBlocking {
+        val home = temp.newFolder("home-sv").toPath()
+        val bothyHome = Files.createDirectories(home.resolve(".bothy"))
+        val ws = temp.newFolder("ws-sv").toPath()
+        val defaultCfg = DesktopConfigLoader.load(DesktopConfigOverrides(workspaceDir = ws), envLookup = { null }, defaultHomeDir = home)
+        assertFalse(defaultCfg.headless)
+        assertNull(defaultCfg.strictVerification)
+        assertFalse(defaultCfg.effectiveStrictVerification)
+
+        Files.writeString(bothyHome.resolve("config.json"), """{"strictVerification":true}""", StandardCharsets.UTF_8)
+        val fileOptIn = DesktopConfigLoader.load(DesktopConfigOverrides(workspaceDir = ws), envLookup = { null }, defaultHomeDir = home)
+        assertEquals(true, fileOptIn.strictVerification)
+        assertTrue(fileOptIn.effectiveStrictVerification)
+        DesktopProfileHost.open(fileOptIn.copy(storageDir = temp.newFolder("st-sv").toPath()), envLookup = mapOf("BOTHY_HOME" to bothyHome.toString())::get).use {
+            assertTrue("Explicit strictVerification=true must enable CodingVerificationHook on interactive host", it.kitPlugin.codingVerificationEnabled)
+        }
+
+        val envOverrideOff = DesktopConfigLoader.load(
+            DesktopConfigOverrides(workspaceDir = ws), envLookup = mapOf("BOTHY_STRICT_VERIFICATION" to "false")::get, defaultHomeDir = home,
+        )
+        assertEquals(false, envOverrideOff.strictVerification)
+        assertFalse(envOverrideOff.effectiveStrictVerification)
+
+        val envOptIn = DesktopConfigLoader.load(
+            DesktopConfigOverrides(workspaceDir = ws, configFile = home.resolve("absent.json")),
+            envLookup = mapOf("BOTHY_STRICT_VERIFICATION" to "1")::get, defaultHomeDir = home,
+        )
+        assertEquals(true, envOptIn.strictVerification)
+        assertTrue(envOptIn.effectiveStrictVerification)
+
+        val specOn = DesktopSpecRunner.parseSpec("""{"storageDir":"${home.resolve("st-on")}","turns":["hi"]}""").hostConfig
+        assertTrue(specOn.headless)
+        assertTrue(specOn.effectiveStrictVerification)
+        val specOff = DesktopSpecRunner.parseSpec("""{"storageDir":"${home.resolve("st-off")}","strictVerification":false,"turns":["hi"]}""").hostConfig
+        assertTrue(specOff.headless)
+        assertFalse(specOff.effectiveStrictVerification)
     }
 }

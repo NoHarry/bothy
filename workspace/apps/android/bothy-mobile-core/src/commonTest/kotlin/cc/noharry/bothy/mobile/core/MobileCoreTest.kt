@@ -1,14 +1,32 @@
 package cc.noharry.bothy.mobile.core
 
+import cc.noharry.agent.appserver.core.ConnectionCeiling
+import cc.noharry.agent.appserver.plugin.HostTurnLifecycleHook
+import cc.noharry.agent.appserver.plugin.PluginRegistrar
+import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
+import cc.noharry.agent.appserver.protocol.DataClearParams
+import cc.noharry.agent.appserver.protocol.DataClearResult
+import cc.noharry.agent.appserver.protocol.SettingsRequests
+import cc.noharry.agent.appserver.protocol.jsonrpc.ProtocolJson
+import cc.noharry.agent.appserver.rpc.ExtensionRoute
+import cc.noharry.agent.appserver.rpc.ExtensionRpcContext
+import cc.noharry.agent.session.CompactionStrategy
+import cc.noharry.agent.session.CompletionHook
+import cc.noharry.agent.session.ContextContributor
+import cc.noharry.agent.session.ExtensionContribution
+import cc.noharry.agent.session.SessionId
 import cc.noharry.agent.session.ToolPolicyDecision
 import cc.noharry.agent.spi.HookContext
 import cc.noharry.agent.spi.HookDecision
 import cc.noharry.agent.spi.RuntimeEffectKind
 import cc.noharry.agent.spi.ToolExecutionTrustLevel
+import cc.noharry.agent.spi.ToolProvider
 import cc.noharry.agent.spi.ToolSource
 import cc.noharry.agent.spi.ToolUse
+import cc.noharry.agent.store.CommitResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -115,5 +133,45 @@ class MobileCoreTest {
         val hydrated = assertNotNull(persistence.readConfigBytes()).decodeToString()
         assertTrue(hydrated.contains("sk-secret-active"))
         assertTrue(hydrated.contains("sk-secret-provider"))
+    }
+
+    @Test
+    fun mobilePluginBundleDoesNotFakeClearWhenSessionsFailOrUnconfigured() = runTest {
+        val unconfigured = createMobilePluginBundle(profileRoot = "/nonexistent-test-profile")
+        val route = captureDataClearRoute(unconfigured.catalogPlugin)
+        val params = ProtocolJson.encodeToJsonElement(DataClearParams.serializer(), DataClearParams(also = listOf("memory")))
+        val ctx = ExtensionRpcContext("test", SettingsRequests.DATA_CLEAR.name, ConnectionCeiling(), null)
+        assertFailsWith<IllegalStateException> { route.handler.handle(params, ctx) }
+
+        val failing = createMobilePluginBundle(
+            profileRoot = "/nonexistent-test-profile",
+            onClearSessions = { throw IllegalStateException("delete failed") },
+        )
+        assertFailsWith<IllegalStateException> { captureDataClearRoute(failing.catalogPlugin).handler.handle(params, ctx) }
+
+        val falsePlugin = MobileCatalogPlugin(onClearData = { false })
+        val raw = captureDataClearRoute(falsePlugin).handler.handle(params, ctx)
+        assertFalse(ProtocolJson.decodeFromJsonElement(DataClearResult.serializer(), assertNotNull(raw)).cleared)
+    }
+
+    private suspend fun captureDataClearRoute(plugin: MobileCatalogPlugin): ExtensionRoute {
+        val routes = mutableListOf<ExtensionRoute>()
+        plugin.register(
+            object : PluginRegistrar {
+                override fun addToolProvider(provider: ToolProvider) = Unit
+                override fun addCompletionHook(hook: CompletionHook) = Unit
+                override fun addCompletionHookFactory(factory: () -> CompletionHook) = Unit
+                override fun addContextContributor(contributor: ContextContributor) = Unit
+                override fun setCompactionStrategy(strategy: CompactionStrategy) = Unit
+                override fun addExtensionRoute(route: ExtensionRoute) { routes += route }
+                override fun addTurnLifecycleHook(hook: HostTurnLifecycleHook) = Unit
+                override fun addFeatureFlag(feature: String) = Unit
+            },
+            object : PluginRuntimeBridge {
+                override suspend fun contributeExtension(sessionId: SessionId, contribution: ExtensionContribution): CommitResult =
+                    CommitResult.StoreBusy
+            },
+        )
+        return routes.first { it.method == SettingsRequests.DATA_CLEAR.name }
     }
 }

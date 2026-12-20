@@ -38,7 +38,10 @@ import java.security.MessageDigest
 import java.util.Properties
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.*
+import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcMessage
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -63,11 +66,12 @@ class DesktopProfileHost private constructor(
     private val listeners = CopyOnWriteArrayList<AutoCloseable>()
     private val activeConnections = AtomicInteger(0)
     private val lastActivityMillis = AtomicLong(System.currentTimeMillis())
+    private val connectionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    fun attachChannel(channel: MessageChannel, connectionId: String? = null): String {
+    fun attachChannel(channel: MessageChannel, connectionId: String? = null, onDisconnected: () -> Unit = {}): String {
         activeConnections.incrementAndGet()
         lastActivityMillis.set(System.currentTimeMillis())
-        return server.attach(TrackingMessageChannel(channel, activeConnections, lastActivityMillis), connectionId)
+        return server.attach(TrackingMessageChannel(channel, activeConnections, lastActivityMillis, connectionScope, onDisconnected), connectionId)
     }
 
     fun openInProcessChannel(connectionId: String? = null): MessageChannel =
@@ -84,7 +88,7 @@ class DesktopProfileHost private constructor(
     suspend fun serveStdio(input: InputStream = System.`in`, output: OutputStream = System.out) {
         val done = CompletableDeferred<Unit>()
         val ch = StreamMessageChannel(input, output, onCloseExtra = { done.complete(Unit) }, name = "stdio-server")
-        attachChannel(ch, "stdio")
+        attachChannel(ch, "stdio") { done.complete(Unit) }
         while (!closed.get() && !done.isCompleted) delay(25L)
     }
 
@@ -110,6 +114,7 @@ class DesktopProfileHost private constructor(
     suspend fun shutdown() = lifecycleMutex.withLock {
         if (!closed.compareAndSet(false, true)) return@withLock
         listeners.forEach { runCatching { it.close() } }; listeners.clear()
+        connectionScope.cancel()
         runCatching { server.shutdown() }
         checkpointExtension.closeSync()
         runCatching { worktreeManager.close() }
@@ -133,6 +138,7 @@ class DesktopProfileHost private constructor(
         ): DesktopProfileHost {
             val (_, resolvedHome) = WorkspacePathGuard.resolvePathWithFilesystemSemantics(DesktopConfigLoader.bothyHome(envLookup))
             Files.createDirectories(resolvedHome); val canonicalHome = resolvedHome.toRealPath().normalize()
+            val effectiveUserHome = resolveEffectiveUserHome(canonicalHome, envLookup)
             val (_, resolvedStorage) = WorkspacePathGuard.resolvePathWithFilesystemSemantics(config.storageDir)
             Files.createDirectories(resolvedStorage); val canonicalStorage = resolvedStorage.toRealPath().normalize()
             val (wsAnchor, resolvedWs) = WorkspacePathGuard.resolvePathWithFilesystemSemantics(config.workspaceDir)
@@ -143,13 +149,20 @@ class DesktopProfileHost private constructor(
             val pathGuard = WorkspacePathGuard(canonicalWs, protectedRoots = protectedRoots)
             return buildAndStartHost(
                 config.copy(workspaceDir = canonicalWs, storageDir = canonicalStorage), overrides, pathGuard, canonicalWs, canonicalStorage,
-                protectedRoots, canonicalHome, envLookup, modelHttpTransport, mcpHttpTransport, allowUnconfiguredModel, sandbox,
+                protectedRoots, canonicalHome, effectiveUserHome, envLookup, modelHttpTransport, mcpHttpTransport, allowUnconfiguredModel, sandbox,
             )
         }
 
+        private fun resolveEffectiveUserHome(canonicalHome: Path, envLookup: (String) -> String?): Path =
+            if (envLookup("HOME").isNullOrBlank() && !envLookup("BOTHY_HOME").isNullOrBlank()) {
+                canonicalHome.parent ?: canonicalHome
+            } else {
+                DesktopConfigLoader.userHome(envLookup)
+            }
+
         private suspend fun buildAndStartHost(
             config: DesktopHostConfig, overrides: DesktopConfigOverrides, pathGuard: WorkspacePathGuard,
-            canonicalWs: Path, canonicalStorage: Path, protectedRoots: Set<Path>, canonicalHome: Path,
+            canonicalWs: Path, canonicalStorage: Path, protectedRoots: Set<Path>, canonicalHome: Path, effectiveUserHome: Path,
             envLookup: (String) -> String?, modelHttpTransport: HttpTransport, mcpHttpTransport: HttpTransport?, allowUnconfiguredModel: Boolean,
             sandbox: DesktopExecutionSandbox,
         ): DesktopProfileHost {
@@ -158,24 +171,29 @@ class DesktopProfileHost private constructor(
             val wrappedStore = DeleteCallbackSessionStore(rawFlog) { onTreeDeletedRef.get().invoke(it) }
             val primaryRef = AtomicReference<WorkspaceResources?>(); val worktreeRef = AtomicReference<DesktopWorktreeManager?>()
             val serverRef = AtomicReference<AppServer?>(); val swarmProviderRef = AtomicReference<ToolProvider?>()
+            val kitRef = AtomicReference<DesktopKitPlugin?>()
             val extraCloseables = mutableListOf<AutoCloseable>()
             val checkpointExt = DesktopCheckpointExtension(
                 wrappedStore, pathGuard, canonicalWs, canonicalStorage, protectedRoots, canonicalHome, config.headless,
                 { primaryRef.get()?.hasRunningProcesses() == true }, { primaryRef.get()?.killSessionsFor(it) },
                 { sid -> worktreeRef.get()?.isIsolatedWorktreeSession(sid) == true },
             )
-            onTreeDeletedRef.set { checkpointExt.afterSessionTreeDeleted(it) }
+            onTreeDeletedRef.set { treeId -> clearSessionTreeCaches(treeId, checkpointExt, kitRef.get(), primaryRef.get(), worktreeRef.get()) }
             try {
                 val cfgFile = config.configFile ?: DesktopConfigLoader.defaultConfigPath(envLookup)
-                val agents = DesktopAgentsLoader.resolve(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools, false)
+                val webProvider = DesktopWebToolProvider.create(envLookup = envLookup, httpTransport = modelHttpTransport)
+                val agents = DesktopAgentsLoader.resolve(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools, nativeWebFetchEnabled = true, webSearchEnabled = webProvider.webSearchEnabled)
+                val agentsMgr = DesktopAgentsManager(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools)
                 val primaryResources = createPrimaryResources(config, canonicalWs, protectedRoots, agents, checkpointExt, canonicalHome, sandbox).also(primaryRef::set)
                 val worktreeMgr = DesktopWorktreeManager(wrappedStore, primaryResources, canonicalHome, canonicalStorage, protectedRoots, agents.vfsFallbackAgentsMd, config, sandbox).also(worktreeRef::set)
-                val built = buildToolProviders(config, worktreeMgr, mcpHttpTransport, extraCloseables, envLookup)
+                val planModeSupplier: () -> Boolean = { serverRef.get()?.currentConfig()?.planMode ?: config.planMode }
+                val built = buildToolProviders(config, worktreeMgr, mcpHttpTransport, extraCloseables, envLookup, planModeSupplier)
                 val enforcedSandbox = resolveEnforcedSandboxMode(config.sandboxMode, sandbox.capabilities())
                 val profileId = "ws-" + sha256(canonicalWs.toString()).take(12); val secrets = collectSecrets(config, envLookup)
-                val ceiling = AgentHostProfileCeiling(config.enablePatchTool, config.enableShellTools, allowSpawn = true, maxSpawnDepth = 2)
-                val kitPlugin = DesktopKitPlugin(wrappedStore, canonicalWs, canonicalStorage, canonicalHome, pathGuard, ceiling, profileId, config.budget, { serverRef.get()?.currentConfig()?.reasoningEffort ?: config.model.reasoningEffort }, built.mcpIds, resolvedRuntimeVersion(), { secrets }, { swarmProviderRef.get() })
-                val server = AppServer(buildServerConfig(config, overrides, wrappedStore, canonicalWs, profileId, agents, built, enforcedSandbox, checkpointExt, kitPlugin, worktreeMgr, envLookup, modelHttpTransport, allowUnconfiguredModel)).also(serverRef::set)
+                val kitPlugin = createKitPlugin(wrappedStore, canonicalWs, canonicalStorage, canonicalHome, effectiveUserHome, pathGuard, config, profileId, built.mcpIds, secrets, swarmProviderRef, worktreeMgr, serverRef, planModeSupplier, webProvider, agentsMgr).also(kitRef::set)
+                val acpPlugin = DesktopAcpPlugin(cfgFile, canonicalWs).also { extraCloseables += it }
+                val consolePlugin = createConsoleSupportPlugin(wrappedStore, cfgFile, envLookup, built.mcpIds, kitPlugin, checkpointExt, worktreeMgr, acpPlugin, primaryResources, serverRef)
+                val server = AppServer(buildServerConfig(config, overrides, wrappedStore, canonicalWs, profileId, agents, built, enforcedSandbox, checkpointExt, kitPlugin, worktreeMgr, consolePlugin, acpPlugin, envLookup, modelHttpTransport, allowUnconfiguredModel)).also(serverRef::set)
                 worktreeMgr.bindServer(server); swarmProviderRef.set(server.swarmToolProvider)
                 server.start()
                 if (secrets.isNotEmpty()) extraCloseables += server.registerSecrets(explicitShortLiterals = true) { secrets }
@@ -185,6 +203,59 @@ class DesktopProfileHost private constructor(
                 extraCloseables.forEach { runCatching { it.close() } }; runCatching { rawFlog.close() }
                 throw t
             }
+        }
+
+        private fun clearSessionTreeCaches(
+            treeId: String,
+            checkpointExt: DesktopCheckpointExtension,
+            kitPlugin: DesktopKitPlugin?,
+            primaryResources: WorkspaceResources?,
+            worktreeMgr: DesktopWorktreeManager?,
+        ) {
+            checkpointExt.afterSessionTreeDeleted(treeId)
+            kitPlugin?.clearSessionTree(treeId)
+            primaryResources?.clearSubdirectoryInstructions(treeId)
+            worktreeMgr?.allActiveResources()?.forEach { it.clearSubdirectoryInstructions(treeId) }
+        }
+
+        private fun createKitPlugin(
+            store: SessionStore, canonicalWs: Path, canonicalStorage: Path, canonicalHome: Path, userHome: Path,
+            pathGuard: WorkspacePathGuard, config: DesktopHostConfig, profileId: String,
+            mcpIds: List<String>, secrets: Set<String>, swarmProviderRef: AtomicReference<ToolProvider?>,
+            worktreeMgr: DesktopWorktreeManager, serverRef: AtomicReference<AppServer?>,
+            planModeSupplier: () -> Boolean, webProvider: DesktopWebToolProvider, agentsManager: DesktopAgentsManager,
+        ): DesktopKitPlugin {
+            val ceiling = AgentHostProfileCeiling(config.enablePatchTool, config.enableShellTools, allowSpawn = true, maxSpawnDepth = 2)
+            return DesktopKitPlugin(
+                store = store, workspaceRoot = canonicalWs, storageDir = canonicalStorage, bothyHome = canonicalHome,
+                pathGuard = pathGuard, hostCeiling = ceiling, profileId = profileId, budget = config.budget,
+                reasoningEffortSupplier = { serverRef.get()?.currentConfig()?.reasoningEffort ?: config.model.reasoningEffort },
+                mcpServerIds = mcpIds, runtimeVersion = resolvedRuntimeVersion(), secretsSupplier = { secrets },
+                swarmToolProviderSupplier = { swarmProviderRef.get() }, headless = config.headless,
+                strictVerification = config.strictVerification, worktreeManager = worktreeMgr,
+                contextWindowSupplier = { resolveLiveContextWindow(config, serverRef.get()?.currentConfig()) },
+                planModeSupplier = planModeSupplier,
+                onSwarmActivityStarted = { treeId ->
+                    serverRef.get()?.swarmCoordinator?.let { coord ->
+                        coord.startStallMonitor(treeId, coord.config.stallTimeoutMillis.coerceIn(5_000L, 60_000L))
+                    }
+                },
+                webToolProvider = webProvider,
+                userHome = userHome,
+                agentsManager = agentsManager,
+            )
+        }
+
+        private fun resolveLiveContextWindow(config: DesktopHostConfig, live: ConfigSnapshotDto?): Long? {
+            config.budget.explicitContextWindowTokens?.takeIf { it > 0L }?.let { return it }
+            val providerId = live?.providerId?.takeIf { it.isNotBlank() } ?: config.model.protocol
+            val modelId = live?.model?.takeIf { it.isNotBlank() } ?: config.model.model
+            val sameAsInitial = DesktopConfigLoader.canonicalProviderKey(providerId) == DesktopConfigLoader.canonicalProviderKey(config.model.protocol) &&
+                modelId == config.model.model
+            if (sameAsInitial && config.budget.contextWindowTokens != null) return config.budget.contextWindowTokens
+            val configuredLimit = config.providers[DesktopConfigLoader.canonicalProviderKey(providerId)]?.models?.get(modelId)?.contextLimit
+            return DesktopContextWindowCatalog.resolve(providerId, modelId, configuredModelLimit = configuredLimit)
+                ?: config.budget.contextWindowTokens
         }
 
         private fun createPrimaryResources(
@@ -204,11 +275,13 @@ class DesktopProfileHost private constructor(
             canonicalWs: Path, profileId: String, agents: ResolvedDesktopAgents,
             built: BuiltToolProviders, enforcedSandbox: ServerSandboxMode,
             checkpointExt: DesktopCheckpointExtension, kitPlugin: DesktopKitPlugin, worktreeMgr: DesktopWorktreeManager,
+            consolePlugin: DesktopConsoleSupportPlugin, acpPlugin: DesktopAcpPlugin,
             envLookup: (String) -> String?, modelHttpTransport: HttpTransport, allowUnconfiguredModel: Boolean,
         ): AppServerConfig {
             val wire = DesktopConfigLoader.resolveEffectiveWire(config.model.protocol, config.model.api)
             val baseUrl = DesktopConfigLoader.resolveEffectiveBaseUrl(config.model.protocol, wire, config.model.baseUrl)
-            val explicitCfg = config.configFile
+            val configGuard = config.configFile?.let { DesktopConfigWriteGuard(it, config, overrides, envLookup) }
+            val stableSystemPrefix = config.systemPrompt?.takeIf { it.isNotBlank() } ?: agents.groundingText
             return AppServerConfig(
                 store = store, clientFactory = DesktopWireModelClientFactory(config.model.mockScript, allowUnconfiguredModel),
                 serverName = "bothy-desktop-server", serverVersion = "1.0.0", profileId = profileId,
@@ -220,10 +293,10 @@ class DesktopProfileHost private constructor(
                 officialEndpoints = DesktopWireModelClientFactory.officialEndpoints(),
                 envLookup = envLookup, httpTransport = modelHttpTransport,
                 remoteModelListFetcher = { url, key, hdrs -> DesktopWireModelClientFactory.fetchRemoteModels(modelHttpTransport, url, key, hdrs) },
-                configFileReader = explicitCfg?.let { f -> { DesktopConfigLoader.encodeForProfileConfigStore(f, config, overrides, envLookup) } },
-                configFileWriter = explicitCfg?.let { f -> { bytes -> DesktopConfigLoader.writeMergedFromProfileConfigStore(f, bytes) } },
-                systemInstructions = listOfNotNull(agents.instructionsText, config.runContext).joinToString("\n\n"),
-                toolProviders = built.providers, plugins = listOf(CoreModelsPlugin, checkpointExt, kitPlugin, worktreeMgr),
+                configFileReader = configGuard?.let { g -> { g.readForProfileConfigStore() } },
+                configFileWriter = configGuard?.let { g -> { bytes -> g.writeFromProfileConfigStore(bytes) } },
+                systemInstructions = listOfNotNull(stableSystemPrefix, config.runContext).joinToString("\n\n"),
+                toolProviders = built.providers, plugins = listOf(CoreModelsPlugin, checkpointExt, kitPlugin, worktreeMgr, consolePlugin, acpPlugin),
                 enforcedSandboxMode = enforcedSandbox, providerTrustLevels = built.trustLevels,
                 requiredProviderIds = built.requiredIds, trustedAutoApproveProviderIds = built.trustedAutoApproveIds,
                 defaultMaxRounds = config.budget.maxModelRounds,
@@ -231,18 +304,120 @@ class DesktopProfileHost private constructor(
                 defaultReasoningEffort = config.model.reasoningEffort, maxHistoryChars = computeMaxHistoryChars(config.budget),
                 maxSubagentDepth = 2, maxConcurrentSubagents = 6,
                 swarmConfig = SwarmHostConfig(enableTools = true, maxActiveMembers = 6, maxDepth = 2, workspaceProvisioner = worktreeMgr),
+                initialPlanMode = config.planMode,
             )
+        }
+
+        private fun createConsoleSupportPlugin(
+            store: SessionStore,
+            configFile: Path,
+            envLookup: (String) -> String?,
+            mcpIds: List<String>,
+            kitPlugin: DesktopKitPlugin,
+            checkpointExt: DesktopCheckpointExtension,
+            worktreeMgr: DesktopWorktreeManager,
+            acpPlugin: DesktopAcpPlugin,
+            primaryResources: WorkspaceResources,
+            serverRef: AtomicReference<AppServer?>,
+        ): DesktopConsoleSupportPlugin = DesktopConsoleSupportPlugin(
+            store = store,
+            configFile = configFile,
+            envLookup = envLookup,
+            mcpServerIds = mcpIds,
+            memoryStore = kitPlugin.memoryStore,
+            pluginIdsSupplier = { listOf("models", checkpointExt.pluginId, kitPlugin.pluginId, worktreeMgr.pluginId, "desktop-console-support", acpPlugin.pluginId) },
+            currentConfigSupplier = { serverRef.get()?.currentConfig() },
+            reloadServerConfig = { serverRef.get()?.let { srv -> reloadServerInProcess(srv) } },
+            listProcesses = { params -> listDesktopProcesses(primaryResources, worktreeMgr, params) },
+            killProcess = { params -> killDesktopProcess(primaryResources, worktreeMgr, params) },
+            onClearTodos = {
+                kitPlugin.clearAllSessionCaches()
+                primaryResources.clearAllSubdirectoryInstructions()
+                worktreeMgr.allActiveResources().forEach { it.clearAllSubdirectoryInstructions() }
+            },
+            listSkills = { refresh -> DesktopSkillsListResult(kitPlugin.skillManager.listSkills(refresh)) },
+        )
+
+        private fun listDesktopProcesses(
+            primary: WorkspaceResources,
+            worktreeMgr: DesktopWorktreeManager,
+            params: DesktopProcessesListParams,
+        ): DesktopProcessesListResult {
+            val allResources = listOf(primary) + worktreeMgr.allActiveResources()
+            val items = allResources.flatMap { res ->
+                res.processManager?.listAllSessions(params.sessionId, params.includeExited).orEmpty()
+            }.map { s ->
+                DesktopProcessItemDto(
+                    processId = s.sessionId,
+                    ownerSessionId = s.ownerSessionId,
+                    command = s.command,
+                    cwd = s.cwd,
+                    status = s.status,
+                    exitCode = s.exitCode,
+                    elapsedMs = s.elapsedMs,
+                )
+            }
+            return DesktopProcessesListResult(items)
+        }
+
+        private suspend fun killDesktopProcess(
+            primary: WorkspaceResources,
+            worktreeMgr: DesktopWorktreeManager,
+            params: DesktopProcessKillParams,
+        ): DesktopProcessKillResult {
+            val allResources = listOf(primary) + worktreeMgr.allActiveResources()
+            for (res in allResources) {
+                val mgr = res.processManager ?: continue
+                val exists = mgr.listAllSessions(params.sessionId, includeExited = true).any { it.sessionId == params.processId }
+                if (!exists) continue
+                return try {
+                    val snap = mgr.killAny(params.processId, params.sessionId)
+                    DesktopProcessKillResult(
+                        ok = true,
+                        processId = snap.sessionId,
+                        status = snap.status,
+                        exitCode = snap.exitCode,
+                        terminationVerified = snap.terminationVerified,
+                        message = "Process '${snap.sessionId}' is ${snap.status}.",
+                    )
+                } catch (e: Exception) {
+                    DesktopProcessKillResult(ok = false, processId = params.processId, message = e.message ?: "Kill failed.")
+                }
+            }
+            return DesktopProcessKillResult(ok = false, processId = params.processId, message = "Unknown process '${params.processId}'.")
+        }
+
+        private suspend fun reloadServerInProcess(server: AppServer) {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val (clientCh, serverCh) = DesktopTransports.inProcessPair()
+            server.attach(serverCh, "internal-reload")
+            val client = AppClient(clientCh, scope)
+            try {
+                client.initialize(InitializeParams("desktop-reload", "1.0.0"))
+                client.reloadConfig(force = true)
+            } finally {
+                client.close()
+                scope.cancel()
+            }
         }
 
         private fun buildToolProviders(
             config: DesktopHostConfig, worktreeMgr: DesktopWorktreeManager,
             mcpHttpTransport: HttpTransport?, closeables: MutableList<AutoCloseable>, envLookup: (String) -> String?,
+            planModeSupplier: () -> Boolean,
         ): BuiltToolProviders {
             val providers = mutableListOf<ToolProvider>(); val trust = linkedMapOf<String, ToolExecutionTrustLevel>()
             val required = linkedSetOf<String>(); val autoApprove = linkedSetOf<String>(); val mcpIds = mutableListOf<String>()
-            worktreeMgr.routingToolProviders().forEach { p -> providers += p; trust[p.providerId] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY }
+            worktreeMgr.routingToolProviders().forEach { p ->
+                providers += PlanModeEnforcingToolProvider(p, planModeSupplier)
+                trust[p.providerId] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
+            }
             trust[SubagentToolProvider.DEFAULT_PROVIDER_ID] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
             trust[SwarmToolProvider.DEFAULT_PROVIDER_ID] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
+            trust[DesktopTodoToolProvider.PROVIDER_ID] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
+            trust[DesktopWebToolProvider.PROVIDER_ID] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
+            trust[DesktopSkillToolProvider.PROVIDER_ID] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
+            trust[DesktopAskUserToolProvider.PROVIDER_ID] = ToolExecutionTrustLevel.TRUSTED_FIRST_PARTY
             val allSecrets = collectSecrets(config, envLookup)
             config.mcpHttpServers.forEach { srv ->
                 val mode = if (srv.transport.equals("sse", ignoreCase = true)) McpProtocolMode.LEGACY_SSE else McpProtocolMode.AUTO
@@ -302,7 +477,7 @@ class DesktopProfileHost private constructor(
             config.model.headers.forEach { (k, v) -> if ("{env:" !in v) header(k, v) }
             config.mcpHttpServers.forEach { s -> url(s.url); s.headers.forEach(::header) }
             config.mcpStdioServers.forEach { s -> stdio(s.command, s.env); inherited(s.allowedParentEnvKeys, envLookup) }
-            inherited(config.allowedParentEnvKeys, envLookup)
+            inherited(config.allowedParentEnvKeys + setOf("TAVILY_API_KEY", "BRAVE_API_KEY"), envLookup)
         }.snapshot()
 
         fun resolvedRuntimeVersion(): String = loadProvenance().getProperty("agentRuntimeVersion", "1.0.0-SNAPSHOT")
@@ -336,11 +511,19 @@ private class SecretRedactingToolProvider(private val delegate: ToolProvider, pr
 }
 
 private class TrackingMessageChannel(
-    private val delegate: MessageChannel, private val activeCount: AtomicInteger, private val lastActivityMillis: AtomicLong,
-) : MessageChannel by delegate {
+    private val delegate: MessageChannel, private val activeCount: AtomicInteger,
+    private val lastActivityMillis: AtomicLong, scope: CoroutineScope, private val onDisconnected: () -> Unit,
+) : MessageChannel {
     private val released = AtomicBoolean(false)
-    override suspend fun send(message: String) { lastActivityMillis.set(System.currentTimeMillis()); delegate.send(message) }
-    override suspend fun receive(): String? = delegate.receive().also { if (it != null) lastActivityMillis.set(System.currentTimeMillis()) else release() }
-    override fun close() { release(); delegate.close() }
-    private fun release() { if (released.compareAndSet(false, true)) { lastActivityMillis.set(System.currentTimeMillis()); activeCount.decrementAndGet() } }
+    private val forwarded = Channel<JsonRpcMessage>(Channel.BUFFERED)
+    override val incoming: ReceiveChannel<JsonRpcMessage> = forwarded
+    init {
+        scope.launch {
+            try { for (msg in delegate.incoming) { lastActivityMillis.set(System.currentTimeMillis()); forwarded.send(msg) } }
+            finally { forwarded.close(); release() }
+        }
+    }
+    override suspend fun send(message: JsonRpcMessage) { lastActivityMillis.set(System.currentTimeMillis()); delegate.send(message) }
+    override fun close() { release(); forwarded.close(); delegate.close() }
+    private fun release() { if (released.compareAndSet(false, true)) { lastActivityMillis.set(System.currentTimeMillis()); activeCount.decrementAndGet(); onDisconnected() } }
 }

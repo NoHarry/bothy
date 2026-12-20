@@ -28,6 +28,8 @@ kotlin {
         }
     }
 
+    jvm()
+
     val xcf = XCFramework("BothyMobileCore")
     listOf(iosArm64(), iosSimulatorArm64()).forEach { iosTarget ->
         iosTarget.binaries.framework {
@@ -45,6 +47,9 @@ kotlin {
             api("cc.noharry:agent-store:$agentRuntimeVersion")
             api("cc.noharry:agent-kit:$agentRuntimeVersion")
             api("cc.noharry:agent-app-server:$agentRuntimeVersion")
+            api(project(":agent-app-cards"))
+            api(project(":agent-app-pages"))
+            api(project(":agent-app-memory"))
             api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
         }

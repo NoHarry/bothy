@@ -24,9 +24,10 @@ internal class TuiConfigCommands(
             console.printlnStyled(theme.err("✗ Base URL is required for provider '${sanitizeTerminalText(chosen)}'."))
             return
         }
+        val effectiveProvider = deriveConnectProviderId(chosen, baseUrl)
         val rawKey = readSecretKey() ?: return
-        val model = promptModelId(chosen, baseUrl.ifEmpty { "http://127.0.0.1:8080/v1" }, current) ?: return
-        connectAndReport(chosen, wire, baseUrl.ifEmpty { "http://127.0.0.1:8080/v1" }, rawKey, model)
+        val model = promptModelId(effectiveProvider, baseUrl.ifEmpty { "http://127.0.0.1:8080/v1" }, current) ?: return
+        connectAndReport(effectiveProvider, wire, baseUrl.ifEmpty { "http://127.0.0.1:8080/v1" }, rawKey, model)
     }
 
     suspend fun handleModels(rawArg: String) {
@@ -97,7 +98,7 @@ internal class TuiConfigCommands(
         val badge = if (ready) theme.ok("● READY") else theme.warn("○ NOT READY")
         val auth = if (cfg.hasApiKey) "configured" else if (isLocalOrMock(cfg)) "local" else "none"
         console.printlnStyled(
-            "  $badge  ${theme.accentBold(sanitizeTerminalText("${cfg.providerId}/${cfg.model}"))}  " +
+            "  $badge  ${theme.accentBold(sanitizeTerminalText(formatModelDisplay(cfg.providerId, cfg.model, cfg.baseUrl)))}  " +
                 theme.dim("· auth=$auth · session=${sanitizeTerminalText(sessionId.take(8))}"),
         )
         ws?.storageDir?.takeIf { it.isNotBlank() }?.let {
@@ -143,21 +144,23 @@ internal class TuiConfigCommands(
 
     private suspend fun selectModelInteractive(current: ConfigSnapshotDto): String? {
         val remote = runCatching { session.fetchModels(current.providerId) }.getOrNull()?.models.orEmpty()
+        val providerLabel = displayProviderLabel(current.providerId, current.baseUrl)
         val items = remote.map { m ->
-            TuiSelectItem("${current.providerId}/$m", "${current.providerId}/$m", current.providerId, active = m == current.model)
+            TuiSelectItem("${current.providerId}/$m", m, providerLabel, active = m == current.model)
         }
         return console.selectOption(
             title = "Select Model",
             items = items,
-            placeholder = "Select model [number or provider/model, Enter to cancel]: ",
+            placeholder = "Select model [number or model ID, Enter to cancel]: ",
             allowCustomInput = true,
             customMapper = { it },
         )
     }
 
     private fun promptSelectProvider(current: ConfigSnapshotDto): String? {
+        val shadowed = isShadowedGenericProvider(current.providerId, current.baseUrl)
         val items = KNOWN_PROVIDERS.map { (id, desc) ->
-            TuiSelectItem(id, id, desc, active = id.equals(current.providerId, ignoreCase = true))
+            TuiSelectItem(id, id, desc, active = !shadowed && id.equals(current.providerId, ignoreCase = true))
         } + TuiSelectItem("__custom__", "custom", "Custom OpenAI / Anthropic-compatible gateway", badge = "+ new")
         val picked = console.selectOption(
             title = "Connect Provider",
@@ -201,7 +204,7 @@ internal class TuiConfigCommands(
     }
 
     private fun reportUpdatedModel(cfg: ConfigSnapshotDto, savedAuthKey: Boolean) {
-        val spec = sanitizeTerminalText("${cfg.providerId}/${cfg.model}")
+        val spec = sanitizeTerminalText(formatModelDisplay(cfg.providerId, cfg.model, cfg.baseUrl))
         val ready = cfg.model.isNotBlank() && (cfg.hasApiKey || isLocalOrMock(cfg))
         val auth = if (cfg.hasApiKey) "configured" else if (isLocalOrMock(cfg)) "local" else "none"
         if (ready) {
@@ -241,6 +244,57 @@ internal class TuiConfigCommands(
             "max" to "Maximum reasoning budget",
         )
 
+        private val GENERIC_VENDOR_IDS = setOf(
+            "openai", "anthropic", "deepseek", "google", "gemini", "ollama", "ollama_anthropic", "ollama_responses", "openai-compatible",
+        )
+        private val OFFICIAL_HOSTS = mapOf(
+            "openai" to setOf("api.openai.com"),
+            "anthropic" to setOf("api.anthropic.com"),
+            "deepseek" to setOf("api.deepseek.com"),
+            "google" to setOf("generativelanguage.googleapis.com", "aiplatform.googleapis.com"),
+            "gemini" to setOf("generativelanguage.googleapis.com", "aiplatform.googleapis.com"),
+            "ollama" to setOf("localhost", "127.0.0.1", "::1", "ollama.com"),
+            "ollama_anthropic" to setOf("ollama.com"),
+            "ollama_responses" to setOf("ollama.com"),
+        )
+        private val HOST_SLUG_SKIP = setOf("api", "www", "v1", "v2", "ai", "cloud", "gateway", "proxy", "openai")
+
+        internal fun extractHostLabel(baseUrl: String): String? {
+            val trimmed = baseUrl.trim()
+            val afterScheme = trimmed.substringAfter("://", "")
+            if (afterScheme.isEmpty()) return null
+            return afterScheme.substringBefore('/').substringBefore('?').substringBefore('#').trim().lowercase().takeIf { it.isNotEmpty() }
+        }
+
+        internal fun isShadowedGenericProvider(providerId: String, baseUrl: String): Boolean {
+            val key = providerId.trim().lowercase()
+            if (key !in GENERIC_VENDOR_IDS) return false
+            val host = extractHostLabel(baseUrl)?.substringBefore(':') ?: return false
+            return host !in OFFICIAL_HOSTS[key].orEmpty()
+        }
+
+        internal fun displayProviderLabel(providerId: String, baseUrl: String): String =
+            if (isShadowedGenericProvider(providerId, baseUrl)) extractHostLabel(baseUrl) ?: providerId else providerId
+
+        internal fun formatModelDisplay(providerId: String, model: String, baseUrl: String): String {
+            val label = displayProviderLabel(providerId, baseUrl)
+            return when {
+                model.isBlank() -> label
+                label.isBlank() -> model
+                else -> "$label/$model"
+            }
+        }
+
+        internal fun deriveConnectProviderId(pickedProvider: String, baseUrl: String): String {
+            if (!isShadowedGenericProvider(pickedProvider, baseUrl)) return pickedProvider
+            val host = extractHostLabel(baseUrl)?.substringBefore(':') ?: return pickedProvider
+            if (host == "localhost" || host.all { it.isDigit() || it == '.' }) return pickedProvider
+            val parts = host.split('.').filter { it.isNotBlank() }
+            val meaningful = if (parts.size >= 2) parts.dropLast(1) else parts
+            val chosen = meaningful.firstOrNull { it !in HOST_SLUG_SKIP } ?: meaningful.firstOrNull() ?: return pickedProvider
+            return chosen.replace(Regex("[^a-z0-9._-]+"), "-").trim('-', '.').takeIf { it.isNotEmpty() } ?: pickedProvider
+        }
+
         internal fun splitProviderModel(spec: String): Pair<String?, String> {
             val idx = spec.indexOf('/')
             return if (idx in 1 until spec.lastIndex) spec.substring(0, idx).trim() to spec.substring(idx + 1).trim() else null to spec.trim()
@@ -270,6 +324,7 @@ internal class TuiConfigCommands(
             "shell", "shellenabled" -> "shellEnabled" to rawValue.trim().lowercase()
             "edit", "fileedit", "fileeditenabled" -> "fileEditEnabled" to rawValue.trim().lowercase()
             "reasoning", "effort", "thinking", "reasoningeffort" -> "reasoningEffort" to rawValue.trim()
+            "plan", "planmode" -> "planMode" to rawValue.trim().lowercase()
             else -> rawKey.trim() to rawValue.trim()
         }
     }

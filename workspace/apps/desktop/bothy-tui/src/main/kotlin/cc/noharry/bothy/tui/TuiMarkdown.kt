@@ -7,6 +7,7 @@ package cc.noharry.bothy.tui
 internal class TuiMarkdown(private val theme: TuiTheme) {
     private val boldRegex = Regex("\\*\\*([^*]+)\\*\\*")
     private val inlineCodeRegex = Regex("`([^`]+)`")
+    private val orderedListRegex = Regex("^(\\d+\\.)\\s+(.*)$")
 
     fun renderBlock(raw: String): String {
         val safe = sanitizeTerminalText(raw)
@@ -19,14 +20,13 @@ internal class TuiMarkdown(private val theme: TuiTheme) {
             if (trimmed.startsWith("```")) {
                 inCode = !inCode
                 if (inCode) {
-                    val lang = trimmed.removePrefix("```").trim()
-                    val header = if (lang.isNotEmpty()) "╭─ $lang" else "╭─ code"
-                    out.append(theme.dim(header))
+                    val lang = trimmed.removePrefix("```").trim().ifEmpty { "code" }
+                    out.append(theme.border("  ╭─ ")).append(theme.dim(lang))
                 } else {
-                    out.append(theme.dim("╰───"))
+                    out.append(theme.border("  ╰───"))
                 }
             } else if (inCode) {
-                out.append(theme.border("│ ")).append(theme.code(line))
+                out.append(theme.border("  │ ")).append(theme.code(line))
             } else {
                 out.append(formatProseLine(line))
             }
@@ -38,9 +38,15 @@ internal class TuiMarkdown(private val theme: TuiTheme) {
     private fun formatProseLine(line: String): String {
         val trimmed = line.trimStart()
         val indent = line.substring(0, line.length - trimmed.length)
+        if (trimmed == "---" || trimmed == "***" || trimmed == "___") {
+            return indent + theme.border("────────────────────────")
+        }
+        orderedListRegex.matchEntire(trimmed)?.let { m ->
+            return indent + theme.accent("${m.groupValues[1]} ") + formatInline(m.groupValues[2])
+        }
         return when {
-            trimmed.startsWith("### ") -> indent + theme.accentBold(trimmed.removePrefix("### "))
-            trimmed.startsWith("## ") -> indent + theme.brand(trimmed.removePrefix("## "))
+            trimmed.startsWith("### ") -> indent + theme.bold(trimmed.removePrefix("### "))
+            trimmed.startsWith("## ") -> indent + theme.info(theme.bold(trimmed.removePrefix("## ")))
             trimmed.startsWith("# ") -> indent + theme.brand(trimmed.removePrefix("# "))
             trimmed.startsWith("- ") || trimmed.startsWith("* ") ->
                 indent + theme.accent("• ") + formatInline(trimmed.substring(2))

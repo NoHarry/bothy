@@ -11,4 +11,5 @@ data class MobileDeviceStatus(
     val calendarPermissionGranted: Boolean,
     val notificationPermissionGranted: Boolean,
     val androidApiLevel: Int,
+    val androidUseEnabled: Boolean = true,
 )

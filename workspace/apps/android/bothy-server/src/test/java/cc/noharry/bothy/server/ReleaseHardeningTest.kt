@@ -61,7 +61,7 @@ class ReleaseHardeningTest {
     @Test
     fun providersDeclareExplicitConcurrency() {
         assertProviderDetectorEdgeCases()
-        val roots = listOf(File("."), File("../bothy-mobile-server")) + pluginModuleDirs()
+        val roots = listOf(File("."), File("../bothy-mobile-core"), File("../bothy-mobile-server")) + pluginModuleDirs()
         val missing = roots.flatMap { productionSourceFiles(it, setOf("kt")) }
             .flatMap { file -> findProvidersMissingConcurrency(file.readText()).map { "${file.path}:$it" } }
         assertEquals(emptyList<String>(), missing)
@@ -113,16 +113,19 @@ class ReleaseHardeningTest {
         val runtimeBuildFiles = listOf(
             File("build.gradle.kts"),
             File("../bothy-app/build.gradle.kts"),
+            File("../bothy-mobile-core/build.gradle.kts"),
             File("../bothy-mobile-server/build.gradle.kts"),
-            File("../../flutter/android/app/build.gradle.kts"),
+            File("../bothy-client/build.gradle.kts"),
+            File("../bothy-ui/build.gradle.kts"),
+            File("../bothy-mobile-android/build.gradle.kts"),
         ) + pluginModuleDirs().map { File(it, "build.gradle.kts") }.filter { it.isFile }
         for (file in runtimeBuildFiles) {
             assertTrue("${file.path} must declare minSdk = 26", hasMinSdk26(file.readText()))
         }
-        val allGradleFiles = listOf(File(".."), File("../../flutter/android")).flatMap { root ->
-            root.walkTopDown().onEnter { it.name != "build" && it.name != ".gradle" }
-                .filter { it.isFile && it.name.endsWith(".gradle.kts") }
-        }
+        val allGradleFiles = File("..").walkTopDown()
+            .onEnter { it.name != "build" && it.name != ".gradle" }
+            .filter { it.isFile && it.name.endsWith(".gradle.kts") }
+            .toList()
         val desugaringHits = allGradleFiles.filter { hasActiveDesugaring(it.readText()) }.map { it.path }
         assertEquals("1.0.0 modules (minSdk 26) must not use coreLibraryDesugaring", emptyList<String>(), desugaringHits)
     }
@@ -166,7 +169,18 @@ class ReleaseHardeningTest {
     @Test
     fun productionSourcesExcludeOnlyReservedTestPrefixes() {
         listOf("betaTest", "testing", "androidTester").forEach { assertTrue(it, isProductionSourceSet(it)) }
-        listOf("test", "androidTest", "screenshotTest", "testFixtures", "unitTest").forEach {
+        listOf(
+            "test",
+            "androidTest",
+            "androidUnitTest",
+            "androidHostTest",
+            "commonTest",
+            "jvmTest",
+            "iosTest",
+            "screenshotTest",
+            "testFixtures",
+            "unitTest",
+        ).forEach {
             assertFalse(it, isProductionSourceSet(it))
             assertFalse(it, isProductionSourceSet(it + "Debug"))
         }
@@ -217,12 +231,16 @@ class ReleaseHardeningTest {
         val modules = listOf(
             File("."),
             File("../bothy-app"),
+            File("../bothy-mobile-core"),
             File("../bothy-mobile-server"),
+            File("../bothy-client"),
+            File("../bothy-ui"),
+            File("../bothy-ios-framework"),
+            File("../bothy-mobile-android"),
             File("../bothy-protocol"),
             File("../bothy-voice"),
             File("../bothy-llm"),
             File("../bothy-playground"),
-            File("../../flutter/android/app"),
         ) + pluginModuleDirs()
         return modules.flatMap { productionSourceFiles(it) }
     }

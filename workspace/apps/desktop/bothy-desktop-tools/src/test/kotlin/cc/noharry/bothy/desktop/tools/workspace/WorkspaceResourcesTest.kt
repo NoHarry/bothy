@@ -143,6 +143,34 @@ class WorkspaceResourcesTest {
         }
     }
 
+    @Test
+    fun supportsLongRunningProcessTimeoutAndCrossSessionTasksListKillHelpers() = runBlocking {
+        val root = temp.newFolder("ws-tasks").toPath()
+        val home = temp.newFolder("bothy-home-tasks").toPath()
+        val policy = cc.noharry.bothy.desktop.tools.process.DesktopProcessPolicy(root, sandboxMode = SandboxMode.OFF)
+        assertTrue("maxTimeoutMillis should support long-running dev servers (>= 1h)", policy.maxTimeoutMillis >= 3_600_000L)
+
+        createResources(WorkspaceResources.PRIMARY_WORKSPACE_ID, root, home).use { res ->
+            val mgr = requireNotNull(res.processManager)
+            val quick = mgr.execCommand("sess-1", "echo done", yieldMillis = 2_000L, timeoutMillis = 1_800_000L)
+            assertEquals("exited", quick.status)
+            val bg = mgr.execCommand("sess-2", "sleep 30", yieldMillis = 80L, timeoutMillis = 3_600_000L)
+            assertEquals("running", bg.status)
+
+            val all = res.listProcesses(ownerSessionId = null, includeExited = true)
+            assertEquals(2, all.size)
+            assertEquals(setOf("sess-1", "sess-2"), all.map { it.ownerSessionId }.toSet())
+
+            val activeOnly = res.listProcesses(ownerSessionId = null, includeExited = false)
+            assertEquals(listOf(bg.sessionId), activeOnly.map { it.sessionId })
+            assertEquals("sess-2", activeOnly.single().ownerSessionId)
+
+            val killed = requireNotNull(res.killProcess(bg.sessionId, ownerSessionId = null))
+            assertEquals("killed", killed.status)
+            assertTrue(res.listProcesses(ownerSessionId = null, includeExited = false).isEmpty())
+        }
+    }
+
     private fun createResources(id: String, root: Path, home: Path): WorkspaceResources =
         WorkspaceResources.create(
             WorkspaceResourcesConfig(

@@ -43,6 +43,7 @@ class DesktopWorkspaceToolProvider(
     agentsFallbackMd: String,
     override val providerId: String = PROVIDER_ID,
     override val displayName: String = "Desktop Workspace",
+    private val subdirectoryInstructions: SubdirectoryInstructionsLoader? = null,
 ) : ToolProvider {
     private val vfs = DesktopProjectVfsSource.createFileSystem(pathGuard).withOverlay(
         mounts = listOf(VfsMount("desktop-agents", "bothy://agents", VfsPath("/AGENTS.md"), VfsMountMode.READ_ONLY, 20)),
@@ -61,7 +62,7 @@ class DesktopWorkspaceToolProvider(
         return when (toolName) {
             TOOL_LIST_DIR -> handleListDir(args)
             TOOL_GLOB -> handleGlob(args)
-            TOOL_READ_FILE -> handleReadFile(args)
+            TOOL_READ_FILE -> handleReadFile(args, context.sessionId)
             TOOL_GREP -> handleGrep(args)
             else -> rejected("UNKNOWN_TOOL", "Unknown workspace tool '$toolName'.")
         }
@@ -79,28 +80,56 @@ class DesktopWorkspaceToolProvider(
         is VfsListResult.Error -> rejected(res.code, res.message)
     }
 
-    private suspend fun handleReadFile(args: JsonObject): ToolCallResult {
+    private suspend fun handleReadFile(args: JsonObject, sessionId: String): ToolCallResult {
         val path = args.str("path") ?: return rejected("PATH_EMPTY", "Missing required 'path' parameter.")
         val startLine = (args.int("start_line") ?: 1).coerceAtLeast(1)
         val limit = (args.int("limit") ?: 250).coerceIn(1, 2_000)
-        return when (val res = workspace.read(path, offset = 0L, maxBytes = 256 * 1024)) {
-            is VfsReadResult.Found -> {
-                val lines = res.text.split('\n')
-                val from = (startLine - 1).coerceAtMost(lines.size)
-                val to = (from + limit).coerceAtMost(lines.size)
-                val numbered = (from until to).joinToString("\n") { i -> "${i + 1}: ${lines[i]}" }
+        return when (val streamed = streamFileLines(path, startLine, limit)) {
+            is StreamedReadOutcome.Error -> streamed.result
+            is StreamedReadOutcome.Success -> {
+                val extra = subdirectoryInstructions?.collectForPath(sessionId, path).orEmpty()
                 okJson(buildJsonObject {
-                    put("ok", true); put("path", path); put("start_line", startLine); put("end_line", to)
-                    put("total_lines", lines.size); put("truncated", to < lines.size || res.bytesRead.toLong() < res.totalBytes)
-                    put("content", numbered)
+                    put("ok", true); put("path", path); put("start_line", startLine); put("end_line", streamed.endLine)
+                    put("total_lines", streamed.totalLines); put("truncated", streamed.truncated)
+                    streamed.revision?.let { put("revision", it) }
+                    put("content", streamed.content)
+                    if (extra.isNotEmpty()) {
+                        put(SubdirectoryInstructionsLoader.RESULT_FIELD, SubdirectoryInstructionsLoader.encodeJsonArray(extra))
+                    }
                 })
             }
-            VfsReadResult.NotFound -> rejected("PATH_NOT_FOUND", "File '$path' not found.")
-            VfsReadResult.InvalidPath -> rejected("PATH_INVALID", "Invalid file path '$path'.")
-            VfsReadResult.ReadDenied -> rejected("READ_DENIED", "Read denied for '$path'.")
-            VfsReadResult.BinaryUnsupported -> rejected("BINARY_FILE", "Binary file cannot be read as UTF-8 text.")
-            is VfsReadResult.Error -> rejected(res.code, res.message)
         }
+    }
+
+    private suspend fun streamFileLines(path: String, startLine: Int, limit: Int): StreamedReadOutcome {
+        val collector = LineSliceCollector(startLine, limit)
+        var offset = 0L
+        var revision: String? = null
+        var revisionCaptured = false
+        var scanTruncated = false
+        while (true) {
+            when (val res = workspace.read(path, offset = offset, maxBytes = READ_CHUNK_BYTES)) {
+                is VfsReadResult.Found -> {
+                    if (!revisionCaptured) {
+                        revision = res.revision
+                        revisionCaptured = true
+                    } else if (revision != res.revision) {
+                        revision = null
+                    }
+                    if (res.text.isNotEmpty()) collector.appendChunk(res.text)
+                    offset += res.bytesRead.toLong()
+                    if (res.bytesRead <= 0 || offset >= res.totalBytes) break
+                    if (offset >= MAX_READ_SCAN_BYTES) { scanTruncated = true; break }
+                }
+                VfsReadResult.NotFound -> return StreamedReadOutcome.Error(rejected("PATH_NOT_FOUND", "File '$path' not found."))
+                VfsReadResult.InvalidPath -> return StreamedReadOutcome.Error(rejected("PATH_INVALID", "Invalid file path '$path'."))
+                VfsReadResult.ReadDenied -> return StreamedReadOutcome.Error(rejected("READ_DENIED", "Read denied for '$path'."))
+                VfsReadResult.BinaryUnsupported -> return StreamedReadOutcome.Error(rejected("BINARY_FILE", "Binary file cannot be read as UTF-8 text."))
+                is VfsReadResult.Error -> return StreamedReadOutcome.Error(rejected(res.code, res.message))
+            }
+        }
+        collector.finishEof()
+        return collector.toSuccess(revision, scanTruncated)
     }
 
     private suspend fun handleGlob(args: JsonObject): ToolCallResult {
@@ -124,17 +153,26 @@ class DesktopWorkspaceToolProvider(
 
     private suspend fun handleGrep(args: JsonObject): ToolCallResult {
         val query = args.str("pattern") ?: args.str("query") ?: return rejected("INVALID_ARGUMENT", "Missing required 'pattern'.")
+        val contextLines = (args.int("context_lines") ?: 0).coerceIn(0, 10)
         val opts = VfsSearchOptions(
             include = args.str("include"), exclude = args.str("exclude"),
             ignoreCase = !(args.bool("case_sensitive") ?: true),
-            contextLines = (args.int("context_lines") ?: 0).coerceIn(0, 10),
+            contextLines = contextLines,
             filesOnly = args.bool("files_only") ?: false,
         )
         return when (val res = workspace.search(args.str("path"), query, opts, (args.int("limit") ?: 100).coerceIn(1, 500))) {
             is VfsSearchResult.Matches -> okJson(buildJsonObject {
                 put("ok", true)
                 put("matches", buildJsonArray {
-                    res.matches.forEach { m -> add(buildJsonObject { put("path", m.path); put("line", m.line); put("preview", m.preview) }) }
+                    res.matches.forEach { m ->
+                        add(buildJsonObject {
+                            put("path", m.path); put("line", m.line); put("preview", m.preview)
+                            if (contextLines > 0) {
+                                put("context_before", buildJsonArray { m.contextBefore.forEach { add(JsonPrimitive(it)) } })
+                                put("context_after", buildJsonArray { m.contextAfter.forEach { add(JsonPrimitive(it)) } })
+                            }
+                        })
+                    }
                 })
             })
             VfsSearchResult.NotFound -> rejected("PATH_NOT_FOUND", "Search path not found.")
@@ -156,12 +194,84 @@ class DesktopWorkspaceToolProvider(
     private fun JsonObject.int(k: String): Int? = (this[k] as? JsonPrimitive)?.intOrNull
     private fun JsonObject.bool(k: String): Boolean? = (this[k] as? JsonPrimitive)?.booleanOrNull
 
+    private sealed interface StreamedReadOutcome {
+        data class Success(
+            val content: String,
+            val endLine: Int,
+            val totalLines: Int,
+            val truncated: Boolean,
+            val revision: String?,
+        ) : StreamedReadOutcome
+        data class Error(val result: ToolCallResult) : StreamedReadOutcome
+    }
+
+    private class LineSliceCollector(private val startLine: Int, limit: Int) {
+        private val endLineExclusive = startLine.toLong() + limit.toLong()
+        private val selected = mutableListOf<String>()
+        private val currentLine = StringBuilder()
+        private var currentLineNo = 1L
+        private var hasCharsInLine = false
+        private var selectedChars = 0
+        private var contentTruncated = false
+        private var totalLines = 0
+
+        fun appendChunk(text: String) {
+            var i = 0
+            while (i < text.length) {
+                val nl = text.indexOf('\n', i)
+                if (nl < 0) { appendSegment(text, i, text.length); return }
+                appendSegment(text, i, nl)
+                finishLine()
+                i = nl + 1
+            }
+        }
+
+        fun finishEof() { if (hasCharsInLine) finishLine() }
+
+        fun toSuccess(revision: String?, scanTruncated: Boolean): StreamedReadOutcome.Success {
+            val endLine = if (selected.isEmpty()) minOf(startLine - 1, totalLines) else startLine + selected.size - 1
+            val truncated = contentTruncated || scanTruncated || endLine < totalLines
+            return StreamedReadOutcome.Success(selected.joinToString("\n"), endLine, totalLines, truncated, revision)
+        }
+
+        private fun appendSegment(text: String, start: Int, end: Int) {
+            if (end <= start) return
+            hasCharsInLine = true
+            if (currentLineNo !in startLine.toLong() until endLineExclusive || contentTruncated) return
+            val remaining = MAX_READ_CONTENT_CHARS - selectedChars - currentLine.length
+            if (remaining <= 0) { contentTruncated = true; return }
+            val take = minOf(end - start, remaining)
+            currentLine.append(text, start, start + take)
+            if (take < end - start) contentTruncated = true
+        }
+
+        private fun finishLine() {
+            totalLines += 1
+            if (currentLineNo in startLine.toLong() until endLineExclusive) {
+                if (currentLine.isNotEmpty() && currentLine[currentLine.length - 1] == '\r') {
+                    currentLine.setLength(currentLine.length - 1)
+                }
+                if (!contentTruncated || currentLine.isNotEmpty() || selected.isEmpty()) {
+                    val numbered = "$currentLineNo: $currentLine"
+                    selected += numbered
+                    selectedChars += numbered.length + 1
+                }
+            }
+            currentLine.setLength(0)
+            hasCharsInLine = false
+            currentLineNo += 1L
+        }
+    }
+
     companion object {
         const val PROVIDER_ID = "desktop_workspace"
         const val TOOL_LIST_DIR = "list_dir"
         const val TOOL_GLOB = "glob"
         const val TOOL_READ_FILE = "read_file"
         const val TOOL_GREP = "grep"
+        private const val READ_CHUNK_BYTES = 256 * 1024
+        private const val MAX_READ_CONTENT_CHARS = 256 * 1024
+        private const val MAX_READ_SCAN_BYTES = 16L * 1024L * 1024L
         private val SKIP_DIRS = setOf(".git", ".gradle", "build", "node_modules", ".idea")
         private val RO_ANNOTATIONS = ToolAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true)
         private val DESCRIPTORS = listOf(

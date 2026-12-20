@@ -20,10 +20,12 @@ internal class FullScreenSwarmFlows(
     private val model: FullScreenTuiModel,
     private val scope: CoroutineScope,
     private val postUi: (() -> Unit) -> Unit,
+    private val onLaunchTask: (displayPrompt: String, modelPrompt: String) -> Unit = { _, _ -> },
 ) {
     fun handleSwarmCommand(rawArg: String) {
         when (val parsed = TuiSwarmCommandParser.parseSwarm(rawArg)) {
             ParsedSwarmCommand.ToggleOrShow -> toggleAndRefreshBoard()
+            is ParsedSwarmCommand.LaunchTask -> onLaunchTask("/swarm ${parsed.prompt}", buildSwarmTaskPrompt(parsed.prompt))
             is ParsedSwarmCommand.Post -> postSwarmMessage(parsed.body, parsed.directedTo)
             is ParsedSwarmCommand.Close -> closeSwarmMember(parsed.memberId, parsed.reason)
             is ParsedSwarmCommand.UsageError -> model.appendNotice(parsed.message, NoticeKind.INFO)
@@ -123,10 +125,16 @@ internal class InteractiveSwarmCommands(
     private val console: TuiConsole,
     private val theme: TuiTheme,
     private val panel: FullScreenSwarmPanel,
+    private val onLaunchTask: (suspend (String) -> Unit)? = null,
 ) {
     suspend fun handleSwarm(rawArg: String) {
         when (val parsed = TuiSwarmCommandParser.parseSwarm(rawArg)) {
             ParsedSwarmCommand.ToggleOrShow -> showSwarmSummary()
+            is ParsedSwarmCommand.LaunchTask -> {
+                val launch = onLaunchTask
+                if (launch != null) launch(buildSwarmTaskPrompt(parsed.prompt))
+                else console.printlnStyled(theme.dim("Swarm task launch is unavailable in this mode."))
+            }
             is ParsedSwarmCommand.Post -> runSwarmPost(parsed.body, parsed.directedTo)
             is ParsedSwarmCommand.Close -> runSwarmClose(parsed.memberId, parsed.reason)
             is ParsedSwarmCommand.UsageError -> console.printlnStyled(theme.dim(parsed.message))
@@ -193,6 +201,13 @@ internal class InteractiveSwarmCommands(
             .onFailure { e -> console.printlnStyled(theme.err("Worktree discard failed: ${sanitizeTerminalText(e.message.orEmpty())}")) }
     }
 }
+
+internal fun buildSwarmTaskPrompt(task: String): String =
+    "[Swarm Mode] You are the Swarm Coordinator (@coordinator). Do NOT implement the whole task solo:\n" +
+        "1. Immediately on Turn 1, decompose the task into 2+ focused, non-overlapping specialist roles and launch them in parallel via `swarm_add` (for a single deliverable, split independent concerns such as structure/visual design vs logic/animation, or parallel specialist drafts / static review).\n" +
+        "2. In each member brief, require a concise report via `post_message` mentioning `@coordinator` (omit `directed_to`; no `@all` peer chatter) and pass all user constraints verbatim.\n" +
+        "3. Wait for results with `swarm_wait` (never run shell `sleep` loops, never call `await_subagent` on swarm members), inspect results via `read_board`, integrate/polish, close finished workers with `swarm_close`, and summarize.\n\n" +
+        task
 
 internal fun formatIntegrateOutcome(id: String, res: WorktreeIntegrateResult): String = when {
     res.ok -> res.message.ifBlank { "Merged worktree '$id'${res.mergedSha?.let { " → ${it.take(8)}" }.orEmpty()}." }

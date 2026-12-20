@@ -28,6 +28,10 @@ sealed interface TuiCommand {
         val socketPath: Path?,
     ) : TuiCommand
 
+    data class Acp(
+        val overrides: DesktopConfigOverrides,
+    ) : TuiCommand
+
     data class RunSpec(
         val specPath: String?,
         val outputPath: String?,
@@ -50,6 +54,7 @@ object TuiCliArgs {
             "-h", "--help", "help" -> TuiCommand.Help
             "-v", "--version", "version" -> TuiCommand.Version
             "serve" -> parseServe(args.drop(1))
+            "acp" -> parseAcp(args.drop(1))
             "run" -> parseRun(args.drop(1))
             "exec" -> parseExec(args.drop(1))
             "chat" -> parseChat(args.drop(1))
@@ -64,6 +69,7 @@ object TuiCliArgs {
           bothy-tui [chat] [options]                      Start interactive terminal UI (embedded or remote server)
           bothy-tui exec "<prompt>" [options] [--json]     Run a single non-interactive turn
           bothy-tui serve [--stdio] [--socket [path]] ...  Run decoupled JSON-RPC 2.0 desktop app-server daemon
+          bothy-tui acp [options]                          Run standard Agent Client Protocol (ACP v1) stdio agent server
           bothy-tui run [--spec <file>] [--output <file>]  Run headless JSON benchmark spec
           bothy-tui --help | --version
 
@@ -103,6 +109,11 @@ object TuiCliArgs {
         val parsed = parseCommonFlags(rest, allowPositional = false)
         require(parsed.serveStdio || parsed.serveSocket != null) { "'serve' requires --stdio or --socket [path]." }
         return TuiCommand.Serve(parsed.overrides, parsed.serveStdio, parsed.serveSocket)
+    }
+
+    private fun parseAcp(rest: List<String>): TuiCommand.Acp {
+        val parsed = parseCommonFlags(rest, allowPositional = false)
+        return TuiCommand.Acp(parsed.overrides)
     }
 
     private fun parseRun(rest: List<String>): TuiCommand.RunSpec {

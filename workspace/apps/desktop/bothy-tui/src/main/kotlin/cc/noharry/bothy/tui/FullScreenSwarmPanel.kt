@@ -16,11 +16,17 @@ internal class FullScreenSwarmPanel(
     private val theme: TuiTheme,
     private val redactor: TuiRedactor,
 ) {
-    fun renderLines(snapshot: TuiSwarmSnapshot, contentWidth: Int): List<String> {
+    fun renderLines(
+        snapshot: TuiSwarmSnapshot,
+        contentWidth: Int,
+        subagents: List<TuiSubagentRecord> = emptyList(),
+    ): List<String> {
         val w = contentWidth.coerceAtLeast(40)
         return buildList {
-            add(renderTitleRow(snapshot, w))
+            add(renderTitleRow(snapshot, subagents, w))
             add(theme.border("─".repeat(w)))
+            addAll(renderSubagentsSection(subagents, w))
+            add("")
             addAll(renderRosterSection(snapshot, w))
             add("")
             addAll(renderTasksSection(snapshot.tasks, w))
@@ -50,16 +56,38 @@ internal class FullScreenSwarmPanel(
         }
     }
 
-    private fun renderTitleRow(snapshot: TuiSwarmSnapshot, width: Int): String {
+    private fun renderTitleRow(snapshot: TuiSwarmSnapshot, subagents: List<TuiSubagentRecord>, width: Int): String {
         val stallPill = if (snapshot.stalled) " ${theme.err("[STALLED]")}" else ""
-        val stats = "${snapshot.runningCount} running · ${snapshot.parkedCount} parked · head #${snapshot.headSeq}"
-        val left = "${theme.brand("◆ Swarm Board")}  ${theme.dim(stats)}$stallPill"
-        val hint = theme.dim("/swarm close panel · /swarm post <msg>")
+        val activeSubs = subagents.count { it.isRunning }
+        val stats = "${activeSubs + snapshot.runningCount} running · ${subagents.size} subagents · ${snapshot.members.size} swarm"
+        val left = "${theme.brand("◆ Agents & Swarm Board")}  ${theme.dim(stats)}$stallPill"
+        val hint = theme.dim("Tab / esc back to chat · /swarm post <msg>")
         val gap = (width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(hint)).coerceAtLeast(1)
         return if (TuiTheme.visibleWidth(left) + TuiTheme.visibleWidth(hint) + 1 <= width) {
             left + " ".repeat(gap) + hint
         } else {
             left
+        }
+    }
+
+    private fun renderSubagentsSection(subagents: List<TuiSubagentRecord>, width: Int): List<String> = buildList {
+        add("${theme.bold("Subagents")} ${theme.dim("(${subagents.size})")}")
+        if (subagents.isEmpty()) {
+            add(theme.dim("  No subagents spawned in this session yet."))
+            return@buildList
+        }
+        subagents.forEach { sa ->
+            val badge = when (sa.status) {
+                "RUNNING" -> theme.accent("[RUNNING]")
+                "FAILED" -> theme.err("[FAILED]")
+                "INTERRUPTED" -> theme.warn("[INTERRUPTED]")
+                else -> theme.ok("[DONE]")
+            }
+            val dur = String.format(java.util.Locale.US, "%.1fs", sa.durationSecs())
+            val label = theme.bold(sanitizeTerminalText(redactor.clean(sa.label)))
+            val id = theme.dim(sanitizeTerminalText(sa.childSessionId.take(8)))
+            val raw = "  $badge $label  ${theme.dim(dur)}  $id"
+            add(if (TuiTheme.visibleWidth(raw) <= width) raw else TuiTheme.truncatePlain(TuiTheme.stripAnsi(raw), width))
         }
     }
 

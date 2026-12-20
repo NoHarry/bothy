@@ -80,7 +80,7 @@ class HardenedGateTests(TestCase):
                 "tests/MainTest.kt",
                 "app/Main.kt",
                 "lib/main.dart",
-                "workspace/apps/flutter/lib/main.dart",
+                "workspace/apps/android/bothy-mobile-android/src/main/MainActivity.kt",
                 "workspace/apps/android/bothy-app/src/main/App.kt",
             ],
             errors,
@@ -91,7 +91,7 @@ class HardenedGateTests(TestCase):
         self.assertIn("docs/commit_log.xlsx", joined)
         self.assertIn("src/Main.kt", joined)
         self.assertIn("lib/main.dart", joined)
-        self.assertNotIn("workspace/apps/flutter/lib/main.dart", joined)
+        self.assertNotIn("workspace/apps/android/bothy-mobile-android/src/main/MainActivity.kt", joined)
 
     def test_public_hygiene_staged_paths_catches_non_ascii_paths(self):
         with TemporaryDirectory() as temp_dir:
@@ -117,13 +117,13 @@ class HardenedGateTests(TestCase):
             )
         )
         self.assertTrue(
-            validate_harness_sync.is_trigger("workspace/apps/flutter/lib/main.dart")
+            validate_harness_sync.is_trigger("workspace/apps/ios/BothyKmp/BothyKmpApp.swift")
         )
         self.assertTrue(
             validate_harness_sync.is_sync_artifact("workspace/apps/android/AGENTS.md")
         )
         self.assertTrue(
-            validate_harness_sync.is_sync_artifact("workspace/apps/flutter/AGENTS.md")
+            validate_harness_sync.is_sync_artifact("workspace/apps/desktop/README.md")
         )
 
     def test_harness_sync_staged_mode_ignores_unstaged_and_prior_commits(self):
@@ -224,13 +224,13 @@ class HardenedGateTests(TestCase):
             try:
                 body = "\n".join(f"    val x{i} = {i}" for i in range(55))
                 write(
-                    root / "workspace/apps/flutter/lib/long_fn.dart",
+                    root / "workspace/apps/sample/lib/long_fn.dart",
                     "class Store {\n  Future<void> longDart() async {\n"
                     + "\n".join(f"    final a{i} = {i};" for i in range(55))
                     + "\n  }\n}\n",
                 )
                 write(
-                    root / "workspace/apps/flutter/ios/Runner/LongSwift.swift",
+                    root / "workspace/apps/ios/BothyKmp/LongSwift.swift",
                     "final class Host {\n  public func longSwift() throws {\n"
                     + "\n".join(f"    let b{i} = {i}" for i in range(55))
                     + "\n  }\n}\n",
@@ -262,7 +262,8 @@ class HardenedGateTests(TestCase):
                 config = {
                     "platforms": {
                         "android": {"path": "workspace/apps/android"},
-                        "flutter": {"path": "workspace/apps/flutter"},
+                        "ios": {"path": "workspace/apps/ios"},
+                        "sample": {"path": "workspace/apps/sample"},
                     },
                     "architecture": {"layers": []},
                 }

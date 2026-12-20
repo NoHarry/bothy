@@ -8,35 +8,64 @@ import cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi
 import cc.noharry.agent.appserver.protocol.ServerFeatures
 
 /**
- * Canonical KMP 1.0 [AppServerPlugin] (`memory`) providing the `user_memory` tool, per-turn memory
- * `ContextContributor`, and `memory/{read,setEnabled,write,delete,clear}` extension routes.
+ * Android [MemoryPlugin] actual preserving the existing `(Context, page)` constructor and `clearData()`
+ * alongside the pure-KMP `(profileRoot, page)` constructor backed by `MarkdownMemoryStore`.
  */
 @ExperimentalAppServerApi
-class MemoryPlugin(
-    private val context: Context,
-    private val page: String? = null,
-) : AppServerPlugin {
-    override val pluginId: String = PLUGIN_ID
+actual class MemoryPlugin : AppServerPlugin {
+    private val appContext: Context?
+    private val backend: KmpMemoryBackend?
+    private val page: String?
 
-    private val appContext: Context = context.applicationContext ?: context
-
-    override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
-        UserMemoryStore.start(appContext, page)
-        registrar.addFeatureFlag(ServerFeatures.MEMORY)
-        registrar.addToolProvider(UserMemoryToolProvider(appContext, page))
-        registrar.addContextContributor(UserMemoryContextContributor(appContext))
-        memoryExtensionRoutes(appContext, pluginId).forEach(registrar::addExtensionRoute)
+    actual constructor(
+        profileRoot: String,
+        page: String?,
+    ) {
+        this.appContext = null
+        this.backend = KmpMemoryBackend(profileRoot, page)
+        this.page = page
     }
 
-    override suspend fun onShutdown() {
-        UserMemoryStore.stop()
+    constructor(
+        context: Context,
+        page: String? = null,
+    ) {
+        this.appContext = context.applicationContext ?: context
+        this.backend = null
+        this.page = page
+    }
+
+    actual override val pluginId: String = PLUGIN_ID
+
+    actual override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
+        val ctx = appContext
+        if (ctx == null) {
+            registerKmpMemoryPlugin(pluginId, checkNotNull(backend), page, registrar)
+            return
+        }
+        UserMemoryStore.start(ctx, page)
+        registrar.addFeatureFlag(ServerFeatures.MEMORY)
+        registrar.addToolProvider(UserMemoryToolProvider(ctx, page))
+        registrar.addContextContributor(UserMemoryContextContributor(ctx))
+        memoryExtensionRoutes(ctx, pluginId).forEach(registrar::addExtensionRoute)
+    }
+
+    actual override suspend fun onShutdown() {
+        if (appContext != null) {
+            UserMemoryStore.stop()
+        } else {
+            backend?.resetInMemory()
+        }
     }
 
     /** Clears stored memories whether the plugin is running or stopped. */
-    fun clearData(): Boolean = UserMemoryStore.deleteBook(appContext)
+    fun clearData(): Boolean = appContext?.let { UserMemoryStore.deleteBook(it) } ?: false
 
-    companion object {
-        const val PLUGIN_ID: String = "memory"
-        const val MEMORY_READ_METHOD: String = "memory/read"
+    actual suspend fun clearAll(): Boolean =
+        appContext?.let { UserMemoryStore.deleteBook(it) } ?: backend?.clearAll() ?: false
+
+    actual companion object {
+        actual const val PLUGIN_ID: String = MEMORY_PLUGIN_ID
+        actual const val MEMORY_READ_METHOD: String = MEMORY_READ_ROUTE
     }
 }

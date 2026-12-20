@@ -3,9 +3,8 @@
 仓库总入口；进入子目录先读本文件与最近的局部 `AGENTS.md`（局部规则只能细化，不能放宽根规则）。
 
 ## 仓库定位与双端拆分
-- **Bothy** 是 [Android Agent Runtime](https://github.com/NoHarry/android-agent-runtime)（独立 SDK 仓）的开源演示 App（MIT）。通用运行时能力（会话、MCP、工具内核、通用插件协议）留在 SDK 仓；演示 MCP 服务、小博人设、唤醒词与中文文案留在本仓。
-- **车机/平板版（`workspace/apps/android/`）**：`bothy-protocol`（Protocol v3 扩展与 `BothyState`）、`bothy-server`（`AndroidAppServerHost` + `.flog`）、`bothy-app`（applicationId `cc.noharry.bothy`）、`bothy-voice`、`bothy-llm`、`bothy-playground`、共享移动核心 `bothy-mobile-core`、`bothy-mobile-server`、第一方源码插件 `plugins/*` 与 `tools/`。详见 `workspace/apps/android/AGENTS.md`。
-- **独立手机版（`workspace/apps/flutter/`）**：Flutter App `bothy_mobile`（applicationId `cc.noharry.bothy.mobile`，Protocol v3）。Android 经 Gradle 组合构建依赖 `bothy-mobile-server` + `bothy-mobile-core`（`CoreModelsPlugin`、`agent-kit` 屏幕操作、`agent-device-capabilities`、卡片/页面/记忆插件，零车机/语音/本地大模型依赖）；iOS 链接 KMP 静态框架 `BothyMobileCore.xcframework`（`IosAppServerHost` + `.flog` + `IosKeychainStore` + `MobileKmpMemoryPlugin`）。详见 `workspace/apps/flutter/AGENTS.md`。
+- **Bothy** 是 [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)（独立 SDK 仓）的开源演示 App（MIT）。通用运行时能力（会话、MCP、工具内核、通用插件协议）留在 SDK 仓；演示 MCP 服务、小博人设、唤醒词与中文文案留在本仓。
+- **车机/平板与多端 KMP/CMP（`workspace/apps/android/`、`workspace/apps/ios/`）**：车机/平板端（`bothy-protocol`、`bothy-server`、`bothy-app`、`bothy-voice`、`bothy-llm`、`bothy-playground`）；共享纯 KMP 客户端状态机与多端 Compose UI（`bothy-client`、`bothy-ui`）和移动核心（`bothy-mobile-core`、`bothy-mobile-server`）；原生 Compose Multiplatform 独立手机版（`bothy-mobile-android`，applicationId `cc.noharry.bothy.mobile`）、薄 iOS 组装框架（`bothy-ios-framework` → `BothyMobileUi.xcframework` + `workspace/apps/ios/BothyKmp`）以及第一方源码插件 `plugins/*` 与 `tools/`。详见 `workspace/apps/android/AGENTS.md`。
 - **跨仓运行时边界**：本仓通过 `cc.noharry:agent-*`（`gradle.properties` 的 `agentRuntimeVersion=1.0.0-SNAPSHOT`，默认 `mavenLocal()`，`agent-bom` 对齐 8 个 KMP 1.0 构件；已退役 `sqlite-jdbc`、`agent-app-models`、`agent-android-use`、`agent-a2a`、`agent-exec-js`）消费 SDK；本地联调传 `-PagentRuntimeDir=<目录>` 或 `-PagentRuntimeRepo=<目录>`。改 SDK 代码只去 SDK 仓修改并提交。
 
 ## 必读顺序与关键目录
@@ -13,9 +12,9 @@
 
 | 路径 | 职责 | 局部入口 |
 |------|------|----------|
-| `workspace/apps/android/` | 车机/平板版 Android workspace、`bothy-mobile-core`、`bothy-mobile-server`、`plugins/` | `workspace/apps/android/AGENTS.md` |
-| `workspace/apps/flutter/` | Bothy Mobile 独立手机版（Flutter Android + iOS） | `workspace/apps/flutter/AGENTS.md` |
-| `workspace/apps/desktop/` | JVM 桌面端（`.flog` + `AppServer` + Swarm 看板 + `$BOTHY_HOME/worktrees`），`BOTHY_HOME` 默认 `~/.bothy`，TUI 仅经 `agent-app-protocol` 与 `DesktopLauncher` 访问服务 | `workspace/apps/desktop/README.md` |
+| `workspace/apps/android/` | 车机/平板端、KMP/CMP 共享层（`bothy-client`/`bothy-ui`/`bothy-mobile-core`）、`bothy-mobile-android`、`bothy-ios-framework` 与 `plugins/` | `workspace/apps/android/AGENTS.md` |
+| `workspace/apps/ios/` | Bothy Mobile 原生 iOS 壳（`BothyKmp.xcodeproj`，链接 `BothyMobileUi.xcframework`） | `workspace/apps/ios/scripts/verify_ios.sh` |
+| `workspace/apps/desktop/` | JVM 桌面端（`bothy-desktop-server` + `bothy-tui` + Compose Desktop `bothy-desktop-gui`），`BOTHY_HOME` 默认 `~/.bothy`，前端仅经 `agent-app-protocol` 与 `DesktopLauncher` 访问服务 | `workspace/apps/desktop/README.md` |
 | `workspace/bench/` | Inspect AI 离线/真机评测套件 | `workspace/bench/README.md` |
 | `.agent-harness/` | skill 唯一源与 registry（`.agents/` `.claude/` `.opencode/` 为投影，勿手改） | `.agent-harness/AGENTS.md` |
 | `docs/design/` | 长期架构与迁移设计文档 | — |
@@ -28,13 +27,14 @@
 
 ## 常用命令
 ```bash
-# Android 单元测试 + KMP mobile-core + 插件/模块边界 + 日志边界门禁
-cd workspace/apps/android && ./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-mobile-core:testAndroidHostTest :bothy-mobile-server:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest checkPluginsStandAlone
-# 无语音模式回归 & 发布包构建
+# Android & KMP/CMP 单元测试 + 插件/模块边界 + 日志边界门禁
+cd workspace/apps/android && ./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-mobile-core:testAndroidHostTest :bothy-mobile-core:jvmTest :bothy-mobile-server:testDebugUnitTest :bothy-client:testAndroidHostTest :bothy-client:jvmTest :bothy-ui:testAndroidHostTest :bothy-ui:jvmTest :bothy-mobile-android:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest checkModuleBoundaries checkPluginsStandAlone
+# 无语音模式回归 & 发布包构建（含 KMP iOS KLIB 编译）
 cd workspace/apps/android && ./gradlew -Dbothy.disableVoice=true :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-app:testDebugUnitTest
-cd workspace/apps/android && ./gradlew :bothy-app:assembleDebug :bothy-app:assembleRelease
-# Flutter Mobile 分析 + 单元测试 + Android 宿主单测
-cd workspace/apps/flutter && ./scripts/verify.sh --skip-apk
+cd workspace/apps/android && ./gradlew :bothy-app:assembleDebug :bothy-app:assembleRelease :bothy-mobile-android:assembleDebug :bothy-mobile-android:assembleRelease :bothy-ios-framework:compileKotlinIosArm64 :bothy-ios-framework:compileKotlinIosSimulatorArm64
+# macOS iOS KMP 单元测试 + Xcode BothyKmpTests；Desktop 打包 + 边界校验
+cd workspace/apps/ios && ./scripts/verify_ios.sh --all
+cd workspace/apps/desktop && ./gradlew installDist test checkDesktopBoundaries
 # Node 协议/中转测试 & Harness 全量验证
 node --test workspace/apps/android/tools/agent-relay/relay.test.cjs && node --test workspace/apps/android/tools/bothy-protocol/bothy.test.mjs
 python scripts/validate.py --dry-run && python scripts/validate.py

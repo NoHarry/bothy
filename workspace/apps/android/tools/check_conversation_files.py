@@ -11,11 +11,14 @@ SCAN_DIRS = (
     "bothy-server",
     "bothy-mobile-core",
     "bothy-mobile-server",
+    "bothy-client",
+    "bothy-ui",
+    "bothy-ios-framework",
+    "bothy-mobile-android",
     "bothy-app",
     "bothy-voice",
     "bothy-llm",
     "bothy-playground",
-    "../flutter/android/app/src",
 )
 
 OLD_NAMES = (
@@ -180,6 +183,14 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "bubbleSpot": ("read overlay bubble position preference", {"getSharedPreferences"}),
         "saveBubbleSpot": ("persist overlay bubble position preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
     },
+    "bothy-client/src/androidMain/kotlin/cc/noharry/bothy/client/state/AppPreferences.android.kt": {
+        "<import>": ("SharedPreferences import for client UI-only preferences", {"SharedPreferences"}),
+        "AndroidPreferencesContext.sharedPreferences": ("open client UI-only preferences", {"SharedPreferences", "getSharedPreferences"}),
+        "AndroidPreferencesStorage.prefs": ("open client UI-only preferences", {"SharedPreferences"}),
+        "AndroidPreferencesStorage.putString": ("persist client UI-only string preference (theme/language/transport/last selection)", {".edit", "SharedPreferences.put"}),
+        "AndroidPreferencesStorage.putInt": ("persist client UI-only int preference (TCP port)", {".edit", "SharedPreferences.put"}),
+        "AndroidPreferencesStorage.remove": ("clear client UI-only preference key", {".edit"}),
+    },
     "bothy-llm/src/main/kotlin/cc/noharry/bothy/llm/LlamaServer.kt": {
         "pumpLines": ("read local llama-server child process stdout/stderr stream", {"bufferedReader"}),
         "LlamaServer.readOutput": ("attach to local llama-server child process output stream", {"inputStream"}),
@@ -192,6 +203,9 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "readTextOrNull": ("read GGUF model sha256 stamp file", {"readText", "readTextOrNull"}),
         "sha256": ("compute sha256 hash of downloaded GGUF model weight file", {"inputStream"}),
     },
+    "bothy-mobile-core/src/androidMain/kotlin/cc/noharry/bothy/mobile/core/MobileWebFetchTransport.android.kt": {
+        "executeAndroidWebFetch": ("read HTTP response body stream for mobile web_fetch", {"inputStream"}),
+    },
     "bothy-mobile-core/src/commonMain/kotlin/cc/noharry/bothy/mobile/core/MobileConfigStorage.kt": {
         "MobileRawFileStore.readBytes": ("config byte reader contract for non-secret mobile-config.json", {"readBytes"}),
         "MobileRawFileStore.writeBytes": ("config byte writer contract for non-secret mobile-config.json", {"writeBytes"}),
@@ -201,6 +215,9 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
     "bothy-mobile-core/src/iosMain/kotlin/cc/noharry/bothy/mobile/core/ios/BothyIosMobileBridge.kt": {
         "IosRawFileStore.readBytes": ("read non-secret mobile-config.json bytes on iOS", {"readBytes"}),
         "IosRawFileStore.writeBytes": ("atomically write non-secret mobile-config.json bytes on iOS", {"writeBytes"}),
+    },
+    "bothy-mobile-core/src/jvmMain/kotlin/cc/noharry/bothy/mobile/core/MobileWebFetchTransport.jvm.kt": {
+        "executeJvmWebFetch": ("read HTTP response body stream for mobile web_fetch", {"inputStream"}),
     },
     "bothy-mobile-server/src/main/kotlin/cc/noharry/bothy/mobile/server/MobileServerConfig.kt": {
         "AndroidRawConfigFileStore.readBytes": ("read non-secret bothy-mobile-config.json bytes", {"readBytes"}),
@@ -474,9 +491,12 @@ class _ScopeTracker:
         self.pending_fn = (fn_name, fn_depth, p_depth)
 
     def enter_line(self, raw: str, line: str, code: str) -> str:
-        # Pop finished expression-body functions before checking top-level/member declarations.
+        # Pop finished expression-body functions and bodiless declarations (e.g. `expect fun`, interface methods)
+        # before checking top-level/member declarations.
         if TYPE_RE.match(raw) or FUNC_RE.match(raw) or PROP_RE.match(raw):
             self._pop_expression_fns()
+            if self.pending_fn is not None and self.pending_fn[2] == -1:
+                self.pending_fn = None
         # Track class/object declarations outside function bodies so nested functions get ClassName.funcName.
         if not self.fn_stack and self.pending_fn is None:
             tm = TYPE_RE.match(raw)
@@ -589,17 +609,21 @@ def problems(path: Path, text: str) -> list[str]:
     relative = _relative_key(path)
     key = relative.removeprefix("plugins/")
     file_rules = FUNCTION_EXCEPTIONS.get(key, {})
-    has_prefs_context = bool(PREFS_CONTEXT_RE.search(text))
-    has_nio_import = bool(NIO_IMPORT_RE.search(text))
-    errors: list[str] = []
+    parsed_lines: list[tuple[int, str, str, str]] = []
     in_comment = False
-    tracker = _ScopeTracker()
-
     for number, raw in enumerate(text.splitlines(), 1):
         line, in_comment = _strip_block_comments(raw.strip(), in_comment)
         if not line or line.startswith("//"):
             continue
         code = strip_strings_and_line_comment(line)
+        parsed_lines.append((number, raw, line, code))
+    code_text = "\n".join(code for _, _, _, code in parsed_lines)
+    has_prefs_context = bool(PREFS_CONTEXT_RE.search(code_text))
+    has_nio_import = bool(NIO_IMPORT_RE.search(code_text))
+    errors: list[str] = []
+    tracker = _ScopeTracker()
+
+    for number, raw, line, code in parsed_lines:
         scope = tracker.enter_line(raw, line, code)
         errors.extend(_check_line(relative, key, number, scope, line, file_rules, has_prefs_context, has_nio_import))
         tracker.exit_line(code)

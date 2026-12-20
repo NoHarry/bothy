@@ -397,6 +397,7 @@ export interface ConfigSnapshotDto {
   headerKeys?: Array<string>;
   cliPinned?: boolean;
   reasoningEffort?: string | null;
+  planMode?: boolean;
 }
 
 export type ConfirmationMode = "ASK_EVERY_TIME" | "ALLOW_CONFIRMED_DOMAINS" | "ALLOW_ALL_SESSION" | "DENY_ALL";

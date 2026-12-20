@@ -1,4 +1,4 @@
-"""Path discovery bridging bothy-bench with android-agent-runtime tools and samples/bench-jvm."""
+"""Path discovery bridging bothy-bench with kmp-agent-runtime tools and samples/bench-jvm."""
 
 from __future__ import annotations
 
@@ -39,6 +39,8 @@ def runtime_repo_root() -> Path:
     if env:
         return Path(env).expanduser().resolve()
     candidates = [
+        bothy_repo_root().parent / "kmp-agent-runtime",
+        Path.cwd() / "kmp-agent-runtime",
         bothy_repo_root().parent / "android-agent-runtime",
         Path.cwd() / "android-agent-runtime",
         Path.cwd(),
@@ -47,7 +49,7 @@ def runtime_repo_root() -> Path:
         if (candidate / "tools" / "harness_metrics.py").is_file():
             return candidate.resolve()
     raise FileNotFoundError(
-        "Cannot locate android-agent-runtime (set AGENT_RUNTIME_DIR to its checkout path)."
+        "Cannot locate kmp-agent-runtime (set AGENT_RUNTIME_DIR to its checkout path)."
     )
 
 

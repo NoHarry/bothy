@@ -1,11 +1,22 @@
+@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
+
 package cc.noharry.bothy.desktop.server
 
 import cc.noharry.agent.kit.subagent.*
+import cc.noharry.agent.session.ContextContribution
+import cc.noharry.agent.session.ContextContributor
 import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+
+internal data class LayeredInstructionFile(
+    val displayLabel: String,
+    val path: Path,
+    val content: String,
+)
 
 internal data class ResolvedDesktopAgents(
     val globalAgentsPath: Path,
@@ -13,29 +24,48 @@ internal data class ResolvedDesktopAgents(
     val workspaceAgentsPath: Path?,
     val instructionsText: String,
     val vfsFallbackAgentsMd: String,
+    val groundingText: String = "",
+    val layeredInstructionsText: String = "",
+    val workspaceInstructionPaths: List<Path> = listOfNotNull(workspaceAgentsPath),
 )
 
 /**
- * Codex-style layered `AGENTS.md` resolver loading `~/.bothy/AGENTS.md` (with built-in fallback)
- * plus `<workspace>/AGENTS.md` through [WorkspacePathGuard] (workspace rules take precedence).
+ * Frontier layered instruction resolver:
+ * - Global `~/.bothy/AGENTS.md` (with built-in fallback)
+ * - Ancestor chain from Git repo root down to `$CWD` (inclusive; or `$CWD` alone outside Git)
+ * - Checks `AGENTS.md`, `AGENT.md`, `CLAUDE.md` per directory with `Files.isSameFile` deduplication
+ *   so symlinked `CLAUDE.md -> AGENTS.md` is never injected twice.
  */
 internal object DesktopAgentsLoader {
     private const val MAX_INSTRUCTIONS_BYTES = 14_500
+    private const val MAX_LAYERED_BLOCK_BYTES = 10_500
     private const val MAX_WORKSPACE_AGENTS_BYTES = 8_000
     private const val MAX_GLOBAL_AGENTS_BYTES = 5_500
+    private const val MAX_SINGLE_FILE_READ_BYTES = 64 * 1024
+    internal val INSTRUCTION_FILENAMES: List<String> = listOf("AGENTS.md", "AGENT.md", "CLAUDE.md")
 
-    private fun coreRuntimeGrounding(ws: Path, patch: Boolean, shell: Boolean): String {
+    private fun coreRuntimeGrounding(
+        ws: Path,
+        patch: Boolean,
+        shell: Boolean,
+        webFetch: Boolean = false,
+        webSearch: Boolean = false,
+    ): String {
         val tools = buildList {
             add("workspace inspection (`list_dir`, `glob`, `read_file`, `grep`)")
             if (patch) add("file editing (`write_file`, `edit_file`, `apply_patch`)")
             if (shell) add("shell/process tools (`exec_command`, `write_stdin`, `poll_process`, `kill_process`, `list_processes`)")
+            if (webFetch) add(if (webSearch) "web research (`web_fetch`, `web_search`)" else "web fetch (`web_fetch`)")
         }.joinToString(", ")
         return buildString {
             append("Core runtime rules:\n")
             append("- Workspace root: `$ws`.\n")
-            append("- Available built-in tools: $tools. Advertise and rely only on tools available in this session.\n")
+            append("- Available built-in tools: $tools, interactive clarification (`ask_user`), task checklist (`update_todo`), plus subagent (`spawn_subagent`, `await_subagent`, `list_subagents`, `close_subagent`) and swarm collaboration (`swarm_add`, `swarm_wait`, `post_message`, `read_board`, `swarm_status`, `swarm_close`) when registered. Advertise and rely only on tools available in this session.\n")
             append("- Paths accept project-relative paths, `/workspace/...`, or contained absolute paths.\n")
-            append("- Before finishing, verify every requirement and artifact by running concrete checks/tests against the final workspace state.")
+            append("- Live task tracking: for multi-step tasks (3+ steps), use `update_todo` to maintain a concise ordered checklist pinned at the top of the UI, keeping at most one item `in_progress` and marking completed steps promptly.\n")
+            append("- Proactive delegation: use `spawn_subagent` (batching independent calls in one turn) for parallel codebase research, independent multi-file subtasks, or independent review so the main context stays focused. Use `await_subagent` only for `spawn_subagent` children (never for `swarm_add` members).\n")
+            append("- Swarm mode (`/swarm`): act as coordinator (`@coordinator`). Decompose the task immediately on Turn 1 and spawn 2+ focused parallel members via `swarm_add` with non-overlapping ownership, wait cleanly with `swarm_wait` (never shell `sleep` loops), inspect updates via `read_board`, synthesize results, and `swarm_close` finished members. Always honor explicit user constraints (e.g. if the user asks to skip tests, do not run tests).\n")
+            append("- Verify changes proportionally before finishing: for code edits, run targeted checks/tests when appropriate; for simple file operations, confirming the state directly is sufficient. Never claim checks or tests passed without running them.")
         }
     }
 
@@ -57,7 +87,16 @@ internal object DesktopAgentsLoader {
         enablePatchTool: Boolean = true,
         enableShellTools: Boolean = true,
         nativeWebFetchEnabled: Boolean = false,
-    ): ResolvedDesktopAgents = resolve(configFile, WorkspacePathGuard(workspaceDir), explicitSystemPrompt, enablePatchTool, enableShellTools, nativeWebFetchEnabled)
+        webSearchEnabled: Boolean = false,
+    ): ResolvedDesktopAgents = resolve(
+        configFile,
+        WorkspacePathGuard(workspaceDir),
+        explicitSystemPrompt,
+        enablePatchTool,
+        enableShellTools,
+        nativeWebFetchEnabled,
+        webSearchEnabled,
+    )
 
     fun resolve(
         configFile: Path,
@@ -66,32 +105,134 @@ internal object DesktopAgentsLoader {
         enablePatchTool: Boolean = true,
         enableShellTools: Boolean = true,
         nativeWebFetchEnabled: Boolean = false,
+        webSearchEnabled: Boolean = false,
     ): ResolvedDesktopAgents {
-        val globalPath = (configFile.toAbsolutePath().normalize().parent ?: Path.of(".").toAbsolutePath().normalize()).resolve("AGENTS.md").normalize()
-        val globalOnDisk = if (Files.isRegularFile(globalPath)) runCatching { DesktopConfigLoader.readTextStripBom(globalPath).trim().takeIf { it.isNotEmpty() } }.getOrNull() else null
+        val globalPath = globalAgentsPath(configFile)
+        val globalOnDisk = readOptionalGlobalAgents(globalPath)
         val effectiveGlobal = globalOnDisk ?: defaultGlobalAgentsMd(enablePatchTool, enableShellTools)
-        val (wsPath, wsContent) = readWorkspaceAgents(pathGuard, globalPath)
-        val grounding = coreRuntimeGrounding(pathGuard.canonicalRoot, enablePatchTool, enableShellTools)
-        val instructions = explicitSystemPrompt?.takeIf { it.isNotBlank() } ?: composeLayered(grounding, effectiveGlobal, wsContent)
-        return ResolvedDesktopAgents(globalPath, globalOnDisk != null, wsPath, instructions, wsContent ?: effectiveGlobal)
+        val wsFiles = readWorkspaceInstructionChain(pathGuard, globalPath)
+        val grounding = coreRuntimeGrounding(pathGuard.canonicalRoot, enablePatchTool, enableShellTools, nativeWebFetchEnabled, webSearchEnabled)
+        val layered = composeLayeredBlock(effectiveGlobal, wsFiles, MAX_LAYERED_BLOCK_BYTES)
+        val full = explicitSystemPrompt?.takeIf { it.isNotBlank() }
+            ?: composeFullInstructions(grounding, effectiveGlobal, wsFiles)
+        val vfsFallback = wsFiles.lastOrNull { it.path.parent == pathGuard.canonicalRoot }?.content
+            ?: wsFiles.lastOrNull()?.content
+            ?: effectiveGlobal
+        return ResolvedDesktopAgents(
+            globalAgentsPath = globalPath,
+            globalAgentsExists = globalOnDisk != null,
+            workspaceAgentsPath = wsFiles.lastOrNull()?.path,
+            instructionsText = full,
+            vfsFallbackAgentsMd = vfsFallback,
+            groundingText = grounding,
+            layeredInstructionsText = layered,
+            workspaceInstructionPaths = wsFiles.map { it.path },
+        )
     }
 
-    private fun readWorkspaceAgents(pathGuard: WorkspacePathGuard, globalPath: Path): Pair<Path?, String?> {
-        val candidate = pathGuard.canonicalRoot.resolve("AGENTS.md")
-        if (runCatching { Files.exists(globalPath) && Files.exists(candidate) && Files.isSameFile(candidate, globalPath) }.getOrDefault(false)) return null to null
-        val content = pathGuard.readRegularFileTextOrNull("AGENTS.md")?.removePrefix("\uFEFF")?.trim()?.takeIf { it.isNotEmpty() } ?: return null to null
-        return candidate to content
+    fun resolveLayeredBlock(
+        configFile: Path,
+        pathGuard: WorkspacePathGuard,
+        enablePatchTool: Boolean = true,
+        enableShellTools: Boolean = true,
+    ): String {
+        val globalPath = globalAgentsPath(configFile)
+        val effectiveGlobal = readOptionalGlobalAgents(globalPath) ?: defaultGlobalAgentsMd(enablePatchTool, enableShellTools)
+        val wsFiles = readWorkspaceInstructionChain(pathGuard, globalPath)
+        return composeLayeredBlock(effectiveGlobal, wsFiles, MAX_LAYERED_BLOCK_BYTES)
     }
 
-    private fun composeLayered(grounding: String, globalAgents: String, workspaceAgents: String?): String {
-        val parts = mutableListOf(grounding)
-        if (workspaceAgents == null) {
-            parts += "Global instructions (~/.bothy/AGENTS.md):\n" + truncateUtf8(globalAgents, MAX_INSTRUCTIONS_BYTES - grounding.utf8Size() - 128, "\n[... truncated]")
-        } else {
-            parts += "Global instructions (~/.bothy/AGENTS.md):\n" + truncateUtf8(globalAgents, MAX_GLOBAL_AGENTS_BYTES, "\n[... truncated]")
-            parts += "Workspace instructions (AGENTS.md — takes precedence):\n" + truncateUtf8(workspaceAgents, MAX_WORKSPACE_AGENTS_BYTES, "\n[... truncated]")
+    fun planModeInstructions(): String = DesktopPlanMode.instructions()
+
+    internal fun readWorkspaceInstructionChain(
+        pathGuard: WorkspacePathGuard,
+        globalPath: Path,
+    ): List<LayeredInstructionFile> {
+        val cwd = pathGuard.canonicalRoot
+        val dirs = DesktopSkillsLoader.ancestorDirsCwdToGitRoot(cwd).asReversed()
+        val containmentRoot = dirs.firstOrNull() ?: cwd
+        val seenPaths = mutableListOf<Path>()
+        if (Files.exists(globalPath)) seenPaths.add(globalPath)
+        val out = mutableListOf<LayeredInstructionFile>()
+        for (dir in dirs) {
+            val relPrefix = if (dir == cwd) "" else cwd.relativize(dir).toString().replace('\\', '/') + "/"
+            for (fileName in INSTRUCTION_FILENAMES) {
+                val loaded = readDeduplicatedFile(dir.resolve(fileName), "$relPrefix$fileName", containmentRoot, seenPaths)
+                if (loaded != null) out += loaded
+            }
         }
-        return truncateUtf8(parts.joinToString("\n\n"), MAX_INSTRUCTIONS_BYTES, "\n[... truncated]")
+        return out
+    }
+
+    private fun readDeduplicatedFile(
+        candidate: Path,
+        displayLabel: String,
+        containmentRoot: Path,
+        seenPaths: MutableList<Path>,
+    ): LayeredInstructionFile? {
+        if (!Files.isRegularFile(candidate)) return null
+        if (seenPaths.any { prev -> runCatching { Files.isSameFile(candidate, prev) }.getOrDefault(false) }) return null
+        val real = runCatching { candidate.toRealPath().normalize() }.getOrNull() ?: return null
+        if (!Files.isRegularFile(real) || !real.startsWith(containmentRoot)) return null
+        if (seenPaths.any { prev -> runCatching { Files.isSameFile(real, prev) }.getOrDefault(false) }) return null
+        val content = readBoundedAgentsFile(real) ?: return null
+        seenPaths.add(real)
+        return LayeredInstructionFile(displayLabel = displayLabel, path = candidate, content = content)
+    }
+
+    private fun readBoundedAgentsFile(realFile: Path): String? = runCatching {
+        if (Files.size(realFile) > MAX_SINGLE_FILE_READ_BYTES) return@runCatching null
+        DesktopConfigLoader.readTextStripBom(realFile).trim().takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun globalAgentsPath(configFile: Path): Path =
+        (configFile.toAbsolutePath().normalize().parent ?: Path.of(".").toAbsolutePath().normalize())
+            .resolve("AGENTS.md")
+            .normalize()
+
+    private fun readOptionalGlobalAgents(globalPath: Path): String? =
+        if (Files.isRegularFile(globalPath)) {
+            runCatching { DesktopConfigLoader.readTextStripBom(globalPath).trim().takeIf { it.isNotEmpty() } }.getOrNull()
+        } else {
+            null
+        }
+
+    private fun composeFullInstructions(
+        grounding: String,
+        globalAgents: String,
+        wsFiles: List<LayeredInstructionFile>,
+    ): String {
+        val remaining = (MAX_INSTRUCTIONS_BYTES - grounding.utf8Size() - 64).coerceAtLeast(1024)
+        val layered = composeLayeredBlock(globalAgents, wsFiles, remaining)
+        return truncateUtf8("$grounding\n\n$layered", MAX_INSTRUCTIONS_BYTES, "\n[... truncated]")
+    }
+
+    private fun composeLayeredBlock(
+        globalAgents: String,
+        wsFiles: List<LayeredInstructionFile>,
+        maxBytes: Int,
+    ): String {
+        val parts = mutableListOf<String>()
+        if (wsFiles.isEmpty()) {
+            parts += "Global instructions (~/.bothy/AGENTS.md):\n" + truncateUtf8(globalAgents, (maxBytes - 96).coerceAtLeast(256), "\n[... truncated]")
+        } else {
+            parts += "Global instructions (~/.bothy/AGENTS.md):\n" + truncateUtf8(globalAgents, minOf(MAX_GLOBAL_AGENTS_BYTES, maxBytes / 2), "\n[... truncated]")
+            parts += formatWorkspaceSections(wsFiles, minOf(MAX_WORKSPACE_AGENTS_BYTES, maxBytes))
+        }
+        return truncateUtf8(parts.joinToString("\n\n"), maxBytes, "\n[... truncated]")
+    }
+
+    private fun formatWorkspaceSections(wsFiles: List<LayeredInstructionFile>, maxBytes: Int): String {
+        if (wsFiles.size == 1 && wsFiles[0].displayLabel == "AGENTS.md") {
+            return "Workspace instructions (AGENTS.md — takes precedence):\n" +
+                truncateUtf8(wsFiles[0].content, maxBytes, "\n[... truncated]")
+        }
+        val perFileBudget = (maxBytes / wsFiles.size.coerceAtLeast(1)).coerceAtLeast(512)
+        val combined = wsFiles.joinToString("\n\n") { file ->
+            "Workspace instructions (${file.displayLabel} — takes precedence over parent/global):\n" +
+                truncateUtf8(file.content, perFileBudget, "\n[... truncated]")
+        }
+        return truncateUtf8(combined, maxBytes, "\n[... truncated]")
     }
 
     private fun String.utf8Size(): Int = toByteArray(StandardCharsets.UTF_8).size
@@ -131,5 +272,44 @@ internal object DesktopAgentsLoader {
         val named = loadMarkdownProfilePair(bothyHome, pathGuard, profileName)
         val base = loadMarkdownProfilePair(bothyHome, pathGuard, basePreset.name.lowercase())
         return AgentProfileLoader.resolveProfile(basePreset, named.first ?: base.first, named.second ?: base.second, hostCeiling)
+    }
+}
+
+/**
+ * Per-session cached Stage-1 `AGENTS.md`/`AGENT.md`/`CLAUDE.md` contributor:
+ * - Freezes the resolved layered instruction block on first turn of a session (byte-identical KV cache prefix).
+ * - Automatically reads fresh disk changes for every new session on a long-lived broker.
+ */
+internal class DesktopAgentsManager(
+    private val configFile: Path,
+    private val pathGuard: WorkspacePathGuard,
+    private val explicitSystemPrompt: String?,
+    private val enablePatchTool: Boolean = true,
+    private val enableShellTools: Boolean = true,
+) {
+    private val sessionBlocks = ConcurrentHashMap<String, String>()
+
+    fun asContextContributor(): ContextContributor = ContextContributor { request ->
+        if (!explicitSystemPrompt.isNullOrBlank()) return@ContextContributor null
+        val block = sessionBlocks.computeIfAbsent(request.sessionId.value) {
+            DesktopAgentsLoader.resolveLayeredBlock(configFile, pathGuard, enablePatchTool, enableShellTools)
+        }
+        val clipped = block.take(minOf(MAX_CONTRIBUTOR_CHARS, request.maxChars))
+        if (clipped.isBlank()) null else ContextContribution(namespace = "desktop-agents", systemBlocks = listOf(clipped))
+    }
+
+    fun clearSessionTree(treeId: String) {
+        if (treeId.isBlank()) return
+        sessionBlocks.remove(treeId)
+        val prefix = "$treeId:"
+        sessionBlocks.keys.removeIf { it.startsWith(prefix) }
+    }
+
+    fun clearAll() {
+        sessionBlocks.clear()
+    }
+
+    private companion object {
+        const val MAX_CONTRIBUTOR_CHARS = 10_500
     }
 }

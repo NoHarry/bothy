@@ -9,64 +9,104 @@ import cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi
 import cc.noharry.agent.session.ContextContribution
 import cc.noharry.agent.session.ContextContributor
 import cc.noharry.agent.session.SessionId
-import java.util.Locale
+import cc.noharry.agent.store.SessionStore
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Canonical KMP 1.0 [AppServerPlugin] (`pages`) registering `show_html`, per-turn visibility guidance,
- * `.flog` durable extension records, `HostTurnLifecycleHook.beforeSessionDelete` cache cleanup,
- * and `pages/read` + `app/inFront` extension routes.
+ * Android [PagesPlugin] actual preserving the existing `(Context, whenToDraw, hasCards)` disk-cached
+ * constructor alongside the pure-KMP `(whenToDraw, hasCards, storeProvider)` constructor.
  */
 @ExperimentalAppServerApi
-class PagesPlugin(
-    private val context: Context,
-    private val whenToDraw: List<String> = emptyList(),
-    private val hasCards: () -> Boolean = { false },
-) : AppServerPlugin {
-    override val pluginId: String = PLUGIN_ID
+actual class PagesPlugin : AppServerPlugin {
+    private val appContext: Context?
+    private val whenToDraw: List<String>
+    private val hasCards: () -> Boolean
+    private val storeProvider: () -> SessionStore?
 
-    private val appContext: Context = context.applicationContext ?: context
-    private val appInFront = AtomicBoolean(true)
+    actual constructor(
+        whenToDraw: List<String>,
+        hasCards: () -> Boolean,
+        storeProvider: () -> SessionStore?,
+    ) {
+        this.appContext = null
+        this.whenToDraw = whenToDraw
+        this.hasCards = hasCards
+        this.storeProvider = storeProvider
+    }
 
-    override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
-        val log = PageLog(appContext, runtimeBridge)
+    constructor(
+        context: Context,
+        whenToDraw: List<String> = emptyList(),
+        hasCards: () -> Boolean = { false },
+        storeProvider: () -> SessionStore? = { null },
+    ) {
+        this.appContext = context.applicationContext ?: context
+        this.whenToDraw = whenToDraw
+        this.hasCards = hasCards
+        this.storeProvider = storeProvider
+    }
+
+    actual override val pluginId: String = PLUGIN_ID
+
+    private val appInFrontAtomic = AtomicBoolean(true)
+    private val appInFrontFlag = PageFrontFlag(true)
+    private val memoryCache = InMemoryPageCache()
+    private var activeLog: PageLog? = null
+
+    actual override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
+        val ctx = appContext
+        if (ctx == null) {
+            registerKmpPagesPlugin(
+                pluginId = pluginId,
+                cache = memoryCache,
+                appInFront = appInFrontFlag,
+                whenToDraw = whenToDraw,
+                hasCards = hasCards,
+                storeProvider = storeProvider,
+                registrar = registrar,
+                runtimeBridge = runtimeBridge,
+                onLogCreated = { activeLog = it },
+            )
+            return
+        }
+        val log = PageLog(ctx, runtimeBridge, storeProvider)
+        activeLog = log
         registrar.addFeatureFlag(PLUGIN_ID)
         registrar.addToolProvider(
             PageToolProvider(
-                context = appContext,
-                onScreen = { appInFront.get() },
+                context = ctx,
+                onScreen = { appInFrontAtomic.get() },
                 cards = hasCards,
                 onSaved = { sessionId, reference, title, html -> log.record(sessionId, reference, title, html) },
             ),
         )
         registrar.addContextContributor(
             ContextContributor {
-                val blocks = if (appInFront.get()) whenToDraw else listOf(awayRule())
+                val blocks = if (appInFrontAtomic.get()) whenToDraw else listOf(awayRule())
                 if (blocks.isEmpty()) null else ContextContribution(namespace = PLUGIN_ID, systemBlocks = blocks)
             },
         )
         registrar.addTurnLifecycleHook(
             object : HostTurnLifecycleHook {
                 override suspend fun beforeSessionDelete(sessionId: SessionId) {
-                    deleteDrawnPages(appContext, sessionId.value)
+                    deleteDrawnPages(ctx, sessionId.value)
+                    log.removeSession(sessionId.value)
+                    memoryCache.delete(sessionId.value)
                 }
             },
         )
-        pageExtensionRoutes(appContext, log, appInFront, pluginId).forEach(registrar::addExtensionRoute)
+        pageExtensionRoutes(ctx, log, appInFrontAtomic, pluginId).forEach(registrar::addExtensionRoute)
     }
 
-    /** Clears cached drawn pages for [sessionId], or all sessions when null. */
-    fun clearData(sessionId: String? = null): Boolean = deleteDrawnPages(appContext, sessionId)
+    /** Clears cached drawn pages and in-memory fallbacks for [sessionId], or all sessions when null. */
+    actual fun clearData(sessionId: String?): Boolean {
+        activeLog?.removeSession(sessionId)
+        val memoryCleared = memoryCache.delete(sessionId)
+        val ctx = appContext
+        return if (ctx != null) deleteDrawnPages(ctx, sessionId) && memoryCleared else memoryCleared
+    }
 
-    companion object {
-        const val PLUGIN_ID: String = "pages"
+    actual companion object {
+        actual const val PLUGIN_ID: String = PAGES_PLUGIN_ID
     }
 }
-
-internal fun pageText(zh: String, en: String): String =
-    if (Locale.getDefault().language.equals("zh", ignoreCase = true)) zh else en
-
-private fun awayRule(): String = pageText(
-    "用户现在没在看对话页（App 不在前台）：这次不画界面，用文字回答。",
-    "The user is not looking at the conversation now (the app is not in front): draw no page this time; answer in words.",
-)

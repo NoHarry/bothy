@@ -28,24 +28,29 @@ evals:
 platforms:
   android:
     path: "workspace/apps/android"
-    build: "./gradlew assembleDebug :bothy-app:assembleRelease :bothy-app:lintDebug :bothy-app:lintRelease :bothy-server:lintDebug :bothy-mobile-server:lintDebug compileDebugAndroidTestKotlin"
-    test: "./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-mobile-core:testAndroidHostTest :bothy-mobile-server:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest :agent-app-cards:testDebugUnitTest :agent-app-pages:testDebugUnitTest :agent-app-memory:testDebugUnitTest :agent-app-images:testDebugUnitTest :agent-app-plans:testDebugUnitTest :agent-app-a2a:testDebugUnitTest :agent-device-capabilities:testDebugUnitTest :agent-device-capabilities:testWithoutAppServer :agent-app-cards:apiCheck :agent-app-pages:apiCheck :agent-app-memory:apiCheck :agent-app-images:apiCheck :agent-app-plans:apiCheck :agent-app-a2a:apiCheck :agent-device-capabilities:apiCheck checkPluginsStandAlone"
+    build: "./gradlew assembleDebug :bothy-app:assembleRelease :bothy-mobile-android:assembleDebug :bothy-mobile-android:assembleRelease :bothy-app:lintDebug :bothy-app:lintRelease :bothy-server:lintDebug :bothy-mobile-server:lintDebug :bothy-mobile-android:lintDebug compileDebugAndroidTestKotlin :bothy-ios-framework:compileKotlinIosArm64 :bothy-ios-framework:compileKotlinIosSimulatorArm64 :agent-app-images:compileKotlinIosArm64 :agent-app-images:compileKotlinIosSimulatorArm64"
+    test: "./gradlew :bothy-protocol:test :bothy-server:testDebugUnitTest :bothy-mobile-core:testAndroidHostTest :bothy-mobile-core:jvmTest :bothy-mobile-server:testDebugUnitTest :bothy-client:testAndroidHostTest :bothy-client:jvmTest :bothy-ui:testAndroidHostTest :bothy-ui:jvmTest :bothy-mobile-android:testDebugUnitTest :bothy-app:testDebugUnitTest :bothy-voice:testDebugUnitTest :bothy-llm:testDebugUnitTest :bothy-playground:testDebugUnitTest :agent-app-cards:testDebugUnitTest :agent-app-cards:jvmTest :agent-app-pages:testDebugUnitTest :agent-app-pages:jvmTest :agent-app-memory:testDebugUnitTest :agent-app-memory:jvmTest :agent-app-images:testDebugUnitTest :agent-app-images:jvmTest :agent-app-plans:testDebugUnitTest :agent-app-a2a:testDebugUnitTest :agent-device-capabilities:testDebugUnitTest :agent-device-capabilities:testWithoutAppServer :agent-app-cards:apiCheck :agent-app-pages:apiCheck :agent-app-memory:apiCheck :agent-app-images:apiCheck :agent-app-plans:apiCheck :agent-app-a2a:apiCheck :agent-device-capabilities:apiCheck checkModuleBoundaries checkPluginsStandAlone"
     gradle_modules:
       - ":bothy-protocol"
       - ":bothy-server"
       - ":bothy-mobile-core"
       - ":bothy-mobile-server"
+      - ":bothy-client"
+      - ":bothy-ui"
+      - ":bothy-ios-framework"
+      - ":bothy-mobile-android"
       - ":bothy-app"
       - ":bothy-voice"
       - ":bothy-llm"
       - ":bothy-playground"
-  flutter:
-    path: "workspace/apps/flutter"
-    build: "./scripts/verify.sh --apk-only"
-    test: "./scripts/verify.sh --skip-apk"
+  ios:
+    path: "workspace/apps/ios"
+    only_os: "darwin"
+    build: "./scripts/verify_ios.sh --build"
+    test: "./scripts/verify_ios.sh --test"
   desktop:
     path: "workspace/apps/desktop"
-    build: "./gradlew :bothy-desktop-server:installDist :bothy-tui:installDist"
+    build: "./gradlew installDist"
     test: "./gradlew test checkDesktopBoundaries"
 
 doc:
@@ -81,7 +86,7 @@ validation:
   test:
     enabled: true
   verify:
-    command: "python3 scripts/lint_public_hygiene.py && python3 scripts/validate_workflow.py && python3 scripts/validate_harness_sync.py && python3 scripts/lint_harness_config.py && python3 scripts/lint_goal_contract.py && python3 scripts/lint_prd_review_signoff.py && python3 scripts/lint_memory.py && python3 scripts/lint_quality.py && python3 -m unittest discover -s scripts -p 'test_*.py' && node --test workspace/apps/android/tools/agent-relay/relay.test.cjs && node --test workspace/apps/android/tools/bothy-protocol/bothy.test.mjs && (cd workspace/apps/desktop && ./gradlew :bothy-desktop-server:installDist :bothy-tui:installDist) && cd workspace/bench && uv run --extra dev python -m pytest -q tests/test_desktop_host_solver.py"
+    command: "python3 scripts/lint_public_hygiene.py && python3 scripts/validate_workflow.py && python3 scripts/validate_harness_sync.py && python3 scripts/lint_harness_config.py && python3 scripts/lint_goal_contract.py && python3 scripts/lint_prd_review_signoff.py && python3 scripts/lint_memory.py && python3 scripts/lint_quality.py && python3 -m unittest discover -s scripts -p 'test_*.py' && node --test workspace/apps/android/tools/agent-relay/relay.test.cjs && node --test workspace/apps/android/tools/bothy-protocol/bothy.test.mjs && (cd workspace/apps/desktop && ./gradlew installDist) && cd workspace/bench && uv run --extra dev python -m pytest -q tests/test_desktop_host_solver.py"
     enabled: true
 
 git_hooks:
@@ -116,11 +121,18 @@ architecture:
       import_prefix: "cc.noharry.bothy.app"
       external_import_prefixes:
         - "cc.noharry.agent.appserver.protocol."
-    # Standalone Flutter Mobile Phone Edition Android host: imports only bothy-mobile-server, never runtime SDK directly.
-    - name: "bothy_mobile"
-      path: "workspace/apps/flutter/android/app/src/main"
+    # Native Compose Multiplatform Android shell: hosts bothy-ui + bothy-client + in-process bothy-mobile-server.
+    - name: "bothy_mobile_android"
+      path: "workspace/apps/android/bothy-mobile-android/src/main"
       level: 0
       import_prefix: "cc.noharry.bothy.mobile"
+    # Thin iOS assembly module producing BothyMobileUi.xcframework over bothy-ui + bothy-client + bothy-mobile-core.
+    - name: "bothy_ios_framework"
+      path: "workspace/apps/android/bothy-ios-framework/src/iosMain"
+      level: 0
+      import_prefix: "cc.noharry.bothy.ios"
+      external_import_prefixes:
+        - "platform."
     # Desktop TUI & headless CLI frontend: talks to bothy-desktop-server over JSON-RPC 2.0 protocol (in-process, UDS, or stdio).
     - name: "bothy_tui"
       path: "workspace/apps/desktop/bothy-tui/src/main"
@@ -130,6 +142,23 @@ architecture:
         - "cc.noharry.agent.appserver.protocol."
         - "org.jline."
         - "com.github.ajalt."
+    # Compose Desktop JVM shell: hosts bothy-ui + bothy-client and talks to bothy-desktop-server strictly via DesktopLauncher.
+    - name: "bothy_desktop_gui"
+      path: "workspace/apps/desktop/bothy-desktop-gui/src/main"
+      level: 0
+      import_prefix: "cc.noharry.bothy.desktop.gui"
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver.protocol."
+    # Shared Compose Multiplatform UI library (Android, iOS, Desktop): depends strictly on bothy-client, never runtime/server internals.
+    - name: "bothy_ui"
+      path: "workspace/apps/android/bothy-ui/src"
+      level: 1
+      import_prefix: "cc.noharry.bothy.ui"
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver.protocol."
+        - "org.intellij.markdown."
+        - "org.jetbrains.skia."
+        - "platform."
     # Codex-style decoupled JVM desktop app-server: wraps canonical KMP AppServer, FlogSessionStore, agent-models, and agent-kit.
     - name: "bothy_desktop_server"
       path: "workspace/apps/desktop/bothy-desktop-server/src/main"
@@ -150,6 +179,7 @@ architecture:
         - "cc.noharry.agent.TurnOptions"
         - "cc.noharry.agent.TurnStatus"
         - "cc.noharry.agent.Usage"
+        - "cc.noharry.agent.acp."
         - "cc.noharry.agent.appserver."
         - "cc.noharry.agent.kit."
         - "cc.noharry.agent.mcp."
@@ -211,7 +241,7 @@ architecture:
         - "cc.noharry.agent.transport."
         - "cc.noharry.bothy.voice."
         - "cc.noharry.bothy.llm."
-    # Standalone Android server for Bothy Mobile (Flutter Phone Edition): wraps shared :bothy-mobile-core,
+    # Standalone Android server for Bothy Mobile (Compose Multiplatform Android): wraps shared :bothy-mobile-core,
     # AndroidAppServerHost (.flog), CoreModelsPlugin, agent-kit Android screen use, device capabilities, cards, pages,
     # and memory without automotive, voice, or local-LLM baggage.
     - name: "bothy_mobile_server"
@@ -224,13 +254,32 @@ architecture:
         - "cc.noharry.agent.device."
         - "cc.noharry.agent.session."
         - "cc.noharry.agent.spi."
-    # Embedded iOS KMP bridge exported as BothyMobileCore.xcframework (IosAppServerHost + .flog + IosKeychainStore).
+        - "cc.noharry.agent.store."
+    # Embedded iOS KMP runtime bridge (IosAppServerHost + .flog + IosKeychainStore), assembled into BothyMobileUi.xcframework by bothy-ios-framework.
     - name: "bothy_mobile_core_ios"
       path: "workspace/apps/android/bothy-mobile-core/src/iosMain"
       level: 1
       import_prefix: "cc.noharry.bothy.mobile.core.ios"
       external_import_prefixes:
         - "cc.noharry.agent.appserver."
+        - "cc.noharry.agent.store."
+        - "platform."
+    # Embedded JVM mobile core host (JvmAppServerHost + KMP mobile plugins).
+    - name: "bothy_mobile_core_jvm"
+      path: "workspace/apps/android/bothy-mobile-core/src/jvmMain"
+      level: 1
+      import_prefix: "cc.noharry.bothy.mobile.core.jvm"
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver."
+        - "cc.noharry.agent.spi."
+        - "cc.noharry.agent.store."
+    # Unified pure-KMP client state machine, localization, preferences, and transports: depends strictly on agent-app-protocol.
+    - name: "bothy_client"
+      path: "workspace/apps/android/bothy-client/src"
+      level: 2
+      import_prefix: "cc.noharry.bothy.client"
+      external_import_prefixes:
+        - "cc.noharry.agent.appserver.protocol."
         - "platform."
     # Shared pure-KMP core for Bothy Mobile (Android + iOS): catalog, persona, secret-isolating config persistence,
     # transaction policy, and pure-KMP Markdown memory plugin.
@@ -245,6 +294,7 @@ architecture:
         - "cc.noharry.agent.models."
         - "cc.noharry.agent.session."
         - "cc.noharry.agent.spi."
+        - "cc.noharry.agent.store."
     # Bothy's part of the protocol (voice, checks, on-device model, connectors), on the app server's protocol:
     # imports neither side.
     - name: "bothy_protocol"
@@ -262,7 +312,6 @@ architecture:
     - "javax."
     - "kotlin."
     - "kotlinx."
-    - "io.flutter."
     - "org.junit."
     - "org.robolectric."
     - "org.json."
@@ -282,7 +331,6 @@ architecture:
     - import_prefix: "cc.noharry.bothy"
       allowed_paths:
         - "workspace/apps/android/bothy-*/**"
-        - "workspace/apps/flutter/android/**"
         - "workspace/apps/desktop/bothy-*/**"
       note: "Only Bothy's own modules name Bothy's packages; the plugins in plugins/ never do."
     - import_prefix: "cc.noharry.bothy.desktop.process"
@@ -301,23 +349,29 @@ architecture:
         - "workspace/apps/desktop/bothy-desktop-protocol/**"
         - "workspace/apps/desktop/bothy-desktop-server/**"
         - "workspace/apps/desktop/bothy-tui/**"
-      note: "Desktop JSON-RPC 2.0 protocol contracts are shared only by desktop protocol, server, and TUI."
+        - "workspace/apps/desktop/bothy-desktop-gui/**"
+      note: "Desktop JSON-RPC 2.0 protocol contracts are shared only by desktop protocol, server, TUI, and desktop GUI."
     - import_prefix: "cc.noharry.bothy.desktop.server"
       allowed_paths:
         - "workspace/apps/desktop/bothy-desktop-server/**"
       allowed_facade_paths:
         - "workspace/apps/desktop/bothy-tui/**"
+        - "workspace/apps/desktop/bothy-desktop-gui/**"
       allowed_facade_references:
         - "cc.noharry.bothy.desktop.server.DesktopLauncher"
-      note: "The TUI accesses server code only through DesktopLauncher."
+      note: "Desktop frontends (TUI and Compose GUI) access server code only through DesktopLauncher."
     - import_prefix: "cc.noharry.bothy.tui"
       allowed_paths:
         - "workspace/apps/desktop/bothy-tui/**"
       note: "bothy-tui is a leaf frontend module and never imported by lower layers."
+    - import_prefix: "cc.noharry.bothy.desktop.gui"
+      allowed_paths:
+        - "workspace/apps/desktop/bothy-desktop-gui/**"
+      note: "bothy-desktop-gui is a leaf frontend module and never imported by lower layers."
     - import_prefix: "cc.noharry.bothy.protocol"
       allowed_paths:
         - "workspace/apps/android/bothy-*/**"
-      note: "Android/automotive protocol is never imported by desktop or Flutter modules."
+      note: "Android/automotive protocol is never imported by desktop or mobile KMP/CMP modules."
     - import_prefix: "cc.noharry.bothy.app"
       allowed_paths:
         - "workspace/apps/android/bothy-app/**"
@@ -333,18 +387,24 @@ architecture:
     - import_prefix: "cc.noharry.bothy.mobile.server"
       allowed_paths:
         - "workspace/apps/android/bothy-mobile-server/**"
-        - "workspace/apps/flutter/android/**"
-      note: "Only bothy-mobile-server and the Flutter Android host may import cc.noharry.bothy.mobile.server."
+        - "workspace/apps/android/bothy-mobile-android/**"
+      note: "Only bothy-mobile-server and the Compose Multiplatform Android host may import cc.noharry.bothy.mobile.server."
     - import_prefix: "cc.noharry.bothy.mobile.core"
       allowed_paths:
         - "workspace/apps/android/bothy-mobile-core/**"
         - "workspace/apps/android/bothy-mobile-server/**"
-      note: "Shared KMP mobile core is consumed only by bothy-mobile-core and bothy-mobile-server (plus iOS BothyMobileCore.xcframework)."
+        - "workspace/apps/android/bothy-ios-framework/**"
+      note: "Shared KMP mobile core is consumed only by bothy-mobile-core, bothy-mobile-server, and the thin iOS assembly module."
     - import_prefix: "cc.noharry.bothy.mobile.core.ios"
       allowed_paths:
         - "workspace/apps/android/bothy-mobile-core/src/iosMain/**"
         - "workspace/apps/android/bothy-mobile-core/src/iosTest/**"
-      note: "iOS mobile bridge stays strictly inside iosMain/iosTest of bothy-mobile-core."
+        - "workspace/apps/android/bothy-ios-framework/src/iosMain/**"
+      note: "iOS mobile bridge stays strictly inside iosMain/iosTest of bothy-mobile-core and the thin iOS assembly module."
+    - import_prefix: "cc.noharry.bothy.ios"
+      allowed_paths:
+        - "workspace/apps/android/bothy-ios-framework/**"
+      note: "bothy-ios-framework is a leaf iOS assembly facade and never imported by shared modules."
     - import_prefix: "cc.noharry.bothy.voice"
       allowed_paths:
         - "workspace/apps/android/bothy-voice/**"
@@ -362,20 +422,21 @@ architecture:
     - import_prefix: "cc.noharry.agent"
       allowed_paths:
         - "workspace/apps/android/**"
-        - "workspace/apps/flutter/**"
         - "workspace/apps/desktop/bothy-desktop-server/**"
         - "workspace/apps/desktop/bothy-desktop-tools/**"
         - "workspace/apps/desktop/bothy-desktop-protocol/**"
         - "workspace/apps/desktop/bothy-tui/**"
-      note: "Desktop SDK imports are bounded per-layer: TUI and desktop-protocol import only cc.noharry.agent.appserver.protocol.*."
+        - "workspace/apps/desktop/bothy-desktop-gui/**"
+      note: "Desktop SDK imports are bounded per-layer: TUI, desktop GUI, and desktop-protocol import only cc.noharry.agent.appserver.protocol.*."
     - import_prefix: "cc.noharry.agent.store"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
         - "workspace/apps/android/bothy-mobile-core/**"
         - "workspace/apps/android/bothy-mobile-server/**"
+        - "workspace/apps/android/plugins/agent-app-pages/**"
         - "workspace/apps/android/bothy-app/src/androidTest/**"
         - "workspace/apps/desktop/bothy-desktop-server/**"
-      note: "SessionStore/.flog storage internals belong only to server hosts (and device storage tests)."
+      note: "SessionStore/.flog storage internals belong only to server hosts, pages durable log plugin, and device storage tests."
     - import_prefix: "cc.noharry.agent.appserver.core"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
@@ -392,7 +453,7 @@ architecture:
         - "workspace/apps/android/plugins/**"
         - "workspace/apps/android/bothy-app/src/androidTest/**"
         - "workspace/apps/desktop/bothy-desktop-server/**"
-      note: "UI hosts (bothy-app/src/main, Flutter host, bothy-tui) and desktop protocol never import agent runtime internals directly."
+      note: "UI hosts (bothy-app/src/main, bothy-mobile-android, bothy-ui, bothy-tui, bothy-desktop-gui) and desktop protocol never import agent runtime internals directly."
     - import_prefix: "cc.noharry.agent.spi"
       allowed_paths:
         - "workspace/apps/android/bothy-server/**"
@@ -460,6 +521,7 @@ architecture:
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-cards/**"
         - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-core/**"
         - "workspace/apps/android/bothy-mobile-server/**"
       note: "Cards and offers come with CardsPlugin."
     # AndroidUsePlugin ships inside agent-kit and DeviceToolsPlugin lives in plugins/agent-device-capabilities.
@@ -478,12 +540,14 @@ architecture:
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-pages/**"
         - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-core/**"
         - "workspace/apps/android/bothy-mobile-server/**"
       note: "Drawn pages come with PagesPlugin."
     - import_prefix: "cc.noharry.agent.appserver.memory"
       allowed_paths:
         - "workspace/apps/android/plugins/agent-app-memory/**"
         - "workspace/apps/android/bothy-server/**"
+        - "workspace/apps/android/bothy-mobile-core/**"
         - "workspace/apps/android/bothy-mobile-server/**"
       note: "What is remembered about the person comes with MemoryPlugin."
     - import_prefix: "cc.noharry.agent.appserver.image"
@@ -526,11 +590,8 @@ architecture:
     - "workspace/bench/logs/**"
     - "workspace/bench/artifacts/**"
     - "workspace/bench/datasets/**"
-    - "**/.dart_tool/**"
-    - "**/GeneratedPluginRegistrant.java"
-    - "**/ephemeral/**"
-    - "**/Pods/**"
-    - "workspace/apps/flutter/ios/Frameworks/**"
+    - "workspace/apps/ios/build/**"
+    - "workspace/apps/ios/Frameworks/**"
   generated_code_paths:
     - "build/generated/"
     - "**/generated/"
@@ -552,11 +613,8 @@ quality:
     - "workspace/bench/**"
     # The protocol's JSON Schema and TypeScript types, generated by ./gradlew :bothy-protocol:generateSchema.
     - "workspace/apps/android/bothy-protocol/schema/**"
-    - "**/.dart_tool/**"
-    - "**/GeneratedPluginRegistrant.java"
-    - "**/ephemeral/**"
-    - "**/Pods/**"
-    - "workspace/apps/flutter/ios/Frameworks/**"
+    - "workspace/apps/ios/build/**"
+    - "workspace/apps/ios/Frameworks/**"
   forbidden_patterns:
     - pattern: 'System\.out\.println'
       message: "Use a structured logger or trace event instead of stdout."
@@ -576,7 +634,6 @@ quality:
       languages:
         - "kotlin"
         - "java"
-        - "dart"
       exclude_paths:
         - "**/src/test/**"
         - "**/src/androidTest/**"

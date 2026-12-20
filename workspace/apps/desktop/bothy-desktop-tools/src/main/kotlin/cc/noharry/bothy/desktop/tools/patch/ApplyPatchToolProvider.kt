@@ -20,6 +20,8 @@ import cc.noharry.bothy.desktop.tools.fs.WorkspacePathCodes
 import cc.noharry.bothy.desktop.tools.fs.WorkspacePathException
 import cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard
 import cc.noharry.bothy.desktop.tools.fs.WorkspaceRollbackException
+import cc.noharry.bothy.desktop.tools.workspace.SubdirectoryInstruction
+import cc.noharry.bothy.desktop.tools.workspace.SubdirectoryInstructionsLoader
 import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,6 +46,7 @@ class ApplyPatchToolProvider(
     beforeCleanup: (Path) -> Unit = {},
     private val onManagedMutations: (threadId: String, mutations: List<ManagedFileMutation>) -> Unit = { _, _ -> },
     private val onIndeterminateMutation: (threadId: String) -> Unit = {},
+    private val subdirectoryInstructions: SubdirectoryInstructionsLoader? = null,
 ) : ToolProvider, ToolPrefetchProvider, ToolCatalogCacheIdentity {
     constructor(
         workspaceRoot: Path,
@@ -94,9 +97,10 @@ class ApplyPatchToolProvider(
         return runGuardedIo(sessionId) {
             val outcome = applier.apply(patchText)
             onManagedMutations(sessionId, outcome.committedMutations)
+            val extra = subdirectoryInstructions?.collectForPaths(sessionId, outcome.changes.map { it.path }).orEmpty()
             ToolCallResult(
                 success = true,
-                resultJson = encodeSuccess(outcome),
+                resultJson = encodeSuccess(outcome, extra),
                 retryable = false,
                 commitStatus = RuntimeCommitStatus.COMMITTED,
                 outcomeKind = ToolOutcomeKind.COMPLETED,
@@ -129,9 +133,10 @@ class ApplyPatchToolProvider(
                     ),
                 ),
             )
+            val extra = subdirectoryInstructions?.collectForPath(sessionId, outcome.path).orEmpty()
             ToolCallResult(
                 success = true,
-                resultJson = encodeFileEditSuccess(outcome),
+                resultJson = encodeFileEditSuccess(outcome, extra),
                 retryable = false,
                 commitStatus = RuntimeCommitStatus.COMMITTED,
                 outcomeKind = ToolOutcomeKind.COMPLETED,
@@ -167,9 +172,10 @@ class ApplyPatchToolProvider(
                     ),
                 ),
             )
+            val extra = subdirectoryInstructions?.collectForPath(sessionId, outcome.path).orEmpty()
             ToolCallResult(
                 success = true,
-                resultJson = encodeFileEditSuccess(outcome),
+                resultJson = encodeFileEditSuccess(outcome, extra),
                 retryable = false,
                 commitStatus = RuntimeCommitStatus.COMMITTED,
                 outcomeKind = ToolOutcomeKind.COMPLETED,
@@ -246,7 +252,10 @@ class ApplyPatchToolProvider(
     private fun parsePatchArgument(argumentsJson: String): String? =
         parseObject(argumentsJson)?.get("patch")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
 
-    private fun encodeFileEditSuccess(outcome: FileEditOutcome): String = buildJsonObject {
+    private fun encodeFileEditSuccess(
+        outcome: FileEditOutcome,
+        dirInstructions: List<SubdirectoryInstruction> = emptyList(),
+    ): String = buildJsonObject {
         put("ok", true)
         put("path", outcome.path)
         put("action", outcome.action)
@@ -257,9 +266,15 @@ class ApplyPatchToolProvider(
         put("removedLines", outcome.removedLines)
         put("revision", outcome.revision)
         put("diff", outcome.diffPreview)
+        if (dirInstructions.isNotEmpty()) {
+            put(SubdirectoryInstructionsLoader.RESULT_FIELD, SubdirectoryInstructionsLoader.encodeJsonArray(dirInstructions))
+        }
     }.toString()
 
-    private fun encodeSuccess(outcome: PatchApplyOutcome): String = buildJsonObject {
+    private fun encodeSuccess(
+        outcome: PatchApplyOutcome,
+        dirInstructions: List<SubdirectoryInstruction> = emptyList(),
+    ): String = buildJsonObject {
         put("ok", true)
         put(
             "files",
@@ -279,6 +294,9 @@ class ApplyPatchToolProvider(
         )
         put("diff", outcome.diffPreview)
         put("warnings", buildJsonArray { outcome.warnings.forEach { add(JsonPrimitive(it)) } })
+        if (dirInstructions.isNotEmpty()) {
+            put(SubdirectoryInstructionsLoader.RESULT_FIELD, SubdirectoryInstructionsLoader.encodeJsonArray(dirInstructions))
+        }
     }.toString()
 
     private fun domainRejected(

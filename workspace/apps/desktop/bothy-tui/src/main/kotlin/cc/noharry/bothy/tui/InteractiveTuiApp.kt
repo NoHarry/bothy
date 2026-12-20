@@ -6,6 +6,7 @@ import cc.noharry.agent.appserver.protocol.ApprovalRequestParams
 import cc.noharry.agent.appserver.protocol.ApprovalRespondParams
 import cc.noharry.agent.appserver.protocol.ConfigSnapshotDto
 import cc.noharry.agent.appserver.protocol.QuestionAnswerParams
+import cc.noharry.bothy.desktop.protocol.DesktopSkillItemDto
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,18 +38,20 @@ class InteractiveTuiApp(
     private var modelReady: Boolean = true
     private var anyFailure = false
     private var pendingQuestionId: String? = null
+    private var discoveredSkills: List<DesktopSkillItemDto> = emptyList()
 
     private val configCommands = TuiConfigCommands(session, console, renderer) { updated ->
         syncFromConfig(updated, updatePolicy = true)
     }
     private val swarmCommands = InteractiveSwarmCommands(
-        session, console, theme, FullScreenSwarmPanel(theme, session.redactor),
+        session, console, theme, FullScreenSwarmPanel(theme, session.redactor), onLaunchTask = ::executeUserTurn,
     )
 
     suspend fun runLoop(): Int {
         val ceiling = if (console.isInteractiveTty) ApprovalMode.APPROVE_ALL else (requestedPolicy ?: ApprovalMode.ASK)
         val snapshot = session.initialize(interactive = console.isInteractiveTty, maxApprovalMode = ceiling)
         lastSnapshot = snapshot
+        discoveredSkills = runCatching { session.listDesktopSkills(refresh = false).skills }.getOrDefault(emptyList())
         syncFromConfig(snapshot.config, updatePolicy = false)
         currentPolicy = if (console.isInteractiveTty) {
             requestedPolicy ?: snapshot.config.approvalMode
@@ -125,7 +128,15 @@ class InteractiveTuiApp(
         modelReady = cfg.model.isNotBlank() && (cfg.hasApiKey || isLocalOrMock(cfg))
         if (updatePolicy) currentPolicy = cfg.approvalMode
         lastSnapshot = lastSnapshot?.copy(config = cfg)
+        refreshCompletions()
+    }
+
+    private fun refreshCompletions() {
+        val skillItems = TuiSlashCommands.mergeWithSkills(SLASH_COMMANDS, discoveredSkills)
+            .drop(SLASH_COMMANDS.size)
+            .map { (cmd, desc) -> TuiCompletion(cmd, desc, "Skills") }
         val items = SLASH_COMMANDS.map { (cmd, desc) -> TuiCompletion(cmd, desc, "Commands") } +
+            skillItems +
             listOf("ask", "approve_all", "deny_all").map { TuiCompletion("/approval $it", "Set approval mode", "Policy") } +
             listOf(
                 TuiCompletion("/config reload", "Reload config.json from disk", "Config"),
@@ -147,7 +158,8 @@ class InteractiveTuiApp(
     }
 
     private suspend fun openCommandPalette(): Boolean {
-        val items = SLASH_COMMANDS.map { (cmd, desc) -> TuiSelectItem(cmd, cmd, desc) }
+        val items = TuiSlashCommands.mergeWithSkills(SLASH_COMMANDS, discoveredSkills)
+            .map { (cmd, desc) -> TuiSelectItem(cmd, cmd, desc) }
         val picked = console.selectOption("Command Palette", items, placeholder = "Command [number or /cmd, Enter to cancel]: ")
             ?: return true
         return handleSlashCommand(picked)
@@ -237,6 +249,8 @@ class InteractiveTuiApp(
             "/endpoint", "/api", "/protocol" -> { configCommands.handleEndpoint(arg); true }
             "/config" -> { configCommands.handleConfig(arg); true }
             "/status" -> { configCommands.handleStatus(session.focusedSessionId); true }
+            "/skills" -> { showSkills(refresh = false); true }
+            "/reload-skills" -> { showSkills(refresh = true); true }
             "/swarm" -> { swarmCommands.handleSwarm(arg); true }
             "/worktrees", "/worktree" -> { swarmCommands.handleWorktree(cmd, arg); true }
             "/new" -> { startFreshSession(); true }
@@ -247,8 +261,39 @@ class InteractiveTuiApp(
             "/approval" -> { updateApprovalPolicy(arg); true }
             "/steer" -> { console.printlnStyled(theme.dim("Live steering is unavailable in line chat. Enter a follow-up as a normal message.")); true }
             "/usage" -> { console.printlnStyled(theme.dim("Token usage is shown in each turn footer.")); true }
-            else -> { console.printlnStyled(theme.warn("Unknown command: ${sanitizeTerminalText(cmd)}") + theme.dim(" (type / or /help)")); true }
+            else -> handleDynamicSkillOrUnknown(cmd, arg)
         }
+    }
+
+    private suspend fun showSkills(refresh: Boolean) {
+        val res = runCatching { session.listDesktopSkills(refresh = refresh) }.getOrElse { err ->
+            console.printlnStyled(theme.err("Skills error: ${sanitizeTerminalText(err.message.orEmpty())}"))
+            return
+        }
+        discoveredSkills = res.skills
+        refreshCompletions()
+        if (refresh) {
+            console.printlnStyled("${theme.ok("✓")} Reloaded ${res.skills.size} skill(s) from disk.")
+            return
+        }
+        if (res.skills.isEmpty()) {
+            console.printlnStyled(theme.dim("No skills discovered."))
+            return
+        }
+        res.skills.forEach { s ->
+            val scopeTag = if (s.scope == "workspace") theme.ok("[workspace]") else theme.info("[global]")
+            console.printlnStyled("  ${theme.accent("/${sanitizeTerminalText(s.name)}".padEnd(18))} $scopeTag ${theme.subtle(sanitizeTerminalText(s.description))}")
+        }
+    }
+
+    private suspend fun handleDynamicSkillOrUnknown(cmd: String, arg: String): Boolean {
+        val skill = TuiSlashCommands.resolveSkillCommand(cmd, discoveredSkills, SLASH_COMMANDS)
+        if (skill != null) {
+            executeUserTurn(TuiSlashCommands.buildSkillInvocationPrompt(skill.name, arg))
+            return true
+        }
+        console.printlnStyled(theme.warn("Unknown command: ${sanitizeTerminalText(cmd)}") + theme.dim(" (type / or /help)"))
+        return true
     }
 
     private suspend fun startFreshSession() {

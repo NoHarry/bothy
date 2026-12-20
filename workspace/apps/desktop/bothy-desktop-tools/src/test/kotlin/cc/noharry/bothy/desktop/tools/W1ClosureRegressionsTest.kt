@@ -374,4 +374,43 @@ class W1ClosureRegressionsTest {
         }
         assertTrue("Once background writer terminates, undo must succeed cleanly", mgrLock.undoTurn("th-lk").ok)
     }
+
+    @Test
+    fun concurrentReadOnlyAndIsolatedChildTurnsDoNotTaintParentCheckpoint() {
+        val ws = temp.newFolder("ws-ro-subagent").toPath()
+        val isolatedWs = temp.newFolder("ws-isolated-wt").toPath()
+        val cpRoot = temp.newFolder("cp-ro-subagent").toPath()
+        val home = temp.newFolder("home-ro-subagent").toPath()
+        Files.writeString(ws.resolve("app.kt"), "v1")
+        Files.writeString(isolatedWs.resolve("app.kt"), "wt-v1")
+
+        val mgr = WorkspaceCheckpointManager(WorkspacePathGuard(ws), cpRoot, bothyHome = home)
+        val parent1 = mgr.beginTurn("parent", "t-p1")
+        writeManaged(mgr, parent1, ws, "app.kt", "v2")
+        // Read-only child turn (default readOnly=false) runs and finishes without mutating while parent is active.
+        val childRo = mgr.beginTurn("child-explorer", "t-c1")
+        assertNull("Read-only child must not emit a checkpoint or BLOCKED row", mgr.commitTurn(childRo))
+        // Non-interactive turn hold that closes before parent commits also does not taint parent.
+        WorkspaceCheckpointManager.acquireWorkspaceTurnHold(ws.toRealPath(), home).use { }
+        // Concurrent turn on an isolated worktree root never shares primary workspace lock state.
+        val wtMgr = WorkspaceCheckpointManager(WorkspacePathGuard(isolatedWs), temp.newFolder("cp-wt").toPath(), bothyHome = home)
+        val wtTurn = wtMgr.beginTurn("worker-wt", "t-wt1")
+        writeManaged(wtMgr, wtTurn, isolatedWs, "app.kt", "wt-v2")
+        assertNotNull(wtMgr.commitTurn(wtTurn))
+
+        val cp1 = mgr.commitTurn(parent1)
+        assertNotNull("Parent checkpoint must remain READY despite read-only & isolated children", cp1)
+        assertTrue("Parent turn must undo cleanly", mgr.undoTurn("parent", cp1!!.turnId).ok)
+        assertEquals("v1", Files.readString(ws.resolve("app.kt")))
+
+        // Explicit readOnly=true child still active during parent commit must NOT taint parent checkpoint.
+        val parent2 = mgr.beginTurn("parent", "t-p2")
+        val stillActiveRo = mgr.beginTurn("child-reviewer", "t-c2", readOnly = true)
+        writeManaged(mgr, parent2, ws, "app.kt", "v3")
+        val cp2 = mgr.commitTurn(parent2)
+        assertNotNull("Explicit readOnly child must not taint parent even while still active", cp2)
+        assertNull(mgr.commitTurn(stillActiveRo))
+        assertTrue("Parent turn must undo cleanly after readOnly child finishes", mgr.undoTurn("parent", cp2!!.turnId).ok)
+        assertEquals("v1", Files.readString(ws.resolve("app.kt")))
+    }
 }

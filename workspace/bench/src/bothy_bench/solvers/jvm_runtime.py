@@ -1,4 +1,4 @@
-"""Plug 1: Inspect AI solver driving android-agent-runtime via samples/bench-jvm or Bothy Desktop Host (`bothy-tui run`)."""
+"""Plug 1: Inspect AI solver driving kmp-agent-runtime via samples/bench-jvm or Bothy Desktop Host (`bothy-tui run`)."""
 
 from __future__ import annotations
 
@@ -139,6 +139,10 @@ def _signal_group(pgid: int, sig: int) -> bool:
         return True
     except ProcessLookupError:
         return False
+    except PermissionError:
+        # On macOS (XNU), killpg() raises EPERM for a process group with unreaped
+        # zombies; treat as live (fail-closed) until reaping yields ESRCH.
+        return True
 
 
 async def _stop_group(proc: asyncio.subprocess.Process, pgid: int, registry: Path | None,
@@ -470,7 +474,7 @@ def jvm_runtime_solver(
             binary = bench_jvm_bin()
             if not binary.is_file():
                 raise FileNotFoundError(
-                    f"bench-jvm binary not found at {binary}. Run `./gradlew :samples:bench-jvm:installDist` in android-agent-runtime."
+                    f"bench-jvm binary not found at {binary}. Run `./gradlew :samples:bench-jvm:installDist` in kmp-agent-runtime."
                 )
             cmd_prefix = [str(binary)]
         return cmd_prefix

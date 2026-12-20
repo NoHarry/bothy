@@ -1,4 +1,4 @@
-# Public facade for the Flutter host bridge.
+# Public facade for the Compose Multiplatform Android host (:bothy-mobile-android).
 -keep class cc.noharry.bothy.mobile.server.BothyMobileServer { *; }
 -keep class cc.noharry.bothy.mobile.server.MobileDeviceStatus { *; }
 
@@ -18,7 +18,13 @@
 -keep class cc.noharry.bothy.mobile.core.MobileCatalogPlugin {
     public <init>(...);
 }
--keep class cc.noharry.bothy.mobile.core.MobileKmpMemoryPlugin {
+-keep class cc.noharry.agent.appserver.a2ui.CardsPlugin {
+    public <init>(...);
+}
+-keep class cc.noharry.agent.appserver.pages.PagesPlugin {
+    public <init>(...);
+}
+-keep class cc.noharry.agent.appserver.memory.MemoryPlugin {
     public <init>(...);
 }
 

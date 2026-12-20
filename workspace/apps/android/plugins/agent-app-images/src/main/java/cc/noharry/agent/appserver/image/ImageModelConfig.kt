@@ -1,7 +1,9 @@
+@file:JvmName("ImageModelConfigKt")
+@file:JvmMultifileClass
+
 package cc.noharry.agent.appserver.image
 
 import android.content.Context
-import cc.noharry.agent.appserver.protocol.FindingCode
 import cc.noharry.agent.appserver.protocol.ImageModelConfig
 import cc.noharry.agent.appserver.protocol.ImageModelProblem
 import java.io.File
@@ -16,21 +18,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-
-val ImageModelProblem.code: FindingCode
-    get() = when (this) {
-        ImageModelProblem.BASE_URL_SCHEME -> FindingCode.IMAGE_PROBLEM_BASE_URL_SCHEME
-        ImageModelProblem.BASE_URL_PARTS -> FindingCode.IMAGE_PROBLEM_BASE_URL_PARTS
-        ImageModelProblem.MODEL_WHITESPACE -> FindingCode.IMAGE_PROBLEM_MODEL_WHITESPACE
-        ImageModelProblem.NO_MODEL -> FindingCode.IMAGE_PROBLEM_NO_MODEL
-        ImageModelProblem.SIZE -> FindingCode.IMAGE_PROBLEM_SIZE
-        ImageModelProblem.TIMEOUT -> FindingCode.IMAGE_PROBLEM_TIMEOUT
-        ImageModelProblem.NO_KEY -> FindingCode.IMAGE_PROBLEM_NO_KEY
-        ImageModelProblem.KEY_WHITESPACE -> FindingCode.IMAGE_PROBLEM_KEY_WHITESPACE
-        ImageModelProblem.KEY_NOT_REMOVED -> FindingCode.IMAGE_PROBLEM_KEY_NOT_REMOVED
-        ImageModelProblem.NOT_SAVED -> FindingCode.IMAGE_PROBLEM_NOT_SAVED
-        ImageModelProblem.KEY_NOT_SAVED -> FindingCode.IMAGE_PROBLEM_KEY_NOT_SAVED
-    }
 
 fun loadImageModelConfig(context: Context): ImageModelConfig {
     val app = context.applicationContext ?: context
@@ -128,10 +115,3 @@ private val MODELS_HTTP_CLIENT = OkHttpClient.Builder()
 private const val IMAGE_MODEL_PREFS = "app_server_image_model"
 private const val IMAGE_MODEL_KEY_FILE = "image-model-api-key"
 private const val KEY_SEEDED = "embedded_seeded"
-private const val EMBEDDED_ENABLED = "IMAGE_MODEL_ENABLED"
-private const val EMBEDDED_BASE_URL = "IMAGE_MODEL_BASE_URL"
-private const val EMBEDDED_MODEL = "IMAGE_MODEL_NAME"
-private const val EMBEDDED_API_KEY = "IMAGE_MODEL_API_KEY"
-private const val EMBEDDED_SIZE = "IMAGE_MODEL_SIZE"
-
-val IMAGE_MODEL_EMBEDDED_KEYS = setOf(EMBEDDED_ENABLED, EMBEDDED_BASE_URL, EMBEDDED_MODEL, EMBEDDED_API_KEY, EMBEDDED_SIZE)

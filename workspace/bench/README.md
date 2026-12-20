@@ -1,20 +1,20 @@
 # `bothy-bench` — Unified Inspect AI Harness Benchmark Suite
 
-Unified evaluation harness for **Android Agent Runtime** (JVM) and **Bothy** (Android device / emulator), built on [Inspect AI](https://inspect.aisi.org.uk/) and backed by `android-agent-runtime/tools/harness_metrics.py`.
+Unified evaluation harness for **KMP Agent Runtime** (JVM) and **Bothy** (Android device / emulator), built on [Inspect AI](https://inspect.aisi.org.uk/) and backed by `kmp-agent-runtime/tools/harness_metrics.py`.
 
 ## Architecture
 
 - **One Runner (`Inspect AI`)**: unified CLI (`inspect eval`), log format (`.eval`), and trajectory viewer (`inspect view`).
 - **Two Solvers**:
-  - `jvm_runtime_solver`: drives `android-agent-runtime/samples/bench-jvm` on plain JVM (zero APK/device overhead, fast A/B iteration on Loop / Compaction / Prompt Caching / MCP / Holding Cost).
+  - `jvm_runtime_solver`: drives `kmp-agent-runtime/samples/bench-jvm` on plain JVM (zero APK/device overhead, fast A/B iteration on Loop / Compaction / Prompt Caching / MCP / Holding Cost).
   - `bothy_device_solver`: drives a debug Bothy APK on a real Android device or emulator over `adb forward tcp:8791 localabstract:bothy` JSON-RPC v3, fetches `metrics-export.v1.json` via `session/exportMetrics`, captures `dumpsys meminfo` PSS, and snapshots `bothy-playground` state.
 - **One Telemetry Layer (`.flog` + `session/exportMetrics` → `metrics.py`)**: extracts weighted cost $\tau$, efficiency $\eta = W / M\tau$, prompt-cache hit rate, RFC 6901 JSON Pointer prefix divergence, TTFT P50/P95, tool counts, and paired bootstrap 95% CI A/B verdicts.
 
 ## Setup
 
 ```bash
-# 1. Build the plain-JVM runner in android-agent-runtime
-cd ../../../../android-agent-runtime
+# 1. Build the plain-JVM runner in kmp-agent-runtime
+cd ../../../../kmp-agent-runtime
 ./gradlew :samples:bench-jvm:installDist
 
 # 2. Sync Inspect AI Python environment

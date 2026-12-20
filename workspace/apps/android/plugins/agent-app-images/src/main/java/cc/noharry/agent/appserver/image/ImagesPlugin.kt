@@ -7,29 +7,61 @@ import cc.noharry.agent.appserver.plugin.PluginRegistrar
 import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
 import cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi
 import cc.noharry.agent.session.SessionId
-import java.util.Locale
 
 /**
- * Canonical KMP 1.0 [AppServerPlugin] (`images`) registering `image_generate`, `imageModel/{read,save,models,try}`,
- * `pictures/read`, `.flog` durable extension records, and `HostTurnLifecycleHook.beforeSessionDelete` cleanup.
+ * Android [ImagesPlugin] actual preserving the existing `(Context, shownOn, embeddedValues)` constructor
+ * alongside the pure-KMP `(ImagePluginBackend, shownOn)` constructor.
  */
 @ExperimentalAppServerApi
-class ImagesPlugin(
-    private val context: Context,
-    private val shownOn: String? = null,
-    private val embeddedValues: () -> Map<String, String> = { emptyMap() },
-) : AppServerPlugin {
-    override val pluginId: String = PLUGIN_ID
+actual class ImagesPlugin : AppServerPlugin {
+    private val appContext: Context?
+    private val backend: ImagePluginBackend?
+    private val shownOn: String?
+    private val embeddedValues: () -> Map<String, String>
 
-    private val appContext: Context = context.applicationContext ?: context
+    actual constructor(
+        backend: ImagePluginBackend,
+        shownOn: String?,
+    ) {
+        this.appContext = null
+        this.backend = backend
+        this.shownOn = shownOn
+        this.embeddedValues = { emptyMap() }
+    }
 
-    override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
-        seedEmbeddedImageModel(appContext, embeddedValues)
+    constructor(
+        context: Context,
+        shownOn: String? = null,
+        embeddedValues: () -> Map<String, String> = { emptyMap() },
+    ) {
+        this.appContext = context.applicationContext ?: context
+        this.backend = null
+        this.shownOn = shownOn
+        this.embeddedValues = embeddedValues
+    }
+
+    actual override val pluginId: String = PLUGIN_ID
+
+    actual override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
+        val ctx = appContext
+        if (ctx == null) {
+            running = true
+            registerKmpImagesPlugin(
+                pluginId = pluginId,
+                backend = checkNotNull(backend),
+                shownOn = shownOn,
+                isRunning = { running },
+                registrar = registrar,
+                runtimeBridge = runtimeBridge,
+            )
+            return
+        }
+        seedEmbeddedImageModel(ctx, embeddedValues)
         running = true
         registrar.addFeatureFlag(PLUGIN_ID)
         registrar.addToolProvider(
             ImageToolProvider(
-                context = appContext,
+                context = ctx,
                 shownOn = shownOn,
                 board = { running },
                 bridge = runtimeBridge,
@@ -38,26 +70,23 @@ class ImagesPlugin(
         registrar.addTurnLifecycleHook(
             object : HostTurnLifecycleHook {
                 override suspend fun beforeSessionDelete(sessionId: SessionId) {
-                    deleteSessionPictures(appContext, sessionId.value)
+                    deleteSessionPictures(ctx, sessionId.value)
                 }
             },
         )
-        imageModelExtensionRoutes(appContext, pluginId).forEach(registrar::addExtensionRoute)
+        imageModelExtensionRoutes(ctx, pluginId).forEach(registrar::addExtensionRoute)
     }
 
-    override suspend fun onShutdown() {
+    actual override suspend fun onShutdown() {
         running = false
         PictureBoard.clear()
     }
 
-    companion object {
-        const val PLUGIN_ID: String = "images"
+    actual companion object {
+        actual const val PLUGIN_ID: String = IMAGES_PLUGIN_ID
 
         @Volatile
         internal var running: Boolean = false
             private set
     }
 }
-
-internal fun imageText(zh: String, en: String): String =
-    if (Locale.getDefault().language.equals("zh", ignoreCase = true)) zh else en

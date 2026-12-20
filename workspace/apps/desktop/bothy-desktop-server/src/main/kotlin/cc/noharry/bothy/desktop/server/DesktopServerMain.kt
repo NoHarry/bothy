@@ -29,12 +29,12 @@ import kotlinx.coroutines.selects.select
  */
 fun main(args: Array<String>) {
     val rc = runServerCli(args)
-    if (rc != 0) exitProcess(rc)
+    exitProcess(rc)
 }
 
 internal fun runServerCli(args: Array<String>): Int = runBlocking {
     if (args.any { it == "--help" || it == "-h" }) {
-        writeStdoutLine("Usage: bothy-desktop-server --stdio | --socket [path] | --broker [options] | --spec <file> [--export-metrics <file>]")
+        writeStdoutLine("Usage: bothy-desktop-server --stdio | --acp | --socket [path] | --broker [options] | --spec <file> [--export-metrics <file>]")
         return@runBlocking 0
     }
     try {
@@ -46,6 +46,7 @@ internal fun runServerCli(args: Array<String>): Int = runBlocking {
                 writeStdoutLine(exec.resultJson.toString())
                 if (exec.ok) 0 else 1
             }
+            parsed.acpMode -> { serveDesktopAcp(parsed.overrides); 0 }
             parsed.brokerMode -> { serveBrokerDaemon(parsed); 0 }
             else -> { serveDesktopAppServer(parsed.overrides, parsed.useStdio, parsed.socketPath); 0 }
         }
@@ -67,6 +68,7 @@ private data class ServerArgs(
     val overrides: DesktopConfigOverrides,
     val useStdio: Boolean,
     val socketPath: Path?,
+    val acpMode: Boolean = false,
     val brokerMode: Boolean = false,
     val lockFile: Path? = null,
     val endpointFile: Path? = null,
@@ -83,6 +85,7 @@ private fun parseServerArgs(args: Array<String>): ServerArgs {
         fun nextVal(): String = args.getOrNull(i++) ?: throw IllegalArgumentException("Missing value for $flag")
         s = when (flag) {
             "--stdio" -> s.copy(useStdio = true)
+            "--acp" -> s.copy(acpMode = true)
             "--broker" -> s.copy(brokerMode = true)
             "--lock" -> s.copy(lockFile = Path.of(nextVal()))
             "--endpoint-file" -> s.copy(endpointFile = Path.of(nextVal()))
@@ -96,8 +99,8 @@ private fun parseServerArgs(args: Array<String>): ServerArgs {
             else -> s.copy(overrides = parseOverrideFlag(s.overrides, flag, ::nextVal))
         }
     }
-    require(s.specFile != null || s.useStdio || s.socketPath != null || s.endpointFile != null) {
-        "Specify --stdio, --socket [path], --endpoint-file <path>, or --spec <file>."
+    require(s.specFile != null || s.acpMode || s.useStdio || s.socketPath != null || s.endpointFile != null) {
+        "Specify --stdio, --acp, --socket [path], --endpoint-file <path>, or --spec <file>."
     }
     if (s.specFile == null) DesktopConfigLoader.load(s.overrides)
     return s
@@ -119,6 +122,7 @@ private fun parseOverrideFlag(o: DesktopConfigOverrides, flag: String, nextVal: 
     "--context-window" -> o.copy(contextWindowTokens = nextVal().toLongOrNull() ?: throw IllegalArgumentException("Invalid --context-window"))
     "--no-shell" -> o.copy(enableShellTools = false)
     "--no-patch" -> o.copy(enablePatchTool = false)
+    "--plan" -> o.copy(planMode = true)
     "--sandbox" -> o.copy(sandboxMode = nextVal())
     else -> throw IllegalArgumentException("Unknown server argument: $flag")
 }
@@ -126,6 +130,7 @@ private fun parseOverrideFlag(o: DesktopConfigOverrides, flag: String, nextVal: 
 private suspend fun serveBrokerDaemon(args: ServerArgs) {
     var lockChannel: FileChannel? = null
     var lock: FileLock? = null
+    val metaFile = args.lockFile?.let(DesktopBrokerLauncher::metaPathForLock)
     args.lockFile?.let { lockPath ->
         Files.createDirectories(lockPath.parent)
         lockChannel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
@@ -134,6 +139,7 @@ private suspend fun serveBrokerDaemon(args: ServerArgs) {
     }
     try {
         DesktopProfileHost.openFromOverrides(args.overrides, allowUnconfiguredModel = true).use { host ->
+            metaFile?.let { DesktopBrokerLauncher.writeBrokerMeta(it) }
             args.socketPath?.let { path ->
                 host.listenUnixSocket(path)
                 System.err.println("bothy-desktop-broker listening on unix://${path.toAbsolutePath()}")
@@ -146,6 +152,7 @@ private suspend fun serveBrokerDaemon(args: ServerArgs) {
             awaitStopOrIdle(host, (args.idleTimeoutSeconds ?: 300L).coerceAtLeast(1L) * 1_000L, args.endpointFile)
         }
     } finally {
+        metaFile?.let(DesktopBrokerLauncher::deleteOwnBrokerMeta)
         runCatching { lock?.release() }
         runCatching { lockChannel?.close() }
     }

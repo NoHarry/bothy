@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.withLock
  */
 class MobileTransactionPolicy(
     private val child: Boolean = false,
+    private val planModeSupplier: () -> Boolean = { false },
 ) : RuntimeHook, ToolPolicyEvaluator {
     private val mutex = Mutex()
     private val pendingCalls = LinkedHashSet<TransactionCallKey>()
@@ -37,6 +38,12 @@ class MobileTransactionPolicy(
         argumentsJson: String,
         providerId: String,
     ): ToolPolicyDecision {
+        if (planModeSupplier() && !MobilePlanMode.isAllowedInPlanMode(toolName, argumentsJson, toolRisk)) {
+            return ToolPolicyDecision.Deny(
+                MobilePlanMode.rejectionMessage(toolName),
+                MobilePlanMode.ERROR_CODE,
+            )
+        }
         if (!isTransactionTool(toolName)) return ToolPolicyDecision.Allow
         if (child) return ToolPolicyDecision.Deny(MOBILE_CHILD_REFUSED, CODE_CHILD_FORBIDDEN)
         val normalized = normalizeTransactionArguments(argumentsJson)
@@ -56,6 +63,11 @@ class MobileTransactionPolicy(
     }
 
     override suspend fun onPreToolUse(call: ToolUse, context: HookContext): HookDecision {
+        if (planModeSupplier() && !MobilePlanMode.isAllowedInPlanMode(call.toolName, call.argumentsJson)) {
+            return HookDecision.Deny(
+                reason = "${MobilePlanMode.ERROR_CODE}: ${MobilePlanMode.rejectionMessage(call.toolName)}",
+            )
+        }
         if (!isTransactionTool(call.toolName)) return HookDecision.Allow()
         if (child) return HookDecision.Deny(reason = MOBILE_CHILD_REFUSED)
         val normalized = normalizeTransactionArguments(call.argumentsJson)

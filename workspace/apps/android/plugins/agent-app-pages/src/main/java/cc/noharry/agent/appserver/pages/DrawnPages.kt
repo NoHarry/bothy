@@ -44,6 +44,14 @@ internal fun readDrawnPage(context: Context, reference: String): String? = synch
     file.takeIf { it.parentFile?.parentFile == root && it.isFile }?.readText()
 }
 
+internal fun deleteDrawnPage(context: Context, reference: String): Boolean = synchronized(pageFilesLock) {
+    if (!DRAWN_PAGE.matches(reference)) return@synchronized false
+    val root = File(context.filesDir, DRAWN_PAGES_DIR).canonicalFile
+    val file = File(context.filesDir, reference).canonicalFile
+    if (file.parentFile?.parentFile != root) return@synchronized false
+    !file.exists() || file.delete()
+}
+
 internal fun deleteDrawnPages(context: Context, sessionId: String?): Boolean = synchronized(pageFilesLock) {
     val root = File(context.filesDir, DRAWN_PAGES_DIR).canonicalPath
     val directory = sessionId?.let { sessionPagesDir(context, it) } ?: File(root)

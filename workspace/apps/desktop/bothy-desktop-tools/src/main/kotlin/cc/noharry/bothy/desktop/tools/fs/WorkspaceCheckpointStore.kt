@@ -38,9 +38,40 @@ internal class WorkspaceCheckpointStore(canonicalWorkspaceRoot: Path, bothyHome:
         val blobConflicts: List<String>,
     )
 
-    internal class TurnLockHold internal constructor(private val state: WorkspaceLockState, overlappedAtStart: Boolean) {
-        @Volatile var overlapped: Boolean = overlappedAtStart
+    internal class TurnLockHold internal constructor(
+        private val state: WorkspaceLockState,
+        val readOnly: Boolean,
+        sawWriterAtStart: Boolean,
+        sawMutatedHoldAtStart: Boolean,
+    ) {
+        @Volatile var mutated: Boolean = false
+        @Volatile var sawConcurrentMutation: Boolean = sawMutatedHoldAtStart
+        @Volatile var sawWriterOverlap: Boolean = sawWriterAtStart
+        @Volatile var overlapped: Boolean = sawWriterAtStart
         private var released = false
+
+        fun markMutated() {
+            state.mutex.withLock {
+                if (released) return
+                mutated = true
+                for (other in state.activeHolds) {
+                    if (other === this) continue
+                    other.sawConcurrentMutation = true
+                    if (!other.readOnly) other.overlapped = true
+                    if (other.mutated) {
+                        sawConcurrentMutation = true
+                        overlapped = true
+                    }
+                }
+            }
+        }
+
+        fun isOverlappedForCommit(hasLocalMutations: Boolean): Boolean = state.mutex.withLock {
+            if (overlapped || sawWriterOverlap || sawConcurrentMutation) return true
+            if (state.activeWriterHolds.isNotEmpty()) return true
+            hasLocalMutations && state.activeHolds.any { it !== this && !it.readOnly }
+        }
+
         fun release() {
             state.mutex.withLock {
                 if (released) return
@@ -51,12 +82,19 @@ internal class WorkspaceCheckpointStore(canonicalWorkspaceRoot: Path, bothyHome:
         }
     }
 
-    fun acquireTurnHold(): TurnLockHold = lockState.mutex.withLock {
+    fun acquireTurnHold(readOnly: Boolean = false): TurnLockHold = lockState.mutex.withLock {
         ensureStateDir()
         if (lockState.activeHolds.isEmpty() && lockState.activeWriterHolds.isEmpty()) lockState.acquireOsLockLocked()
-        val overlapped = lockState.activeHolds.isNotEmpty() || lockState.activeWriterHolds.isNotEmpty()
-        if (overlapped) lockState.activeHolds.forEach { it.overlapped = true }
-        TurnLockHold(lockState, overlapped).also { lockState.activeHolds += it }
+        val sawWriter = lockState.activeWriterHolds.isNotEmpty()
+        val sawMutated = !readOnly && lockState.activeHolds.any { it.mutated }
+        TurnLockHold(lockState, readOnly, sawWriter, sawMutated).also { lockState.activeHolds += it }
+    }
+
+    fun markExternalMutation() = lockState.mutex.withLock {
+        for (hold in lockState.activeHolds) {
+            hold.sawConcurrentMutation = true
+            if (!hold.readOnly) hold.overlapped = true
+        }
     }
 
     fun acquireProcessWriterHold(): AutoCloseable = lockState.mutex.withLock {

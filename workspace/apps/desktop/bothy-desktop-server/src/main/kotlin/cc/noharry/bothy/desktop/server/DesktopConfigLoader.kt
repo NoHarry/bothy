@@ -8,7 +8,10 @@ package cc.noharry.bothy.desktop.server
 import cc.noharry.agent.models.ModelApi
 import cc.noharry.agent.models.ModelProviderCatalog
 import cc.noharry.agent.models.ModelProviderSpec
+import cc.noharry.agent.appserver.protocol.ConfigSnapshotDto
 import cc.noharry.bothy.desktop.protocol.DesktopConfigOverrides
+import cc.noharry.bothy.desktop.protocol.DesktopProviderItemDto
+import cc.noharry.bothy.desktop.protocol.DesktopProvidersListResult
 import cc.noharry.bothy.desktop.protocol.DesktopMcpHttpConfig
 import cc.noharry.bothy.desktop.protocol.DesktopMcpStdioConfig
 import java.net.URI
@@ -45,10 +48,16 @@ object DesktopConfigLoader {
     private val envPlaceholder = Regex("""\{env:([A-Za-z_][A-Za-z0-9_]*)\}""")
     private val exactEnvPlaceholder = Regex("""^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$""")
 
+    fun userHome(
+        envLookup: (String) -> String? = { System.getenv(it) },
+        defaultHomeDir: Path = Path.of(System.getProperty("user.home", ".")),
+    ): Path = envLookup("HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: defaultHomeDir
+
     fun bothyHome(
         envLookup: (String) -> String? = { System.getenv(it) },
         defaultHomeDir: Path = Path.of(System.getProperty("user.home", ".")),
-    ): Path = envLookup("BOTHY_HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: defaultHomeDir.resolve(".bothy")
+    ): Path = envLookup("BOTHY_HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+        ?: userHome(envLookup, defaultHomeDir).resolve(".bothy")
 
     fun defaultConfigPath(
         envLookup: (String) -> String? = { System.getenv(it) },
@@ -81,15 +90,23 @@ object DesktopConfigLoader {
         val approval = DesktopPolicyParsers.parseApprovalMode(overrides.approvalPolicy ?: fileObj.optStr("approvalMode") ?: fileObj.optStr("approvalPolicy"))
         val sandbox = DesktopPolicyParsers.parseSandboxMode(overrides.sandboxMode ?: envLookup("BOTHY_SANDBOX") ?: fileObj.optStr("sandboxMode") ?: fileObj.optStr("sandbox"))
         val mSpec = providers[canonicalProviderKey(model.protocol)]?.models?.get(model.model)
+        val explicitContextWindow = overrides.contextWindowTokens ?: fileObj.optLong("contextWindowTokens")
         val budget = DesktopBudgetConfig(
             maxModelRounds = overrides.maxModelRounds ?: fileObj.optInt("maxModelRounds"),
             maxToolCallsPerTurn = overrides.maxToolCallsPerTurn ?: fileObj.optInt("maxToolCallsPerTurn"),
             maxWallClockMillis = overrides.maxWallClockMillis ?: fileObj.optLong("maxWallClockMillis"),
-            contextWindowTokens = DesktopPolicyParsers.inferContextWindowTokens(
-                model.protocol, model.model, overrides.contextWindowTokens ?: fileObj.optLong("contextWindowTokens") ?: mSpec?.contextLimit,
+            contextWindowTokens = DesktopContextWindowCatalog.resolve(
+                model.protocol, model.model, explicitContextWindow, mSpec?.contextLimit,
             ),
             compactionThresholdRatio = fileObj["compactionThresholdRatio"]?.jsonPrimitive?.doubleOrNull ?: 0.8,
+            explicitContextWindowTokens = explicitContextWindow,
         )
+        val strictVerification = DesktopPolicyParsers.parseOptionalBooleanFlag(
+            envLookup("BOTHY_STRICT_VERIFICATION"), "BOTHY_STRICT_VERIFICATION",
+        ) ?: fileObj.optStrictBool("strictVerification")
+        val planMode = overrides.planMode ?: DesktopPolicyParsers.parseOptionalBooleanFlag(
+            envLookup("BOTHY_PLAN_MODE"), "BOTHY_PLAN_MODE",
+        ) ?: fileObj.optStrictBool("planMode") ?: false
         return DesktopHostConfig(
             workspaceDir = workspaceDir, storageDir = storageDir,
             model = model.copy(maxOutputTokens = model.maxOutputTokens ?: mSpec?.outputLimit),
@@ -100,6 +117,7 @@ object DesktopConfigLoader {
             mcpHttpServers = mcpHttp, mcpStdioServers = mcpStdio,
             allowedParentEnvKeys = parseStringSet(fileObj["allowedParentEnvKeys"]),
             headless = false, configFile = configFile, providers = providers,
+            strictVerification = strictVerification, planMode = planMode,
         )
     }
 
@@ -123,6 +141,7 @@ object DesktopConfigLoader {
             put("approvalMode", reloaded.approvalMode.name); put("sandboxMode", reloaded.sandboxMode.name)
             put("shellEnabled", reloaded.enableShellTools); put("fileEditEnabled", reloaded.enablePatchTool)
             put("reasoningEffort", reloaded.model.reasoningEffort?.let(::JsonPrimitive) ?: JsonNull)
+            put("planMode", reloaded.planMode)
             putJsonObject("providers") {
                 reloaded.providers.forEach { (pid, spec) ->
                     val pWire = resolveEffectiveWire(spec.id, spec.api)
@@ -140,29 +159,164 @@ object DesktopConfigLoader {
         return obj.toString().toByteArray(StandardCharsets.UTF_8)
     }
 
-    internal fun writeMergedFromProfileConfigStore(configFile: Path, encodedBytes: ByteArray) {
+    internal fun listConfiguredProviders(
+        configFile: Path,
+        activeConfig: ConfigSnapshotDto?,
+        envLookup: (String) -> String?,
+    ): DesktopProvidersListResult {
+        val fileObj = runCatching { readOptionalObject(configFile) }.getOrDefault(JsonObject(emptyMap()))
+        val parsed = runCatching { parseProviders(fileObj) }.getOrDefault(emptyMap())
+        val activeKey = activeConfig?.providerId?.takeIf { it.isNotBlank() }?.let(::canonicalProviderKey)
+            ?: fileObj.optStr("model")?.let(::splitModelSpec)?.first?.let(::canonicalProviderKey)
+            ?: parsed.keys.firstOrNull().orEmpty()
+        val items = LinkedHashMap<String, DesktopProviderItemDto>()
+        parsed.values.forEach { spec ->
+            val key = canonicalProviderKey(spec.id)
+            items[key] = toDesktopProviderDto(spec, key == activeKey, activeConfig, envLookup)
+        }
+        if (activeConfig != null && activeConfig.providerId.isNotBlank()) {
+            val k = canonicalProviderKey(activeConfig.providerId)
+            items.putIfAbsent(k, activeConfigToProviderDto(activeConfig))
+        }
+        return DesktopProvidersListResult(activeProviderId = activeKey, providers = items.values.toList())
+    }
+
+    private fun toDesktopProviderDto(
+        spec: ConfiguredProviderSpec,
+        isActive: Boolean,
+        activeConfig: ConfigSnapshotDto?,
+        envLookup: (String) -> String?,
+    ): DesktopProviderItemDto {
+        val wire = resolveEffectiveWire(spec.id, spec.api)
+        val baseUrl = resolveEffectiveBaseUrl(spec.id, wire, spec.baseUrl)
+        val hasKey = resolveApiKey(spec.id, spec, baseUrl, null, envLookup).first?.isNotBlank() == true
+        val defaultModel = spec.models.keys.firstOrNull() ?: defaultModelFor(spec.id)
+        val effectiveBaseUrl = if (isActive && !activeConfig?.baseUrl.isNullOrBlank()) activeConfig.baseUrl else baseUrl
+        return DesktopProviderItemDto(
+            id = spec.id,
+            label = displayProviderLabel(spec.id, spec.name, effectiveBaseUrl),
+            wire = if (isActive && !activeConfig?.wire.isNullOrBlank()) activeConfig.wire else wire,
+            baseUrl = effectiveBaseUrl,
+            model = if (isActive && !activeConfig?.model.isNullOrBlank()) activeConfig.model else defaultModel,
+            models = spec.models.keys.toList(),
+            hasApiKey = if (isActive && activeConfig != null) activeConfig.hasApiKey else hasKey,
+            active = isActive,
+        )
+    }
+
+    private fun activeConfigToProviderDto(activeConfig: ConfigSnapshotDto): DesktopProviderItemDto = DesktopProviderItemDto(
+        id = activeConfig.providerId,
+        label = displayProviderLabel(activeConfig.providerId, null, activeConfig.baseUrl),
+        wire = activeConfig.wire,
+        baseUrl = activeConfig.baseUrl,
+        model = activeConfig.model,
+        models = listOfNotNull(activeConfig.model.takeIf { it.isNotBlank() }),
+        hasApiKey = activeConfig.hasApiKey,
+        active = true,
+    )
+
+    internal fun deleteProviderFromConfig(configFile: Path, providerId: String): Pair<Boolean, String?> {
+        val targetKey = canonicalProviderKey(providerId)
+        if (targetKey.isEmpty() || !Files.isRegularFile(configFile)) return false to null
+        val existing = readOptionalObject(configFile)
+        val existingProviders = (existing["provider"] as? JsonObject).orEmpty()
+        val matchedKeys = existingProviders.keys.filter { canonicalProviderKey(it) == targetKey }
+        if (matchedKeys.isEmpty()) return false to existing.optStr("model")?.let(::splitModelSpec)?.first
+        val remaining = buildJsonObject {
+            existingProviders.forEach { (k, v) -> if (canonicalProviderKey(k) != targetKey) put(k, v) }
+        }
+        val currentModelSplit = existing.optStr("model")?.let(::splitModelSpec)
+        val wasActive = currentModelSplit != null && canonicalProviderKey(currentModelSplit.first) == targetKey
+        val nextActiveId = if (wasActive) remaining.keys.firstOrNull() else currentModelSplit?.first
+        val merged = buildJsonObject {
+            existing.forEach { (k, v) ->
+                if (k == "provider" || (wasActive && k == "model")) return@forEach
+                put(k, v)
+            }
+            if (wasActive && nextActiveId != null) {
+                val nextSpec = parseProviders(buildJsonObject { put("provider", remaining) })[canonicalProviderKey(nextActiveId)]
+                val nextModel = nextSpec?.models?.keys?.firstOrNull() ?: defaultModelFor(nextActiveId)
+                put("model", "$nextActiveId/$nextModel")
+            }
+            if (remaining.isNotEmpty()) put("provider", remaining)
+        }
+        writeAtomicConfig(configFile, prettyJson.encodeToString(JsonObject.serializer(), merged) + "\n")
+        return true to nextActiveId
+    }
+
+    internal fun writeMergedFromProfileConfigStore(
+        configFile: Path,
+        encodedBytes: ByteArray,
+        policy: DesktopConfigMergePolicy = DesktopConfigMergePolicy(),
+    ) {
         val snap = Json.parseToJsonElement(encodedBytes.decodeToString()).jsonObject
         val existing = if (Files.isRegularFile(configFile)) readOptionalObject(configFile) else JsonObject(emptyMap())
         val activeId = snap.optStr("activeProviderId") ?: "openai"
         val activeModel = snap.optStr("model") ?: defaultModelFor(activeId)
         val existingProviders = (existing["provider"] as? JsonObject).orEmpty()
         val snapProviders = (snap["providers"] as? JsonObject).orEmpty()
-        val mergedProviders = buildJsonObject {
-            existingProviders.forEach { (k, v) -> put(k, v) }
-            snapProviders.forEach { (pid, el) -> (el as? JsonObject)?.let { put(pid, mergeOpenCodeProvider(existingProviders[pid] as? JsonObject, it)) } }
-            if (snap.optStr("baseUrl") != null) put(activeId, mergeOpenCodeProvider(existingProviders[activeId] as? JsonObject, snap))
-        }
-        val merged = buildJsonObject {
-            existing.forEach { (k, v) -> if (k !in MERGED_TOP_KEYS) put(k, v) }
-            put("model", "$activeId/$activeModel")
-            snap.optStr("approvalMode")?.let { put("approvalMode", it) }
-            snap.optStr("sandboxMode")?.let { put("sandboxMode", it) }
-            snap["shellEnabled"]?.jsonPrimitive?.booleanOrNull?.let { put("shellEnabled", it) }
-            snap["fileEditEnabled"]?.jsonPrimitive?.booleanOrNull?.let { put("fileEditEnabled", it) }
-            snap.optStr("reasoningEffort")?.let { put("reasoningEffort", it) }
-            if (mergedProviders.isNotEmpty()) put("provider", mergedProviders)
-        }
+        val diskHasMock = existingProviders.keys.any { canonicalProviderKey(it) == "mock" } ||
+            existing.optStr("model")?.let(::splitModelSpec)?.first?.let(::canonicalProviderKey) == "mock"
+        val suppressMock = policy.skipSyntheticMockProvider && canonicalProviderKey(activeId) == "mock" && !diskHasMock
+        val preserveEndpoint = policy.preserveDiskEndpoint || suppressMock
+        val mergedProviders = buildMergedProviders(existingProviders, snapProviders, snap, activeId, preserveEndpoint, policy, diskHasMock)
+        val merged = buildMergedTopConfig(existing, snap, activeId, activeModel, preserveEndpoint, policy, mergedProviders)
         writeAtomicConfig(configFile, prettyJson.encodeToString(JsonObject.serializer(), merged) + "\n")
+    }
+
+    private fun buildMergedProviders(
+        existingProviders: Map<String, JsonElement>,
+        snapProviders: Map<String, JsonElement>,
+        snap: JsonObject,
+        activeId: String,
+        preserveEndpoint: Boolean,
+        policy: DesktopConfigMergePolicy,
+        diskHasMock: Boolean,
+    ): JsonObject = buildJsonObject {
+        existingProviders.forEach { (k, v) -> put(k, v) }
+        snapProviders.forEach { (pid, el) ->
+            val isSyntheticMock = policy.skipSyntheticMockProvider && canonicalProviderKey(pid) == "mock" && !diskHasMock
+            val unchangedUnderPreserve = preserveEndpoint && policy.changedProviderIds != null && pid !in policy.changedProviderIds
+            if (!isSyntheticMock && !unchangedUnderPreserve) {
+                (el as? JsonObject)?.let { put(pid, mergeOpenCodeProvider(existingProviders[pid] as? JsonObject, it)) }
+            }
+        }
+        if (!preserveEndpoint && snap.optStr("baseUrl") != null) {
+            put(activeId, mergeOpenCodeProvider(existingProviders[activeId] as? JsonObject, snap))
+        }
+    }
+
+    private fun buildMergedTopConfig(
+        existing: JsonObject,
+        snap: JsonObject,
+        activeId: String,
+        activeModel: String,
+        preserveEndpoint: Boolean,
+        policy: DesktopConfigMergePolicy,
+        mergedProviders: JsonObject,
+    ): JsonObject = buildJsonObject {
+        existing.forEach { (k, v) -> if (k !in MERGED_TOP_KEYS) put(k, v) }
+        if (preserveEndpoint) existing["model"]?.let { put("model", it) } else put("model", "$activeId/$activeModel")
+        putOrPreserve(this, "approvalMode", existing, policy.preserveDiskApproval) { snap.optStr("approvalMode")?.let(::JsonPrimitive) }
+        putOrPreserve(this, "sandboxMode", existing, policy.preserveDiskSandbox) { snap.optStr("sandboxMode")?.let(::JsonPrimitive) }
+        putOrPreserve(this, "shellEnabled", existing, policy.preserveDiskShell) { snap["shellEnabled"]?.jsonPrimitive?.booleanOrNull?.let(::JsonPrimitive) }
+        putOrPreserve(this, "fileEditEnabled", existing, policy.preserveDiskPatch) { snap["fileEditEnabled"]?.jsonPrimitive?.booleanOrNull?.let(::JsonPrimitive) }
+        putOrPreserve(this, "reasoningEffort", existing, policy.preserveDiskReasoning) { snap.optStr("reasoningEffort")?.let(::JsonPrimitive) }
+        putOrPreserve(this, "planMode", existing, policy.preserveDiskPlanMode) {
+            if (snap["planMode"]?.jsonPrimitive?.booleanOrNull == true) JsonPrimitive(true) else null
+        }
+        if (mergedProviders.isNotEmpty()) put("provider", mergedProviders)
+    }
+
+    private fun putOrPreserve(
+        builder: kotlinx.serialization.json.JsonObjectBuilder,
+        key: String,
+        existing: JsonObject,
+        preserveDisk: Boolean,
+        nextValue: () -> JsonElement?,
+    ) {
+        val chosen = if (preserveDisk) existing[key] else nextValue()
+        if (chosen != null) builder.put(key, chosen)
     }
 
     internal fun readOptionalObject(path: Path): JsonObject {
@@ -334,16 +488,26 @@ object DesktopConfigLoader {
     }
 
     private fun mergeOpenCodeProvider(prev: JsonObject?, next: JsonObject): JsonObject {
-        val prevOpts = (prev?.get("options") as? JsonObject).orEmpty()
+        val prevOptsObj = prev?.get("options") as? JsonObject
+        val prevOpts = prevOptsObj.orEmpty()
         val prevKey = (prevOpts["apiKey"] as? JsonPrimitive)?.contentOrNull
+        val prevUrl = prevOptsObj?.optStr("baseURL") ?: prevOptsObj?.optStr("baseUrl") ?: prev?.optStr("baseURL") ?: prev?.optStr("baseUrl")
+        val nextUrl = next.optStr("baseUrl")
+        val sameEndpoint = prevUrl != null && nextUrl != null && normalizeUrl(prevUrl) == normalizeUrl(nextUrl)
         val keepPrevEnv = prevKey != null && exactEnvPlaceholder.matches(prevKey) && next.optStr("apiKey") != null
+        val effectiveKey = when {
+            keepPrevEnv -> prevKey
+            next.optStr("apiKey") != null -> next.optStr("apiKey")
+            sameEndpoint && !prevKey.isNullOrBlank() -> prevKey
+            else -> null
+        }
         return buildJsonObject {
             prev?.forEach { (k, v) -> if (k !in setOf("api", "options")) put(k, v) }
             next.optStr("wire")?.let { put("api", it) }
             putJsonObject("options") {
                 prevOpts.forEach { (k, v) -> if (k !in setOf("baseURL", "baseUrl", "apiKey", "headers")) put(k, v) }
-                next.optStr("baseUrl")?.let { put("baseURL", it) }
-                (if (keepPrevEnv) prevKey else next.optStr("apiKey"))?.let { put("apiKey", it) }
+                nextUrl?.let { put("baseURL", it) }
+                effectiveKey?.let { put("apiKey", it) }
                 (next["headers"] as? JsonObject)?.takeIf { it.isNotEmpty() }?.let { put("headers", it) }
             }
         }
@@ -394,6 +558,18 @@ object DesktopConfigLoader {
         return prim.booleanOrNull ?: throw IllegalArgumentException("Field '$k' must be boolean.")
     }
 
-    private val PROFILE_OWNED_KEYS = setOf("activeProviderId", "baseUrl", "wire", "model", "apiKey", "headers", "approvalMode", "sandboxMode", "shellEnabled", "fileEditEnabled", "reasoningEffort", "providers")
-    private val MERGED_TOP_KEYS = setOf("model", "approvalMode", "sandboxMode", "shellEnabled", "fileEditEnabled", "reasoningEffort", "provider")
+    internal fun displayProviderLabel(providerId: String, explicitName: String?, baseUrl: String): String {
+        explicitName?.takeIf { it.isNotBlank() }?.let { return it.trim() }
+        val key = canonicalProviderKey(providerId)
+        val isGeneric = key in setOf("openai", "anthropic", "deepseek", "google", "gemini", "ollama", "ollama_anthropic", "ollama_responses", "openai-compatible")
+        if (isGeneric && baseUrl.isNotBlank() && !isOfficialUrlFor(key, baseUrl) && !(key == "ollama" && isLoopbackUrl(baseUrl))) {
+            val uri = runCatching { URI(baseUrl.trim()) }.getOrNull()
+            val host = uri?.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+            if (host != null) return if (uri.port > 0) "$host:${uri.port}" else host
+        }
+        return providerId
+    }
+
+    private val PROFILE_OWNED_KEYS = setOf("activeProviderId", "baseUrl", "wire", "model", "apiKey", "headers", "approvalMode", "sandboxMode", "shellEnabled", "fileEditEnabled", "reasoningEffort", "planMode", "providers")
+    private val MERGED_TOP_KEYS = setOf("model", "approvalMode", "sandboxMode", "shellEnabled", "fileEditEnabled", "reasoningEffort", "planMode", "provider")
 }

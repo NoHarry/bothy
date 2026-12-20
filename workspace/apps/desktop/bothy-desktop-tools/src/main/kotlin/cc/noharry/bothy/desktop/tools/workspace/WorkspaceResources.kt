@@ -14,6 +14,8 @@ import cc.noharry.bothy.desktop.tools.process.DesktopExecutionSandbox
 import cc.noharry.bothy.desktop.tools.process.DesktopProcessManager
 import cc.noharry.bothy.desktop.tools.process.DesktopProcessPolicy
 import cc.noharry.bothy.desktop.tools.process.DesktopProcessToolProvider
+import cc.noharry.bothy.desktop.tools.process.ProcessSnapshot
+import cc.noharry.bothy.desktop.tools.process.ProcessSummary
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -54,6 +56,7 @@ class WorkspaceResources private constructor(
     val patchToolProvider: ApplyPatchToolProvider?,
     val processManager: DesktopProcessManager?,
     val processToolProvider: DesktopProcessToolProvider?,
+    val subdirectoryInstructions: SubdirectoryInstructionsLoader,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val cachedProviders: List<ToolProvider> = listOfNotNull(
@@ -68,6 +71,14 @@ class WorkspaceResources private constructor(
     /** True while any managed background process owned strictly by this workspace is still running. */
     fun hasRunningProcesses(): Boolean = processManager?.hasRunningProcesses() == true
 
+    /** Lists managed processes owned strictly by this workspace (optionally filtered by conversation or active state). */
+    fun listProcesses(ownerSessionId: String? = null, includeExited: Boolean = true): List<ProcessSummary> =
+        processManager?.listAllSessions(ownerSessionId, includeExited).orEmpty()
+
+    /** Terminates a managed process owned strictly by this workspace, returning its final snapshot if available. */
+    suspend fun killProcess(processId: String, ownerSessionId: String? = null): ProcessSnapshot? =
+        processManager?.killAny(processId, ownerSessionId)
+
     /** Re-opens process spawning for [ownerSessionId] strictly within this workspace. */
     fun openConversation(ownerSessionId: String) {
         processManager?.openConversation(ownerSessionId)
@@ -76,6 +87,16 @@ class WorkspaceResources private constructor(
     /** Terminates background processes owned by [ownerSessionId] strictly within this workspace. */
     fun killSessionsFor(ownerSessionId: String) {
         processManager?.killSessionsFor(ownerSessionId)
+    }
+
+    /** Clears per-session seen subdirectory instructions for [sessionId] (and its child sessions). */
+    fun clearSubdirectoryInstructions(sessionId: String) {
+        subdirectoryInstructions.clearSession(sessionId)
+    }
+
+    /** Clears all cached per-session subdirectory instructions across sessions. */
+    fun clearAllSubdirectoryInstructions() {
+        subdirectoryInstructions.clearAll()
     }
 
     /** Closes ONLY this workspace's process manager and providers without disturbing sibling workspaces. */
@@ -93,12 +114,14 @@ class WorkspaceResources private constructor(
             val guard = WorkspacePathGuard(config.workspaceRoot, protectedRoots = config.protectedRoots)
             val canonicalRoot = guard.canonicalRoot
             val vfsSource = DesktopProjectVfsSource(guard)
-            val wsProvider = DesktopWorkspaceToolProvider(guard, config.agentsFallbackMd)
+            val subdirInstructions = SubdirectoryInstructionsLoader(guard)
+            val wsProvider = DesktopWorkspaceToolProvider(guard, config.agentsFallbackMd, subdirectoryInstructions = subdirInstructions)
             val patchProvider = if (config.enablePatchTool) {
                 ApplyPatchToolProvider(
                     pathGuard = guard,
                     onManagedMutations = config.onManagedMutations,
                     onIndeterminateMutation = config.onIndeterminateMutation,
+                    subdirectoryInstructions = subdirInstructions,
                 )
             } else {
                 null
@@ -113,6 +136,7 @@ class WorkspaceResources private constructor(
                 patchToolProvider = patchProvider,
                 processManager = procManager,
                 processToolProvider = procProvider,
+                subdirectoryInstructions = subdirInstructions,
             )
         }
 

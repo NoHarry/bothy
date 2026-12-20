@@ -41,4 +41,23 @@ class DrawnPagesTest {
         val blocked = provider.callTool("show_html", """{"title":"T","html":"<p>x</p>"}""", ToolCallContext("s1", "r1", "t1"))
         assertFalse(blocked.success)
     }
+
+    @Test
+    fun rollsBackCachedDiskPageWhenLogCommitFails() = runBlocking {
+        var savedRef: String? = null
+        val provider = PageToolProvider(
+            context = app,
+            onScreen = { true },
+            cards = { false },
+            onSaved = { _, ref, _, _ ->
+                savedRef = ref
+                throw PageCommitException("simulated commit failure")
+            },
+        )
+        val res = provider.callTool("show_html", """{"title":"T","html":"<p>rollback</p>"}""", ToolCallContext("s-rb", "r1", "t1"))
+        assertFalse(res.success)
+        assertEquals("PAGE_NOT_SAVED", res.trace?.validationCode)
+        assertNotNull(savedRef)
+        assertNull(readDrawnPage(app, savedRef!!))
+    }
 }

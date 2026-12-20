@@ -88,4 +88,22 @@ class DesktopProtocolTest {
         assertTrue(DesktopConfigOverrides(apiKeyEnv = "SECRET").toString().contains("REDACTED"))
         assertTrue(DesktopMcpHttpConfig("id", "https://secret", mapOf("Auth" to "tok")).toString().contains("REDACTED"))
     }
+
+    @Test
+    fun workspaceStatusAndProcessAndCompactDtosRoundTripWithDefaults() {
+        val legacyJson = """{"workspaceRoot":"/tmp","profileId":"p1","storageDir":"/tmp/s","runtimeVersion":"1.0"}"""
+        val legacy = ProtocolJson.decodeFromString(WorkspaceStatusResult.serializer(), legacyJson)
+        assertEquals(null, legacy.contextWindowTokens)
+        assertEquals(false, legacy.planMode)
+        val status = WorkspaceStatusResult("/tmp", "p1", "/tmp/s", "1.0", contextWindowTokens = 128_000L, planMode = true)
+        assertEquals(status, ProtocolJson.decodeFromString(WorkspaceStatusResult.serializer(), ProtocolJson.encodeToString(WorkspaceStatusResult.serializer(), status)))
+        val procs = DesktopProcessesListResult(
+            listOf(DesktopProcessItemDto("proc-1", "s-1", "npm run dev", ".", "running", null, 1200L)),
+        )
+        assertEquals(procs, ProtocolJson.decodeFromString(DesktopProcessesListResult.serializer(), ProtocolJson.encodeToString(DesktopProcessesListResult.serializer(), procs)))
+        val killed = DesktopProcessKillResult(ok = true, processId = "proc-1", status = "killed", exitCode = 143, terminationVerified = true, message = "stopped")
+        assertEquals(killed, ProtocolJson.decodeFromString(DesktopProcessKillResult.serializer(), ProtocolJson.encodeToString(DesktopProcessKillResult.serializer(), killed)))
+        val compact = DesktopSessionCompactResult(ok = true, sessionId = "s-1", compacted = true, message = "compacted")
+        assertEquals(compact, ProtocolJson.decodeFromString(DesktopSessionCompactResult.serializer(), ProtocolJson.encodeToString(DesktopSessionCompactResult.serializer(), compact)))
+    }
 }

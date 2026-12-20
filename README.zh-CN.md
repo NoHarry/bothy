@@ -1,14 +1,14 @@
 # Bothy
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Android Agent Runtime](https://img.shields.io/maven-central/v/cc.noharry/agent-runtime?label=runtime)](https://github.com/NoHarry/android-agent-runtime)
+[![KMP Agent Runtime](https://img.shields.io/maven-central/v/cc.noharry/agent-runtime?label=runtime)](https://github.com/NoHarry/kmp-agent-runtime)
 [![Platform](https://img.shields.io/badge/platform-Android%20tablet%20%26%20phone-3DDC84?logo=android&logoColor=white)](#环境要求)
 
 <p align="center"><img src="docs/images/bothy-hero.jpg" alt="小博在黄昏的山间小屋旁" width="880"></p>
 
 [English](README.md) | **中文**
 
-**Bothy 把一台 Android 平板变成能对话的个人助手；装上 Bothy Playground，它就是一台车机。** 它是 [Android Agent Runtime](https://github.com/NoHarry/android-agent-runtime)（可嵌入的 Android agent 运行时）的演示，助手小博做的每件事都走运行时的公开 API。
+**Bothy 把一台 Android 平板变成能对话的个人助手；装上 Bothy Playground，它就是一台车机。** 它是 [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)（可嵌入的 KMP agent 运行时）的演示，助手小博做的每件事都走运行时的公开 API。
 
 ▶ **[在 B 站看 12 分钟完整演示](https://www.bilibili.com/video/BV1g1nf6uEE8)**（带章节）
 
@@ -74,7 +74,7 @@ Playground 的地图和导航用高德 SDK，要用你自己申请的免费 key�
 | `bothy-app` | 演示 App 的界面（平板优先）：调试控制台、手机界面、设置、悬浮助手卡片 |
 | `bothy-server` | 界面下面 Bothy 的服务端：运行时的通用服务端，加上 Bothy 的语音、本机模型、检查和 Playground |
 | `bothy-protocol` | 界面和服务端之间说的话：通用服务端的协议，加上 Bothy 自己的方法和分区 |
-| `bothy-mobile-server` & `workspace/apps/flutter/` | 独立手机版 **Bothy Mobile**（Flutter，`cc.noharry.bothy.mobile`），复用同一通用服务端与模型/Android Use/设备工具/卡片/页面/记忆插件，零车机/语音/本地大模型依赖 |
+| `bothy-mobile-android`、`bothy-ui`、`bothy-client`、`bothy-mobile-server` 与 `workspace/apps/ios/` | 独立手机版 **Bothy Mobile**（Compose Multiplatform Android `cc.noharry.bothy.mobile` 与 iOS `BothyKmp` / `BothyMobileUi.xcframework`），复用同一通用服务端与模型/Android Use/设备工具/卡片/页面/记忆插件，零车机/语音/本地大模型依赖 |
 | `bothy-playground` | 第二个演示 App：用本机 MCP 服务提供一辆虚构的车和一个虚构的家，给 Bothy 操作（见[下文](#bothy-playground)） |
 
 服务端依赖运行时的构件（`cc.noharry:agent-*`），其中有它的通用服务端：通用的服务端（`agent-app-server`：会话、模型、MCP 和插件内核，任何 agent App 都可以拿来做底座）和它的协议（`agent-app-protocol`，仿 Codex 的 app-server：会话、轮次、条目），连同不带 Bothy 的示例 App 都在运行时仓（实验性）。模型服务（含 DeepSeek）和操作屏幕由运行时发布的 `agent-app-models` 和 `agent-android-use` 提供。设备工具（`agent-device-capabilities`）、卡片、画页面、记忆、生图、计划和 A2A 是本仓 `workspace/apps/android/plugins/` 下的源码模块，别的 App 可以直接使用。服务端从 manifest 加载模型服务、操作屏幕和设备工具插件。playground 不依赖任何模块，Bothy 像连其他 MCP 服务一样连它。
@@ -186,7 +186,7 @@ Bothy 按 `workspace/apps/android/gradle.properties` 的 `agentRuntimeVersion` �
 ```bash
 git clone https://github.com/NoHarry/bothy.git
 cd bothy/workspace/apps/android
-./gradlew :bothy-app:assembleDebug -PagentRuntimeDir=/path/to/android-agent-runtime
+./gradlew :bothy-app:assembleDebug -PagentRuntimeDir=/path/to/kmp-agent-runtime
 ./gradlew :bothy-playground:assembleDebug   # 可选：给 Bothy 操作的车和家
 ```
 
@@ -220,7 +220,7 @@ BOTHY_SIGNING_KEY_PASSWORD=…
 ## 环境要求
 
 - 演示 App 与独立手机版：`minSdk 26`（Android 8.0+，原生支持 `java.nio.file` 与 `java.time`，无需 core library desugaring）、`compileSdk 37.1`
-- JDK 17、Gradle 9.6.1、Android Gradle Plugin 9.4.1、Kotlin 2.4.21（构建独立手机版 `workspace/apps/flutter/` 另需 Flutter SDK）
+- JDK 17、Gradle 9.6.1、Android Gradle Plugin 9.4.1、Kotlin 2.4.21、Compose Multiplatform 1.13.0（构建 iOS 端 `workspace/apps/ios/` 需 macOS 与 Xcode）
 - 平板优先，手机也能用，怎么拿就怎么显示。竖着拿时（最短边小于 600 dp），Bothy 一次显示一页：顶栏是会话和模型，下面是一行输入条，麦克风按住说话（端到端模式下仍是点一下开、再点一下关）；侧边抽屉里有会话、计划、A2A、车机和设置，一轮运行的步骤可以点进轨迹。车机竖屏是整屏地图，底部面板切换「路线」「座舱」「空调」，小家和设置在左上角的菜单里。横着拿时，Bothy 控制台用紧凑布局，页面切换放在右侧竖栏；车机界面整体缩到四分之三。小博的悬浮卡片能放进竖屏的其他 App 之上。手机模拟器（Apple 芯片上用 arm64 镜像）可以跑这两个 App；高德地图在模拟器上要用软件渲染（启动时加 `-gpu swiftshader_indirect`），否则会在打开地图时崩溃。
 
 ## 友情链接

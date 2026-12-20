@@ -92,6 +92,10 @@ class DesktopLauncher private constructor(
             serveDesktopAppServer(overrides, stdio, socket)
         }
 
+        suspend fun serveAcp(overrides: DesktopConfigOverrides) {
+            serveDesktopAcp(overrides)
+        }
+
         suspend fun runSpec(raw: String): JsonObject =
             DesktopSpecRunner.execute(DesktopSpecRunner.parseSpec(raw)).resultJson
     }

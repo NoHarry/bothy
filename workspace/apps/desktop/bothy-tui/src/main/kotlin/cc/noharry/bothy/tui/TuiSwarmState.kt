@@ -207,6 +207,7 @@ data class TuiSwarmSnapshot(
 /** Parsed `/swarm ...` slash command. */
 sealed interface ParsedSwarmCommand {
     data object ToggleOrShow : ParsedSwarmCommand
+    data class LaunchTask(val prompt: String) : ParsedSwarmCommand
     data class Post(val body: String, val directedTo: String? = null) : ParsedSwarmCommand
     data class Close(val memberId: String?, val reason: String? = null) : ParsedSwarmCommand
     data class UsageError(val message: String) : ParsedSwarmCommand
@@ -225,16 +226,17 @@ sealed interface ParsedWorktreeCommand {
 object TuiSwarmCommandParser {
     fun parseSwarm(rawArg: String): ParsedSwarmCommand {
         val trimmed = rawArg.trim()
-        if (trimmed.isEmpty() || trimmed.equals("status", true) || trimmed.equals("board", true)) {
+        if (trimmed.isEmpty() || trimmed.equals("status", true) || trimmed.equals("board", true) || trimmed.equals("open", true) || trimmed.equals("panel", true)) {
             return ParsedSwarmCommand.ToggleOrShow
         }
         val parts = trimmed.split(Regex("\\s+"), limit = 2)
         val sub = parts[0].lowercase()
         val rest = parts.getOrNull(1)?.trim().orEmpty()
         return when (sub) {
+            "help", "-h", "--help" -> ParsedSwarmCommand.UsageError("Usage: /swarm <task> | /swarm | /swarm post <message> | /swarm close <member|all>")
             "post" -> parseSwarmPost(rest)
             "close" -> parseSwarmClose(rest)
-            else -> ParsedSwarmCommand.UsageError("Usage: /swarm | /swarm post <message> | /swarm close <member|all>")
+            else -> ParsedSwarmCommand.LaunchTask(trimmed)
         }
     }
 

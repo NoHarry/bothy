@@ -16,8 +16,9 @@ internal class MobileActionGate(
     @Suppress("UNUSED_PARAMETER") userInput: String = "",
     child: Boolean = false,
     @Suppress("UNUSED_PARAMETER") previousQuestion: String? = null,
+    planModeSupplier: () -> Boolean = { false },
 ) : RuntimeHook, ToolPolicyEvaluator {
-    private val delegate = MobileTransactionPolicy(child = child)
+    private val delegate = MobileTransactionPolicy(child = child, planModeSupplier = planModeSupplier)
 
     override suspend fun evaluate(
         toolName: String,

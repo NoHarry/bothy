@@ -35,7 +35,7 @@ android {
 
     defaultConfig {
         applicationId = "cc.noharry.bothy"
-        // Android Agent Runtime 1.0.0 requires API 26 (native java.nio.file and java.time).
+        // KMP Agent Runtime 1.0.0 requires API 26 (native java.nio.file and java.time).
         minSdk = 26
         targetSdk = 34
         versionCode = rootProject.extra["bothyVersionCode"] as Int

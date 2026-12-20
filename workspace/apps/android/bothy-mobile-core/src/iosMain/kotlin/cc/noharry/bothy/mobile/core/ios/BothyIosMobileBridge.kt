@@ -3,19 +3,23 @@
 package cc.noharry.bothy.mobile.core.ios
 
 import cc.noharry.agent.appserver.IosAppServerHost
+import cc.noharry.agent.appserver.core.AppServerConfig
 import cc.noharry.agent.appserver.ios.IosKeychainStore
 import cc.noharry.agent.appserver.models.CoreModelsPlugin
 import cc.noharry.agent.appserver.protocol.transport.BoundedMessageChannel
+import cc.noharry.agent.appserver.protocol.transport.MessageChannel
+import cc.noharry.agent.store.SessionStore
 import cc.noharry.bothy.mobile.core.MOBILE_INITIAL_APPROVAL_MODE
 import cc.noharry.bothy.mobile.core.MOBILE_SERVER_NAME
 import cc.noharry.bothy.mobile.core.MOBILE_SERVER_VERSION
 import cc.noharry.bothy.mobile.core.MOBILE_SYSTEM_INSTRUCTIONS
-import cc.noharry.bothy.mobile.core.MobileCatalogPlugin
 import cc.noharry.bothy.mobile.core.MobileConfigPersistence
-import cc.noharry.bothy.mobile.core.MobileKmpMemoryPlugin
 import cc.noharry.bothy.mobile.core.MobileRawFileStore
 import cc.noharry.bothy.mobile.core.MobileSecretStore
+import cc.noharry.bothy.mobile.core.clearAllSessionsPaginated
+import cc.noharry.bothy.mobile.core.createMobilePluginBundle
 import cc.noharry.bothy.mobile.core.mobileProfilePolicy
+import kotlin.concurrent.Volatile
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
@@ -38,7 +42,8 @@ import platform.posix.memcpy
 
 /**
  * Swift-callable embedded iOS backend wrapping real KMP 1.0 [IosAppServerHost],
- * `.flog` storage, [IosKeychainStore], [CoreModelsPlugin], [MobileCatalogPlugin], and [MobileKmpMemoryPlugin].
+ * `.flog` storage, [IosKeychainStore], and the unified pure-KMP plugin bundle
+ * (`models`, `mobile-core`, `cards`, `pages`, `memory`).
  */
 class BothyIosMobileBridge(
     private val profileRoot: String,
@@ -58,17 +63,23 @@ class BothyIosMobileBridge(
         fileStore = IosRawFileStore("$profileRoot/$CONFIG_FILE_NAME"),
         secretStore = IosKeychainSecretAdapter(keychain),
     )
-    private val memoryPlugin = MobileKmpMemoryPlugin(profileRoot)
-    private val catalogPlugin = MobileCatalogPlugin(
-        pluginIdsSupplier = { listOf("models", "mobile-core", "memory") },
-        onClearData = { also ->
-            if ("memory" in also) memoryPlugin.clearAll()
-            true
+    @Volatile private var activeStore: SessionStore? = null
+    @Volatile private var host: IosAppServerHost? = null
+    private val pluginBundle = createMobilePluginBundle(
+        profileRoot = profileRoot,
+        sessionStoreProvider = { activeStore },
+        onClearSessions = {
+            val activeHost = checkNotNull(host) { "iOS mobile host is not started." }
+            clearAllSessionsPaginated(
+                openChannel = { activeHost.openInProcessChannel(connectionId = nextConnectionId("ios-data-clear")) },
+                clientName = "bothy-ios-clear",
+            )
         },
+        planModeSupplier = { host?.server?.currentConfig()?.planMode == true },
     )
 
-    private var host: IosAppServerHost? = null
     private var generationCounter: Long = 0L
+    private var inProcessCounter: Long = 0L
     private var activeConnection: ActiveConnection? = null
 
     /** Starts the embedded [IosAppServerHost] (idempotent). Invokes [completion] with null on success or error message. */
@@ -77,6 +88,17 @@ class BothyIosMobileBridge(
             val error = runCatching { ensureStarted() }.exceptionOrNull()?.message
             completion(error)
         }
+    }
+
+    /** Opens a zero-serialization in-process [MessageChannel] directly against the embedded [IosAppServerHost]. */
+    suspend fun openInProcessChannel(connectionId: String? = null): MessageChannel {
+        val resolvedId = connectionId?.takeIf { it.isNotBlank() } ?: nextConnectionId("ios-inproc")
+        return ensureStarted().openInProcessChannel(connectionId = resolvedId)
+    }
+
+    private fun nextConnectionId(prefix: String): String = connectionLock.withLock {
+        inProcessCounter += 1L
+        "$prefix-$inProcessCounter"
     }
 
     /** Opens a new generation-scoped JSON-RPC channel to the live [IosAppServerHost]. */
@@ -153,13 +175,14 @@ class BothyIosMobileBridge(
             lifecycleMutex.withLock {
                 host?.let { runCatching { it.shutdown() } }
                 host = null
+                activeStore = null
             }
             completion()
             scope.cancel()
         }
     }
 
-    /** Reports iOS platform capabilities to Flutter's `device` method channel. */
+    /** Reports iOS platform capabilities to the client layer. */
     fun deviceStatus(): Map<String, Any> = mapOf(
         "platform" to "ios",
         "androidUseSupported" to false,
@@ -176,9 +199,10 @@ class BothyIosMobileBridge(
             clientFactory = CoreModelsPlugin.clientFactory(),
             serverName = MOBILE_SERVER_NAME,
             profilePolicy = mobileProfilePolicy(allowUnsignedPackages = false),
-            plugins = listOf(CoreModelsPlugin, catalogPlugin, memoryPlugin),
+            plugins = pluginBundle.plugins,
             configure = { base ->
-                cc.noharry.agent.appserver.core.AppServerConfig(
+                activeStore = base.store
+                AppServerConfig(
                     store = base.store,
                     clientFactory = base.clientFactory,
                     serverName = MOBILE_SERVER_NAME,
@@ -194,8 +218,15 @@ class BothyIosMobileBridge(
                 )
             },
         )
-        opened.start()
         host = opened
+        try {
+            opened.start()
+        } catch (error: Throwable) {
+            host = null
+            activeStore = null
+            runCatching { opened.shutdown() }
+            throw error
+        }
         opened
     }
 

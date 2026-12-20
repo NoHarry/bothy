@@ -181,11 +181,6 @@ tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
             include("*/src/*/assets/model-provider-profiles.json", "*/src/*/AndroidManifest.xml")
             exclude("**/build/**", "**/.gradle/**")
         },
-        fileTree(file("../../flutter/android")) {
-            include("**/*.gradle.kts", "gradle/wrapper/gradle-wrapper.properties")
-            include("app/src/**/*.kt", "app/src/**/*.java")
-            exclude("**/build/**", "**/.gradle/**")
-        },
     ).withPropertyName("releaseHardeningCrossModuleInputs")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }

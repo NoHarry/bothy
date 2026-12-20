@@ -15,11 +15,28 @@ public final class cc/noharry/agent/appserver/image/ImageModelRoutesKt {
 	public static synthetic fun imageModelExtensionRoutes$default (Landroid/content/Context;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 }
 
+public abstract interface class cc/noharry/agent/appserver/image/ImagePluginBackend {
+	public abstract fun deleteSessionPictures (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun generate (Lcc/noharry/agent/appserver/protocol/ImageModelConfig;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun isReady ()Z
+	public abstract fun listModels-gIAlu-s (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun readConfig (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun readPicture (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveConfig (Lcc/noharry/agent/appserver/protocol/ImageModelConfig;Ljava/lang/String;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun saveConfig$default (Lcc/noharry/agent/appserver/image/ImagePluginBackend;Lcc/noharry/agent/appserver/protocol/ImageModelConfig;Ljava/lang/String;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class cc/noharry/agent/appserver/image/ImagePluginBackend$DefaultImpls {
+	public static synthetic fun saveConfig$default (Lcc/noharry/agent/appserver/image/ImagePluginBackend;Lcc/noharry/agent/appserver/protocol/ImageModelConfig;Ljava/lang/String;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
 public final class cc/noharry/agent/appserver/image/ImagesPlugin : cc/noharry/agent/appserver/plugin/AppServerPlugin {
 	public static final field Companion Lcc/noharry/agent/appserver/image/ImagesPlugin$Companion;
 	public static final field PLUGIN_ID Ljava/lang/String;
 	public fun <init> (Landroid/content/Context;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
 	public synthetic fun <init> (Landroid/content/Context;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcc/noharry/agent/appserver/image/ImagePluginBackend;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcc/noharry/agent/appserver/image/ImagePluginBackend;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun getPluginId ()Ljava/lang/String;
 	public fun getTrustedPublisher ()Ljava/lang/String;
 	public fun isSigned ()Z

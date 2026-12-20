@@ -429,7 +429,7 @@ class DesktopProcessToolProvider(
                 "command": { "type": "string", "description": "Shell command to execute. Runs with the workspace root as default working directory (no need to prepend 'cd <workspace> &&')." },
                 "cwd": { "type": "string", "description": "Optional working directory override (defaults to workspace root; accepts workspace-relative, '/workspace/...', or contained absolute path)." },
                 "yield_ms": { "type": "integer", "description": "Milliseconds to wait before returning a live session_id if still running (default 45000; pass a smaller value only for interactive prompts or background daemons)." },
-                "timeout_ms": { "type": "integer", "description": "Hard timeout in milliseconds before terminating the process tree (default 120000)." },
+                "timeout_ms": { "type": "integer", "description": "Hard timeout in milliseconds before terminating the process tree (default 120000, max 3600000 for long-running background/dev-server commands)." },
                 "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional extra environment variables." }
               },
               "required": ["command"],

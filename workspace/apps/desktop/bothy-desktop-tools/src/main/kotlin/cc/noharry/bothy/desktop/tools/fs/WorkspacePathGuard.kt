@@ -945,7 +945,7 @@ class WorkspacePathGuard internal constructor(
         maxScanBytes: Long,
         matches: MutableList<GuardedSearchMatch>,
     ): FileScanResult {
-        val ctx = options.contextLines.coerceIn(0, 5)
+        val ctx = options.contextLines.coerceIn(0, 10)
         val beforeRing = ArrayDeque<String>()
         val pending = ArrayDeque<PendingGuardedMatch>()
         var matchedInFile = false

@@ -39,6 +39,7 @@ data class DesktopModelConfig(
 data class DesktopBudgetConfig(
     val maxModelRounds: Int? = null, val maxToolCallsPerTurn: Int? = null, val maxWallClockMillis: Long? = null,
     val contextWindowTokens: Long? = null, val compactionThresholdRatio: Double = 0.8,
+    val explicitContextWindowTokens: Long? = null,
 )
 
 data class DesktopHostConfig(
@@ -49,7 +50,10 @@ data class DesktopHostConfig(
     val mcpHttpServers: List<DesktopMcpHttpConfig> = emptyList(), val mcpStdioServers: List<DesktopMcpStdioConfig> = emptyList(),
     val allowedParentEnvKeys: Set<String> = emptySet(), val headless: Boolean = false,
     val configFile: Path? = null, val providers: Map<String, ConfiguredProviderSpec> = emptyMap(),
-)
+    val strictVerification: Boolean? = null, val planMode: Boolean = false,
+) {
+    val effectiveStrictVerification: Boolean get() = strictVerification ?: headless
+}
 
 internal object DesktopPolicyParsers {
     fun parseApprovalMode(raw: String?): ApprovalMode = when (raw?.trim()?.lowercase()) {
@@ -82,8 +86,17 @@ internal object DesktopPolicyParsers {
         }
     }
 
-    fun inferContextWindowTokens(providerId: String, modelId: String, explicit: Long?): Long? {
-        explicit?.takeIf { it > 0L }?.let { return it }
+    fun parseOptionalBooleanFlag(raw: String?, name: String): Boolean? = when (raw?.trim()?.lowercase()) {
+        null, "" -> null
+        "1", "true", "yes", "on" -> true
+        "0", "false", "no", "off" -> false
+        else -> throw IllegalArgumentException("Unsupported boolean value '$raw' for $name. Expected true or false.")
+    }
+
+    fun inferContextWindowTokens(providerId: String, modelId: String, explicit: Long?): Long? =
+        DesktopContextWindowCatalog.resolve(providerId, modelId, explicitOverride = explicit)
+
+    internal fun inferHeuristicContextWindow(providerId: String, modelId: String): Long? {
         val lower = modelId.lowercase()
         return when {
             "deepseek-flash" in lower || "deepseek-v4" in lower || "gemini" in lower -> 1_048_576L

@@ -34,6 +34,8 @@ data class TuiHostSnapshot(
     val runtimeVersion: String get() = workspace?.runtimeVersion?.ifBlank { null } ?: init.serverVersion
     val mcpServerIds: List<String> get() = workspace?.mcpServerIds.orEmpty()
     val reasoningEffort: String? get() = config.reasoningEffort ?: workspace?.reasoningEffort
+    val contextWindowTokens: Long? get() = workspace?.contextWindowTokens
+    val planMode: Boolean get() = config.planMode || workspace?.planMode == true
     val modelReady: Boolean get() = config.model.isNotBlank() && (config.hasApiKey || isLocalOrMock(config))
     val sandboxLabel: String get() = when (config.sandboxMode) {
         SandboxMode.OFF -> "unsandboxed"
@@ -76,7 +78,13 @@ sealed interface TuiTraceEvent {
     ) : Delta {
         override fun withText(text: String) = copy(text = text)
     }
-    data class ReasoningCompleted(val itemId: String) : TuiTraceEvent
+    data class ReasoningCompleted(val itemId: String, val finalText: String? = null) : TuiTraceEvent
+    data class SubagentEvent(
+        val childSessionId: String,
+        val kind: String,
+        val label: String? = null,
+        val status: TurnStatus? = null,
+    ) : TuiTraceEvent
     data class TextDelta(
         override val itemId: String,
         override val text: String,
@@ -91,6 +99,12 @@ sealed interface TuiTraceEvent {
     ) : Delta {
         override fun withText(text: String) = copy(text = text)
     }
+    data class ToolCallDrafting(
+        val itemId: String,
+        val tool: String,
+        val deltaChars: Int,
+        val attemptId: String? = null,
+    ) : TuiTraceEvent
     data class AssistantMessage(val itemId: String, val text: String, val isFinal: Boolean = true) : TuiTraceEvent
     data class ToolStarted(val itemId: String, val tool: String, val arguments: String, val internal: Boolean = false) : TuiTraceEvent
     data class ToolCompleted(
@@ -165,8 +179,7 @@ internal fun emitSessionItemCompleted(item: SessionItemDto, listener: TuiTurnLis
     when (item.kind) {
         "agent_message" -> listener.onEvent(TuiTraceEvent.AssistantMessage(item.itemId, item.text.orEmpty(), isFinal = true))
         "reasoning" -> {
-            item.text?.takeIf { it.isNotEmpty() }?.let { listener.onEvent(TuiTraceEvent.ReasoningDelta(item.itemId, it)) }
-            listener.onEvent(TuiTraceEvent.ReasoningCompleted(item.itemId))
+            listener.onEvent(TuiTraceEvent.ReasoningCompleted(item.itemId, item.text?.takeIf { it.isNotEmpty() }))
         }
         "tool_call" -> listener.onEvent(
             TuiTraceEvent.ToolCompleted(item.itemId, item.tool.orEmpty(), item.argumentsJson.orEmpty(), item.output, item.status, isInternalSessionTool(item)),
@@ -283,18 +296,30 @@ internal class TuiSwarmWatcher(private val state: TuiSwarmState) {
     private var boardJob: Job? = null
     private var rosterJob: Job? = null
 
-    fun start(scope: CoroutineScope, client: AppClient, onUpdated: () -> Unit = {}) {
+    fun start(scope: CoroutineScope, client: AppClient, onUpdated: () -> Unit = {}, onError: (Throwable) -> Unit = {}) {
         watcherScope = scope
         watcherCallback = onUpdated
         stopJobs()
         boardJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.BOARD_UPDATED).collect { notice ->
-                if (state.applyBoardUpdated(notice)) onUpdated()
+            try {
+                client.notificationsOf(ServerNotifications.BOARD_UPDATED).collect { notice ->
+                    if (runCatching { state.applyBoardUpdated(notice) }.getOrDefault(false)) onUpdated()
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                onError(err)
             }
         }
         rosterJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            client.notificationsOf(ServerNotifications.SWARM_ROSTER_CHANGED).collect { notice ->
-                if (state.applyRosterChanged(notice)) onUpdated()
+            try {
+                client.notificationsOf(ServerNotifications.SWARM_ROSTER_CHANGED).collect { notice ->
+                    if (runCatching { state.applyRosterChanged(notice) }.getOrDefault(false)) onUpdated()
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                onError(err)
             }
         }
     }

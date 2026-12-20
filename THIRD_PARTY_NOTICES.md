@@ -1,7 +1,7 @@
 # Third-party notices
 
 Bothy's own source code is licensed under the repository [MIT license](LICENSE). The agent runtime it builds on,
-[Android Agent Runtime](https://github.com/NoHarry/android-agent-runtime), lists its own third-party files and
+[KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime), lists its own third-party files and
 dependencies (A2A Java SDK sources, Zipline and others) in its `THIRD_PARTY_NOTICES.md`. Dependencies resolved by Gradle, and
 the third-party files committed in this repository, remain under their respective upstream licenses and terms; Bothy's
 MIT license does not replace them.
@@ -62,7 +62,7 @@ Without them the app synthesizes the answer on the device the first time it need
 
 ## Notable Gradle dependencies
 
-- **Android Agent Runtime** (`cc.noharry:agent-*`) — MIT License, with the notices in its repository.
+- **KMP Agent Runtime** (`cc.noharry:agent-*`) — MIT License, with the notices in its repository.
 - **A2UI rendering** (sample): AndroidX A2UI alpha artifacts — Apache License 2.0 (<https://github.com/androidx/androidx>).
 - **AndroidX, Jetpack Compose, Material** — Apache License 2.0 (<https://github.com/androidx/androidx>).
 - **Kotlin coroutines and serialization** — Apache License 2.0 (<https://github.com/Kotlin/kotlinx.coroutines>,

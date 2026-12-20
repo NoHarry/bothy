@@ -6,7 +6,7 @@ plugins {
 group = "cc.noharry.bothy"
 
 /*
- * Standalone Android server library for Bothy Mobile (Flutter Phone Edition).
+ * Standalone Android server library for Bothy Mobile (Compose Multiplatform).
  * Wraps shared KMP :bothy-mobile-core and cc.noharry:agent-app-server (AndroidAppServerHost + .flog)
  * with mobile-first defaults, CoreModelsPlugin, AndroidUsePlugin, DeviceToolsPlugin, CardsPlugin,
  * PagesPlugin, and MemoryPlugin. Never embeds developer API keys from local.properties into BuildConfig.
@@ -51,35 +51,59 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().matching { 
     compilerOptions.optIn.add("cc.noharry.agent.spi.InternalAgentRuntimeApi")
 }
 
-// Track external Flutter Android host files inspected by MobileReleaseHardeningTest so
+// Track sibling KMP/CMP mobile host & framework files inspected by MobileReleaseHardeningTest so
 // Gradle never serves stale UP-TO-DATE results when those files change.
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
     inputs.files(
-        fileTree(file("../../flutter/android/app/src")) {
+        fileTree(file("../bothy-mobile-android/src")) {
             include("**/*.kt", "**/*.java")
         },
-    ).withPropertyName("flutterAndroidHostSources")
+    ).withPropertyName("mobileAndroidHostSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(file("../../flutter/android/app/src/main/AndroidManifest.xml"))
-        .withPropertyName("flutterAndroidManifest")
+    inputs.file(file("../bothy-mobile-android/src/main/AndroidManifest.xml"))
+        .withPropertyName("mobileAndroidManifest")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(file("../../flutter/android/app/src/main/res/xml/data_extraction_rules.xml"))
-        .withPropertyName("flutterDataExtractionRules")
+    inputs.file(file("../bothy-mobile-android/src/main/res/xml/data_extraction_rules.xml"))
+        .withPropertyName("mobileDataExtractionRules")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(file("../../flutter/android/app/src/main/res/xml/backup_rules.xml"))
-        .withPropertyName("flutterBackupRules")
+    inputs.file(file("../bothy-mobile-android/src/main/res/xml/backup_rules.xml"))
+        .withPropertyName("mobileBackupRules")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(file("../../flutter/android/settings.gradle.kts"))
-        .withPropertyName("flutterAndroidSettingsGradle")
+    inputs.file(file("../bothy-mobile-android/build.gradle.kts"))
+        .withPropertyName("mobileAndroidBuildGradle")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(file("../../flutter/android/build.gradle.kts"))
-        .withPropertyName("flutterAndroidBuildGradle")
+    inputs.file(file("../bothy-mobile-android/proguard-rules.pro"))
+        .withPropertyName("mobileAndroidProguardRules")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(file("../../flutter/android/app/build.gradle.kts"))
-        .withPropertyName("flutterAndroidAppBuildGradle")
+    inputs.file(file("../bothy-mobile-core/build.gradle.kts"))
+        .withPropertyName("mobileCoreBuildGradle")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.file(file("../../flutter/android/gradle/wrapper/gradle-wrapper.properties"))
-        .withPropertyName("flutterGradleWrapper")
+    inputs.file(file("../bothy-client/build.gradle.kts"))
+        .withPropertyName("bothyClientBuildGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../bothy-ui/build.gradle.kts"))
+        .withPropertyName("bothyUiBuildGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../bothy-ios-framework/build.gradle.kts"))
+        .withPropertyName("bothyIosFrameworkBuildGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(
+        fileTree(file("../bothy-ios-framework/src")) {
+            include("**/*.kt")
+        },
+    ).withPropertyName("bothyIosFrameworkSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../ios/BothyKmp/Info.plist"))
+        .withPropertyName("iosAppInfoPlist")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../ios/BothyKmp/BothyKmpApp.swift"))
+        .withPropertyName("iosAppSwift")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../settings.gradle.kts"))
+        .withPropertyName("androidSettingsGradle")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(file("../../desktop/settings.gradle.kts"))
+        .withPropertyName("desktopSettingsGradle")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(file("../build.gradle.kts"))
         .withPropertyName("androidRootBuildGradle")

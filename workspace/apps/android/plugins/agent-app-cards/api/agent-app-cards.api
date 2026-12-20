@@ -19,8 +19,11 @@ public final class cc/noharry/agent/appserver/a2ui/CardsPlugin : cc/noharry/agen
 	public static final field CARDS_READ_METHOD Ljava/lang/String;
 	public static final field Companion Lcc/noharry/agent/appserver/a2ui/CardsPlugin$Companion;
 	public static final field PLUGIN_ID Ljava/lang/String;
+	public fun <init> ()V
 	public fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
 	public synthetic fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun getPluginId ()Ljava/lang/String;
 	public fun getTrustedPublisher ()Ljava/lang/String;
 	public fun isSigned ()Z

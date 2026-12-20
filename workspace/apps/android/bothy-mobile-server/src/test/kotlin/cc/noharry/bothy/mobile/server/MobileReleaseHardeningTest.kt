@@ -12,7 +12,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Verifies Bothy Mobile server and Flutter Android host dependency, manifest, and backup hygiene. */
+/** Verifies Bothy Mobile server, KMP/CMP Android shell, and iOS framework dependency, manifest, R8, and backup hygiene. */
 class MobileReleaseHardeningTest {
     @Test
     fun buildFileExcludesCarVoiceLlmSqliteAndEmbeddedKeys() {
@@ -54,18 +54,18 @@ class MobileReleaseHardeningTest {
     }
 
     @Test
-    fun flutterAndroidHostNeverImportsRuntimeOrCarServerPackages() {
-        assertTrue("Expected Flutter Android src dir at ${FLUTTER_ANDROID_SRC.path}", FLUTTER_ANDROID_SRC.isDirectory)
-        val prodFiles = FLUTTER_ANDROID_SRC.listFiles().orEmpty()
+    fun mobileAndroidHostNeverImportsRuntimeOrCarServerPackages() {
+        assertTrue("Expected mobile Android src dir at ${MOBILE_ANDROID_SRC.path}", MOBILE_ANDROID_SRC.isDirectory)
+        val prodFiles = MOBILE_ANDROID_SRC.listFiles().orEmpty()
             .filter { it.isDirectory && isProductionSourceSet(it.name) }
             .flatMap { variantDir ->
                 variantDir.walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }.toList()
             }
-        assertTrue("Expected at least one Flutter Android production source file", prodFiles.isNotEmpty())
+        assertTrue("Expected at least one mobile Android production source file", prodFiles.isNotEmpty())
 
         for (file in prodFiles) {
             val code = stripKotlinComments(file.readText())
-            FORBIDDEN_FLUTTER_IMPORTS.forEach { prefix ->
+            FORBIDDEN_MOBILE_HOST_IMPORTS.forEach { prefix ->
                 assertFalse(
                     "${file.path} must not import or reference $prefix",
                     code.contains(prefix),
@@ -75,53 +75,54 @@ class MobileReleaseHardeningTest {
     }
 
     @Test
-    fun flutterAndAndroidBuildsAlignVersionsAndSdk() {
-        val androidRootBuild = stripKotlinComments(File("../build.gradle.kts").readText())
+    fun mobileKmpAndAndroidBuildsAlignSdkAndReleaseHardening() {
         val mobileServerBuild = stripKotlinComments(File("build.gradle.kts").readText())
-        val flutterSettings = stripKotlinComments(File("../../flutter/android/settings.gradle.kts").readText())
-        val flutterAppBuild = stripKotlinComments(File("../../flutter/android/app/build.gradle.kts").readText())
-
-        assertEquals(
-            "AGP version must match between android and flutter/android",
-            extractVersion(androidRootBuild, """id\("com\.android\.application"\)\s+version\s+"([^"]+)""""),
-            extractVersion(flutterSettings, """id\("com\.android\.application"\)\s+version\s+"([^"]+)""""),
-        )
-        assertEquals(
-            "Kotlin version must match between android and flutter/android",
-            extractVersion(androidRootBuild, """id\("org\.jetbrains\.kotlin\.jvm"\)\s+version\s+"([^"]+)""""),
-            extractVersion(flutterSettings, """id\("org\.jetbrains\.kotlin\.android"\)\s+version\s+"([^"]+)""""),
+        val mobileAndroidBuild = stripKotlinComments(File("../bothy-mobile-android/build.gradle.kts").readText())
+        val kmpBuilds = listOf(
+            "bothy-mobile-core" to File("../bothy-mobile-core/build.gradle.kts"),
+            "bothy-client" to File("../bothy-client/build.gradle.kts"),
+            "bothy-ui" to File("../bothy-ui/build.gradle.kts"),
         )
         assertTrue("bothy-mobile-server must declare minSdk = 26", hasMinSdk26(mobileServerBuild))
-        assertTrue("flutter/android/app must declare minSdk = 26", hasMinSdk26(flutterAppBuild))
-        assertEquals(
-            "compileSdk release must match",
-            extractVersion(mobileServerBuild, """version\s*=\s*release\((\d+)\)"""),
-            extractVersion(flutterAppBuild, """version\s*=\s*release\((\d+)\)"""),
-        )
-        assertEquals(
-            "compileSdk minorApiLevel must match",
-            extractVersion(mobileServerBuild, """minorApiLevel\s*=\s*(\d+)"""),
-            extractVersion(flutterAppBuild, """minorApiLevel\s*=\s*(\d+)"""),
-        )
+        assertTrue("bothy-mobile-android must declare minSdk = 26", hasMinSdk26(mobileAndroidBuild))
         assertFalse(mobileServerBuild.contains("coreLibraryDesugaring"))
-        assertFalse(flutterAppBuild.contains("coreLibraryDesugaring"))
+        assertFalse(mobileAndroidBuild.contains("coreLibraryDesugaring"))
+        kmpBuilds.forEach { (name, file) ->
+            val text = stripKotlinComments(file.readText())
+            assertTrue("$name must declare minSdk = 26", hasMinSdk26(text))
+            assertFalse("$name must not use coreLibraryDesugaring", text.contains("coreLibraryDesugaring"))
+        }
+        assertEquals(
+            "compileSdk release must match between bothy-mobile-server and bothy-mobile-android",
+            extractVersion(mobileServerBuild, """version\s*=\s*release\((\d+)\)"""),
+            extractVersion(mobileAndroidBuild, """version\s*=\s*release\((\d+)\)"""),
+        )
+        assertEquals(
+            "compileSdk minorApiLevel must match between bothy-mobile-server and bothy-mobile-android",
+            extractVersion(mobileServerBuild, """minorApiLevel\s*=\s*(\d+)"""),
+            extractVersion(mobileAndroidBuild, """minorApiLevel\s*=\s*(\d+)"""),
+        )
+        assertTrue(mobileAndroidBuild.contains("""applicationId = "cc.noharry.bothy.mobile""""))
+        assertTrue(mobileAndroidBuild.contains("isMinifyEnabled = true"))
+        assertTrue(mobileAndroidBuild.contains("isShrinkResources = true"))
+        assertTrue("Missing bothy-mobile-android proguard-rules.pro", File("../bothy-mobile-android/proguard-rules.pro").isFile)
     }
 
     @Test
-    fun flutterAndroidManifestEnforcesBackupExclusionsAndPermissionHygiene() {
-        val manifestFile = File(FLUTTER_ANDROID_MAIN, "AndroidManifest.xml")
-        assertTrue("Expected Flutter AndroidManifest at ${manifestFile.path}", manifestFile.isFile)
+    fun mobileAndroidManifestEnforcesBackupExclusionsAndPermissionHygiene() {
+        val manifestFile = File(MOBILE_ANDROID_MAIN, "AndroidManifest.xml")
+        assertTrue("Expected mobile AndroidManifest at ${manifestFile.path}", manifestFile.isFile)
         val manifest = manifestFile.readText()
 
         assertTrue(manifest.contains("""android:allowBackup="false""""))
         assertTrue(manifest.contains("""android:dataExtractionRules="@xml/data_extraction_rules""""))
         assertTrue(manifest.contains("""android:fullBackupContent="@xml/backup_rules""""))
         FORBIDDEN_PERMISSIONS.forEach { perm ->
-            assertFalse("Flutter AndroidManifest must not declare $perm", manifest.contains(perm))
+            assertFalse("Mobile AndroidManifest must not declare $perm", manifest.contains(perm))
         }
 
-        val dataExtraction = File(FLUTTER_ANDROID_MAIN, "res/xml/data_extraction_rules.xml")
-        val backupRules = File(FLUTTER_ANDROID_MAIN, "res/xml/backup_rules.xml")
+        val dataExtraction = File(MOBILE_ANDROID_MAIN, "res/xml/data_extraction_rules.xml")
+        val backupRules = File(MOBILE_ANDROID_MAIN, "res/xml/backup_rules.xml")
         assertTrue("Missing ${dataExtraction.path}", dataExtraction.isFile)
         assertTrue("Missing ${backupRules.path}", backupRules.isFile)
         assertBackupDomainsExcluded(dataExtraction.readText(), requireCloudAndTransfer = true)
@@ -129,14 +130,38 @@ class MobileReleaseHardeningTest {
     }
 
     @Test
-    fun flutterGradleMirrorsAndroidRuntimeRepositoryPolicy() {
-        val flutterBuild = File("../../flutter/android/build.gradle.kts")
-        assertTrue("Expected Flutter Gradle build at ${flutterBuild.path}", flutterBuild.isFile)
-        val text = stripKotlinComments(flutterBuild.readText())
-        assertTrue(text.contains("agentRuntimeRepo"))
-        assertTrue(text.contains("agentRuntimeVersion"))
-        assertTrue(text.contains("""endsWith("-SNAPSHOT")"""))
-        assertTrue(text.contains("mavenLocal()"))
+    fun iosFrameworkAndXcodeShellEnforceNarrowFacade() {
+        val iosFrameworkBuild = stripKotlinComments(File("../bothy-ios-framework/build.gradle.kts").readText())
+        assertTrue(iosFrameworkBuild.contains("""XCFramework("BothyMobileUi")"""))
+        assertTrue(iosFrameworkBuild.contains("iosArm64()"))
+        assertTrue(iosFrameworkBuild.contains("iosSimulatorArm64()"))
+        assertTrue(iosFrameworkBuild.contains("""project(":bothy-ui")"""))
+        assertTrue(iosFrameworkBuild.contains("""project(":bothy-client")"""))
+        assertTrue(iosFrameworkBuild.contains("""project(":bothy-mobile-core")"""))
+
+        val iosSwift = File("../../ios/BothyKmp/BothyKmpApp.swift")
+        val iosPlist = File("../../ios/BothyKmp/Info.plist")
+        assertTrue("Missing ${iosSwift.path}", iosSwift.isFile)
+        assertTrue("Missing ${iosPlist.path}", iosPlist.isFile)
+        val swiftText = iosSwift.readText()
+        assertTrue(swiftText.contains("import BothyMobileUi"))
+        assertFalse("Swift shell must consume BothyMobileUi facade, not BothyMobileCore", swiftText.contains("import BothyMobileCore"))
+        assertTrue(swiftText.contains("isExcludedFromBackup = true"))
+    }
+
+    @Test
+    fun androidAndDesktopSettingsEnforceRuntimeRepositoryPolicy() {
+        listOf(
+            File("../settings.gradle.kts"),
+            File("../../desktop/settings.gradle.kts"),
+        ).forEach { settingsFile ->
+            assertTrue("Expected Gradle settings at ${settingsFile.path}", settingsFile.isFile)
+            val text = stripKotlinComments(settingsFile.readText())
+            assertTrue("${settingsFile.path} must honor agentRuntimeRepo", text.contains("agentRuntimeRepo"))
+            assertTrue("${settingsFile.path} must honor agentRuntimeVersion", text.contains("agentRuntimeVersion"))
+            assertTrue("${settingsFile.path} must gate mavenLocal on -SNAPSHOT", text.contains("""endsWith("-SNAPSHOT")"""))
+            assertTrue("${settingsFile.path} must declare mavenLocal()", text.contains("mavenLocal()"))
+        }
     }
 
     private fun extractVersion(text: String, pattern: String): String =
@@ -163,13 +188,14 @@ class MobileReleaseHardeningTest {
     }
 
     private companion object {
-        val FLUTTER_ANDROID_SRC = File("../../flutter/android/app/src")
-        val FLUTTER_ANDROID_MAIN = File(FLUTTER_ANDROID_SRC, "main")
-        val FORBIDDEN_FLUTTER_IMPORTS = listOf(
+        val MOBILE_ANDROID_SRC = File("../bothy-mobile-android/src")
+        val MOBILE_ANDROID_MAIN = File(MOBILE_ANDROID_SRC, "main")
+        val FORBIDDEN_MOBILE_HOST_IMPORTS = listOf(
             "cc.noharry.agent.",
             "cc.noharry.bothy.server.",
             "cc.noharry.bothy.protocol.",
             "cc.noharry.bothy.app.",
+            "cc.noharry.bothy.mobile.core.",
         )
         val FORBIDDEN_DEPS = listOf(
             "bothy-voice",

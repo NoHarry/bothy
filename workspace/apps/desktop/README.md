@@ -1,6 +1,6 @@
 # Bothy Desktop App-Server, TUI & Headless Runner
 
-Pure Kotlin/JVM Codex-style decoupled desktop daemon and terminal UI built directly on KMP `android-agent-runtime` 1.0 (`agent-api`, `agent-store` `.flog`, `agent-runtime`, `agent-models`, `agent-kit`, `agent-app-protocol`, and `agent-app-server`).
+Pure Kotlin/JVM Codex-style decoupled desktop daemon and terminal UI built directly on `kmp-agent-runtime` 1.0 (`agent-api`, `agent-store` `.flog`, `agent-runtime`, `agent-models`, `agent-kit`, `agent-app-protocol`, and `agent-app-server`).
 
 ## Architecture (Codex-Style JSON-RPC 2.0 Decoupling)
 
