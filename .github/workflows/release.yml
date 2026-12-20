@@ -1,8 +1,9 @@
 name: Release
 
 # Pushing a tag vX.Y.Z builds both apps (unshrunk) against the runtime published on Maven Central, signs them with the
-# Bothy key, and attaches them to the GitHub release for X.Y.Z. The APKs carry no API key: whoever installs them types
-# their own in (a model key, optionally a Doubao speech key and an AMap key).
+# Bothy key, attaches them to the GitHub release for X.Y.Z, and publishes @noharry/bothy to npm via OIDC Trusted
+# Publishing. The APKs carry no API key: whoever installs them types their own in (a model key, optionally a Doubao
+# speech key and an AMap key).
 on:
   push:
     tags: ["v*"]
@@ -72,3 +73,51 @@ jobs:
       - name: Forget the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/bothy-release.jks" local.properties
+
+  npm:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check desktop runtime dependency version
+        working-directory: workspace/apps/desktop
+        run: |
+          runtime_version="$(sed -n 's/^agentRuntimeVersion=//p' gradle.properties | head -n 1 | tr -d '\r')"
+          python3 - "$runtime_version" <<'PY'
+          import re, sys
+          version = sys.argv[1].strip()
+          m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version)
+          if not m:
+              print(f"::error::Cannot publish @noharry/bothy against non-release agentRuntimeVersion={version or 'unset'}: must be a published Maven Central release >= 1.0.0.")
+              sys.exit(1)
+          major, minor, patch = map(int, m.groups())
+          if (major, minor, patch) < (1, 0, 0):
+              print(f"::error::Cannot publish @noharry/bothy against Maven agentRuntimeVersion={version}: requires kmp-agent-runtime 1.0.0+ on Maven Central.")
+              sys.exit(1)
+          print(f"Verified Desktop Maven agentRuntimeVersion={version} (>= 1.0.0)")
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Build Desktop CLI distribution
+        working-directory: workspace/apps/desktop
+        run: >
+          ./gradlew :bothy-desktop-server:installDist :bothy-tui:installDist --stacktrace
+          -PbothyDesktopGui=false -PagentRuntimeDir=
+      - name: Stage and publish @noharry/bothy to npm (OIDC Trusted Publishing)
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          stage_dir="$RUNNER_TEMP/npm-stage"
+          bash workspace/apps/desktop/npm/pack.sh --version "$version" --skip-build --stage-only "$stage_dir"
+          npm --version
+          (cd "$stage_dir" && npm publish --provenance --access public)

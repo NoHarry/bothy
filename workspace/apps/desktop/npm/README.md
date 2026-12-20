@@ -1,4 +1,4 @@
-# Bothy Desktop CLI / TUI（npm 单压缩包安装与更新）
+# Bothy Desktop CLI / TUI（`@noharry/bothy`）
 
 跨平台命令行与交互式 TUI（Windows / macOS / Linux 通用，零 `.exe` 安装器）。
 前置要求：**Node.js 18+** 与 **Java 17+**。
@@ -7,13 +7,15 @@
 
 ## 1. 首次安装
 
-从云盘下载 **`bothy-latest.tgz`**，终端执行：
+直接通过 npm 全局安装：
 
 ```bash
-npm install -g ./bothy-latest.tgz
+npm install -g @noharry/bothy
 ```
 
-> Linux 非 root 环境如全局目录无写权限：`npm install -g --prefix ~/.local ./bothy-latest.tgz`
+> Linux 非 root 环境如全局目录无写权限：`npm install -g --prefix ~/.local @noharry/bothy`
+>
+> 离线 / 内测 `.tgz` 安装：`npm install -g ./bothy-latest.tgz`
 
 安装完成后自动建好 `~/.bothy/`（Windows 为 `%USERPROFILE%\.bothy\`），包含：
 - `config.json` — 统一配置文件（OpenCode 风格，含各 Provider 端点与 API Key，不再生成额外 `auth.env` / `auth.json`）
@@ -78,18 +80,24 @@ npm install -g ./bothy-latest.tgz
 
 ---
 
-## 4. 调试阶段更新（直接指向下载的压缩包）
+## 4. 升级与卸载
 
-重新下载新版 `bothy-latest.tgz` 后，执行：
+直接从 npm 升级到最新版本（完整保留 `config.json`、`AGENTS.md` 与 `data/` 下的 `.flog` 会话数据，并自动刷新 `config.example.json`）：
 
 ```bash
-# Windows 示例
-bothy update "C:\Users\你的用户名\Downloads\bothy-latest.tgz"
-
-# macOS / Linux 示例
-bothy update ~/Downloads/bothy-latest.tgz
+bothy update
+# 或
+npm install -g @noharry/bothy@latest
 ```
 
-路径会记住到 `~/.bothy/update.json`；下次覆盖下载同名 `bothy-latest.tgz` 后，直接敲 **`bothy update`** 即可自动比对包内版本号并升级（完整保留 `config.json`、`AGENTS.md` 与 `data/` 下的 `.flog` 会话数据，并自动更新 `config.example.json`）。
+也可以指向本地下载的 `.tgz` 离线包升级：
 
-卸载：`npm uninstall -g bothy`
+```bash
+# macOS / Linux 示例
+bothy update ~/Downloads/bothy-latest.tgz
+
+# Windows 示例
+bothy update "C:\Users\你的用户名\Downloads\bothy-latest.tgz"
+```
+
+卸载：`npm uninstall -g @noharry/bothy`

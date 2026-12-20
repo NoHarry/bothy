@@ -10,12 +10,12 @@ const { ensureBothyHome, readBuildMeta, readUpdateConfig, writeUpdateConfig } = 
 
 function printHelp() {
   console.log(`Usage:
-  bothy update <path/to/bothy-latest.tgz>   Update directly from a downloaded .tgz archive (remembers path)
-  bothy update                              Update again from the remembered archive path (or BOTHY_UPDATE_SOURCE)
-  bothy update --from <source>              Same as positional <source>; supports .tgz, directory, https://, or npm:<pkg>
-  bothy update --set-source <source>        Save default update path into ~/.bothy/update.json without installing
-  bothy update --check                      Compare current version with the archive without installing
-  bothy update --force                      Reinstall even if the archive version matches current version
+  bothy update                              Update from npm (@noharry/bothy@latest), or saved update source
+  bothy update <path/to/bothy-latest.tgz>   Update directly from a local .tgz archive (remembers path)
+  bothy update --from <source>              Same as positional <source>; supports npm:<pkg>, .tgz, directory, or https://
+  bothy update --set-source <source>        Save default update source into ~/.bothy/update.json without installing
+  bothy update --check                      Compare current version with the update source without installing
+  bothy update --force                      Reinstall even if the latest version matches current version
   bothy update --no-save                    Do not overwrite ~/.bothy/update.json
 `);
 }
@@ -58,7 +58,8 @@ function assertSafeBasename(name, field) {
 
 function detectInstallPrefix() {
   const pkgRoot = path.resolve(__dirname, '..');
-  const parent = path.dirname(pkgRoot);
+  let parent = path.dirname(pkgRoot);
+  if (path.basename(parent).startsWith('@')) parent = path.dirname(parent);
   if (path.basename(parent) !== 'node_modules') return null;
   const grandParent = path.dirname(parent);
   if (process.platform !== 'win32' && path.basename(grandParent) === 'lib') {
@@ -200,11 +201,30 @@ function verifyManifestSha(tgzPath, expectedSha) {
   }
 }
 
+function resolveNpmTarget(source, currentMeta, force, checkOnly) {
+  const pkgName = source.slice(4).trim();
+  if (!pkgName) throw new Error('Empty npm package name after npm:');
+  const hasTag = pkgName.indexOf('@', 1) > 0;
+  const spec = hasTag ? pkgName : `${pkgName}@latest`;
+  let latestVersion = null;
+  try {
+    const view = runNpm(['view', spec, 'version'], true);
+    if (view.status === 0) {
+      latestVersion = (view.stdout || '').trim().split(/\r?\n/).pop() || null;
+    }
+  } catch (_) {}
+  if (!force && latestVersion && latestVersion === currentMeta.version) {
+    return { kind: 'up-to-date', latestVersion };
+  }
+  if (checkOnly) {
+    return { kind: 'available', latestVersion: latestVersion || spec, detail: `npm registry (${spec})` };
+  }
+  return { kind: 'npm', spec, latestVersion };
+}
+
 async function resolveUpdateTarget(source, currentMeta, force, checkOnly) {
   if (source.startsWith('npm:')) {
-    const pkgName = source.slice(4).trim();
-    if (!pkgName) throw new Error('Empty npm package name after npm:');
-    return { kind: 'npm', spec: pkgName.includes('@') && !pkgName.startsWith('@') ? pkgName : `${pkgName}@latest`, latestVersion: null };
+    return resolveNpmTarget(source, currentMeta, force, checkOnly);
   }
 
   if (source.startsWith('https://')) {
@@ -311,16 +331,8 @@ async function runUpdateCli(argv) {
 
   const envSource = (process.env.BOTHY_UPDATE_SOURCE || '').trim();
   const autoDir = (!fromSource && !envSource && !savedCfg.source) ? autoDetectLocalDir() : null;
-  const effectiveSource = fromSource || envSource || savedCfg.source || autoDir;
-
-  if (!effectiveSource) {
-    console.error('No update source configured and no local Google Drive bothy-desktop folder was auto-detected.');
-    console.error('Run one of:');
-    console.error('  bothy update --from "<path-to-synced-bothy-desktop-folder-or-tgz>"');
-    console.error('  bothy update --from "https://.../latest.json"');
-    console.error('  bothy update --from "npm:bothy"');
-    return 1;
-  }
+  const defaultNpm = `npm:${currentMeta.name || '@noharry/bothy'}`;
+  const effectiveSource = fromSource || envSource || savedCfg.source || autoDir || defaultNpm;
 
   console.log(`Current version : ${currentMeta.version}`);
   console.log(`Update source   : ${effectiveSource}`);

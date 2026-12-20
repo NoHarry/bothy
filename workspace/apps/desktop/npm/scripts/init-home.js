@@ -97,7 +97,7 @@ function readBuildMeta() {
     try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch (_) {}
   }
   return {
-    name: pkg.name || 'bothy',
+    name: pkg.name || '@noharry/bothy',
     version: meta.version || pkg.version || '0.1.0',
     builtAt: meta.builtAt || 'unknown',
     gitCommit: meta.gitCommit || 'unknown',

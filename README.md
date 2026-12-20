@@ -274,7 +274,7 @@ works only when both apps are signed with the same key (see [Running the demo](#
 
 To send tasks to Bothy's local A2A server (`http://127.0.0.1:8766/a2a`), open **Settings → Connections → A2A** in the console, or **Settings → Connectors and A2A → A2A** on the phone. Show and copy the incoming access token, then send it as the `Authorization: Bearer <token>` request header. Requests without the token return 401.
 
-Bothy resolves `cc.noharry:agent-*` (`agent-runtime`, `agent-kit`, `agent-app-protocol`, `agent-bom`) from Maven Central at `agentRuntimeVersion` (`1.0.0`) in `workspace/apps/android/gradle.properties` and `workspace/apps/desktop/gradle.properties`. Pass `-PagentRuntimeDir=<sdk-checkout>` (or `-PagentRuntimeRepo=<dir>`) to test against a local KMP Agent Runtime checkout.
+Bothy resolves `cc.noharry:agent-*` (`agent-runtime`, `agent-kit`, `agent-app-protocol`, `agent-bom`) from Maven Central at `agentRuntimeVersion` (`1.0.0`) in `workspace/apps/android/gradle.properties` and `workspace/apps/desktop/gradle.properties`. Pass `-PagentRuntimeDir=<sdk-checkout>` (or `-PagentRuntimeRepo=<dir>`) to test against a local KMP Agent Runtime checkout. For the Desktop CLI / TUI, install directly from npm with `npm install -g @noharry/bothy` (Node.js 18+ and Java 17+).
 
 Bothy stores conversations in the Format 4 CAS session log (`no_backup/app-server/log.db` + `blobs/`). Upgrading from a version before 0.6 clears old conversations,
 plans, A2A delegations, usage and diagnostic files and preserves settings and `files/user-memory/`. Doubao-only small talk

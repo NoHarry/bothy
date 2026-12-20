@@ -1,8 +1,31 @@
 {
-  "name": "bothy",
+  "name": "@noharry/bothy",
   "version": "0.1.0",
-  "description": "Bothy Desktop TUI and decoupled JSON-RPC app-server (powered by KMP agent-runtime)",
+  "description": "Bothy Desktop TUI and decoupled JSON-RPC app-server (powered by KMP Agent Runtime)",
   "license": "MIT",
+  "author": "NoHarry",
+  "homepage": "https://github.com/NoHarry/bothy#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NoHarry/bothy.git",
+    "directory": "workspace/apps/desktop/npm"
+  },
+  "bugs": {
+    "url": "https://github.com/NoHarry/bothy/issues"
+  },
+  "keywords": [
+    "bothy",
+    "agent",
+    "ai",
+    "tui",
+    "cli",
+    "coding-agent",
+    "mcp",
+    "kmp-agent-runtime"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=18"
   },

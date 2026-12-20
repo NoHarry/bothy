@@ -1,6 +1,13 @@
 # Bothy Desktop App-Server, TUI & Headless Runner
 
-Pure Kotlin/JVM Codex-style decoupled desktop daemon and terminal UI built directly on `kmp-agent-runtime` 1.0 (`agent-api`, `agent-store` `.flog`, `agent-runtime`, `agent-models`, `agent-kit`, `agent-app-protocol`, and `agent-app-server`).
+Pure Kotlin/JVM Codex-style decoupled desktop daemon and terminal UI built directly on `kmp-agent-runtime` 1.0 (`agent-runtime`, `agent-kit`, `agent-app-protocol`, aligned by `agent-bom` on Maven Central).
+
+Install globally via npm (requires Node.js 18+ and Java 17+):
+
+```bash
+npm install -g @noharry/bothy
+bothy
+```
 
 ## Architecture (Codex-Style JSON-RPC 2.0 Decoupling)
 

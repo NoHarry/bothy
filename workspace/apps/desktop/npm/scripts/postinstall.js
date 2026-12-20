@@ -50,7 +50,7 @@ try {
   console.log('  1. Open Bothy directly:  bothy');
   console.log('  2. Configure inside TUI: /connect (add provider & API key), /models (switch model), /config');
   console.log(`  3. Or edit OpenCode-style config directly: ${info.configPath}`);
-  console.log('  4. Update later: bothy update <path/to/bothy-latest.tgz>');
+  console.log('  4. Update later: bothy update');
   console.log('');
 } catch (err) {
   console.warn('[bothy postinstall] Warning:', err && err.message ? err.message : err);

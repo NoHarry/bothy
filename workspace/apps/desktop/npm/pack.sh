@@ -6,16 +6,18 @@ DESKTOP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_DIR="$(cd "$DESKTOP_DIR/../../.." && pwd)"
 
 OUT_DIR="$DESKTOP_DIR/build/npm-dist"
+STAGE_ONLY_DIR=""
 VERSION=""
 SKIP_BUILD=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT_DIR="$2"; shift 2 ;;
+    --stage-only) STAGE_ONLY_DIR="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     -h|--help)
-      echo "Usage: $0 [--out <dir>] [--version <semver>] [--skip-build]"
+      echo "Usage: $0 [--out <dir>] [--stage-only <dir>] [--version <semver>] [--skip-build]"
       exit 0
       ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
@@ -44,8 +46,14 @@ if [[ -n "$(git -C "$REPO_DIR" status --porcelain 2>/dev/null || true)" ]]; then
 fi
 SDK_VERSION="$(grep -m1 '^agentRuntimeVersion=' "$DESKTOP_DIR/gradle.properties" | cut -d= -f2- | tr -d '\r' || echo '1.0.0')"
 
-STAGE="$(mktemp -d /tmp/bothy-npm-pack.XXXXXX)"
-trap 'rm -rf "$STAGE"' EXIT
+if [[ -n "$STAGE_ONLY_DIR" ]]; then
+  rm -rf "$STAGE_ONLY_DIR"
+  mkdir -p "$STAGE_ONLY_DIR"
+  STAGE="$STAGE_ONLY_DIR"
+else
+  STAGE="$(mktemp -d /tmp/bothy-npm-pack.XXXXXX)"
+  trap 'rm -rf "$STAGE"' EXIT
+fi
 
 cp -a "$SCRIPT_DIR/package.json" "$SCRIPT_DIR/AGENTS.md" "$SCRIPT_DIR/config.example.json" "$SCRIPT_DIR/README.md" "$STAGE/"
 cp -a "$SCRIPT_DIR/bin" "$SCRIPT_DIR/scripts" "$STAGE/"
@@ -73,6 +81,13 @@ meta = {
 (root / "build-meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 PY
 
+if [[ -n "$STAGE_ONLY_DIR" ]]; then
+  echo "Staged npm release:"
+  echo "  Version : $VERSION"
+  echo "  Dir     : $STAGE"
+  exit 0
+fi
+
 mkdir -p "$OUT_DIR"
 PACKED_NAME="$(cd "$STAGE" && npm pack --silent --pack-destination "$STAGE" | tail -n 1)"
 LATEST_PATH="$OUT_DIR/bothy-latest.tgz"
@@ -80,7 +95,11 @@ mv -f "$STAGE/$PACKED_NAME" "$LATEST_PATH"
 cp -f "$SCRIPT_DIR/README.md" "$OUT_DIR/README.md"
 cp -f "$SCRIPT_DIR/config.example.json" "$OUT_DIR/config.example.json"
 
-SHA256="$(sha256sum "$LATEST_PATH" | awk '{print $1}')"
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA256="$(sha256sum "$LATEST_PATH" | awk '{print $1}')"
+else
+  SHA256="$(shasum -a 256 "$LATEST_PATH" | awk '{print $1}')"
+fi
 printf '%s  bothy-latest.tgz\n' "$SHA256" > "$OUT_DIR/SHA256SUMS.txt"
 
 echo "Packed npm release:"
