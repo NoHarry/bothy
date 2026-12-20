@@ -82,7 +82,7 @@ npm install -g @noharry/bothy
 
 ## 4. 升级与卸载
 
-直接从 npm 升级到最新版本（完整保留 `config.json`、`AGENTS.md` 与 `data/` 下的 `.flog` 会话数据，并自动刷新 `config.example.json`）：
+直接从 npm 升级到最新版本（`bothy update` 会自动先停止后台空闲 broker 以避免 Windows JAR 文件占锁；完整保留 `config.json`、`AGENTS.md` 与 `data/` 下的 `.flog` 会话数据，并自动刷新 `config.example.json`）：
 
 ```bash
 bothy update

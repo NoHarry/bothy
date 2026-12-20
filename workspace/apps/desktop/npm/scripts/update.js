@@ -7,6 +7,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { spawnSync } = require('child_process');
 const { ensureBothyHome, readBuildMeta, readUpdateConfig, writeUpdateConfig } = require('./init-home');
+const { stopRunningBothyBrokers } = require('./broker-cleanup');
 
 function printHelp() {
   console.log(`Usage:
@@ -56,14 +57,14 @@ function assertSafeBasename(name, field) {
   return name.trim();
 }
 
-function detectInstallPrefix() {
-  const pkgRoot = path.resolve(__dirname, '..');
-  let parent = path.dirname(pkgRoot);
-  if (path.basename(parent).startsWith('@')) parent = path.dirname(parent);
-  if (path.basename(parent) !== 'node_modules') return null;
-  const grandParent = path.dirname(parent);
-  if (process.platform !== 'win32' && path.basename(grandParent) === 'lib') {
-    return path.dirname(grandParent);
+function detectInstallPrefix(pkgRoot = path.resolve(__dirname, '..'), platform = process.platform) {
+  const pathMod = platform === 'win32' ? path.win32 : path.posix;
+  let parent = pathMod.dirname(pkgRoot);
+  if (pathMod.basename(parent).startsWith('@')) parent = pathMod.dirname(parent);
+  if (pathMod.basename(parent) !== 'node_modules') return null;
+  const grandParent = pathMod.dirname(parent);
+  if (platform !== 'win32' && pathMod.basename(grandParent) === 'lib') {
+    return pathMod.dirname(grandParent);
   }
   return grandParent;
 }
@@ -78,6 +79,9 @@ function resolveNpmCliJs() {
     path.resolve(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.resolve(nodeDir, '..', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
   ];
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    candidates.push(path.join(process.env.APPDATA, 'npm', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+  }
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
@@ -93,7 +97,9 @@ function runNpm(args, capture) {
   if (process.platform !== 'win32') {
     return spawnSync('npm', args, { stdio, encoding: 'utf8' });
   }
-  throw new Error(`Could not locate npm-cli.js automatically. Run manually: npm ${args.join(' ')}`);
+  const winRes = spawnSync('npm.cmd', args, { stdio, encoding: 'utf8', shell: true });
+  if (!winRes.error) return winRes;
+  throw new Error(`Could not locate npm automatically. Run manually: npm ${args.join(' ')}`);
 }
 
 function computePrefixArgs() {
@@ -201,14 +207,14 @@ function verifyManifestSha(tgzPath, expectedSha) {
   }
 }
 
-function resolveNpmTarget(source, currentMeta, force, checkOnly) {
+function resolveNpmTarget(source, currentMeta, force, checkOnly, npmRunner = runNpm) {
   const pkgName = source.slice(4).trim();
   if (!pkgName) throw new Error('Empty npm package name after npm:');
   const hasTag = pkgName.indexOf('@', 1) > 0;
   const spec = hasTag ? pkgName : `${pkgName}@latest`;
   let latestVersion = null;
   try {
-    const view = runNpm(['view', spec, 'version'], true);
+    const view = npmRunner(['view', spec, 'version'], true);
     if (view.status === 0) {
       latestVersion = (view.stdout || '').trim().split(/\r?\n/).pop() || null;
     }
@@ -220,6 +226,14 @@ function resolveNpmTarget(source, currentMeta, force, checkOnly) {
     return { kind: 'available', latestVersion: latestVersion || spec, detail: `npm registry (${spec})` };
   }
   return { kind: 'npm', spec, latestVersion };
+}
+
+async function prepareBeforeInstall(homeInfo) {
+  const installRoot = path.resolve(__dirname, '..');
+  const result = await stopRunningBothyBrokers(homeInfo.runDir, { installRoot });
+  if (result.stoppedPids.length > 0) {
+    console.log(`Stopped ${result.stoppedPids.length} background Bothy broker process(es) before update.`);
+  }
 }
 
 async function resolveUpdateTarget(source, currentMeta, force, checkOnly) {
@@ -351,6 +365,7 @@ async function runUpdateCli(argv) {
   }
 
   try {
+    await prepareBeforeInstall(homeInfo);
     const prefixArgs = computePrefixArgs();
     const npmArgs = ['install', '-g', ...prefixArgs, target.spec];
     console.log(`Running: npm ${npmArgs.join(' ')}`);
@@ -358,6 +373,9 @@ async function runUpdateCli(argv) {
     if (res.status !== 0) {
       console.error(`\nnpm exited with code ${res.status}. You can also run manually:`);
       console.error(`  npm ${npmArgs.join(' ')}`);
+      if (process.platform === 'win32') {
+        console.error('Hint: close any other open Bothy terminal windows so JAR files are not locked, then retry.');
+      }
       return res.status || 1;
     }
     return 0;
@@ -368,4 +386,9 @@ async function runUpdateCli(argv) {
   }
 }
 
-module.exports = { runUpdateCli };
+module.exports = {
+  runUpdateCli,
+  detectInstallPrefix,
+  resolveNpmTarget,
+  resolveNpmCliJs,
+};

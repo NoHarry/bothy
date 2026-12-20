@@ -86,7 +86,7 @@ validation:
   test:
     enabled: true
   verify:
-    command: "python3 scripts/lint_public_hygiene.py && python3 scripts/validate_workflow.py && python3 scripts/validate_harness_sync.py && python3 scripts/lint_harness_config.py && python3 scripts/lint_goal_contract.py && python3 scripts/lint_prd_review_signoff.py && python3 scripts/lint_memory.py && python3 scripts/lint_quality.py && python3 -m unittest discover -s scripts -p 'test_*.py' && node --test workspace/apps/android/tools/agent-relay/relay.test.cjs && node --test workspace/apps/android/tools/bothy-protocol/bothy.test.mjs && (cd workspace/apps/desktop && ./gradlew installDist) && cd workspace/bench && uv run --extra dev python -m pytest -q tests/test_desktop_host_solver.py"
+    command: "python3 scripts/lint_public_hygiene.py && python3 scripts/validate_workflow.py && python3 scripts/validate_harness_sync.py && python3 scripts/lint_harness_config.py && python3 scripts/lint_goal_contract.py && python3 scripts/lint_prd_review_signoff.py && python3 scripts/lint_memory.py && python3 scripts/lint_quality.py && python3 -m unittest discover -s scripts -p 'test_*.py' && node --test workspace/apps/android/tools/agent-relay/relay.test.cjs && node --test workspace/apps/android/tools/bothy-protocol/bothy.test.mjs && node --test workspace/apps/desktop/npm/test/npm-scripts.test.cjs && (cd workspace/apps/desktop && ./gradlew installDist) && cd workspace/bench && uv run --extra dev python -m pytest -q tests/test_desktop_host_solver.py"
     enabled: true
 
 git_hooks:
