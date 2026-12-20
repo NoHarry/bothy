@@ -1,17 +1,8 @@
 'use strict';
 const { spawn } = require('child_process');
-const fs = require('fs');
 const path = require('path');
 const { ensureBothyHome, readBuildMeta } = require('./init-home');
-
-function findJava() {
-  const javaHome = (process.env.JAVA_HOME || '').trim();
-  if (javaHome) {
-    const exe = path.join(javaHome, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
-    if (fs.existsSync(exe)) return exe;
-  }
-  return process.platform === 'win32' ? 'java.exe' : 'java';
-}
+const { resolveJava } = require('./java-runtime');
 
 function splitOpts(raw) {
   if (!raw || !raw.trim()) return [];
@@ -53,10 +44,10 @@ function launch(mainClass, extraOptsEnvName, options) {
     ...splitOpts(env.JAVA_OPTS),
     ...splitOpts(env[extraOptsEnvName]),
   ];
-  const javaExe = findJava();
+  const javaInfo = resolveJava();
   const args = [...jvmOpts, '-cp', libWildcard, mainClass, ...cliArgs];
 
-  const child = spawn(javaExe, args, { stdio: 'inherit', env });
+  const child = spawn(javaInfo.executable, args, { stdio: 'inherit', env });
   const ignoreSigint = () => {};
   process.on('SIGINT', ignoreSigint);
   const forwardTerm = () => {
@@ -68,10 +59,9 @@ function launch(mainClass, extraOptsEnvName, options) {
     process.off('SIGINT', ignoreSigint);
     process.off('SIGTERM', forwardTerm);
     if (err && err.code === 'ENOENT') {
-      console.error('Error: Java 17+ is required to run Bothy, but `java` was not found in PATH or JAVA_HOME.');
-      console.error('  Windows : winget install EclipseAdoptium.Temurin.17.JDK');
-      console.error('  macOS   : brew install openjdk@17');
-      console.error('  Linux   : sudo apt install openjdk-17-jre-headless');
+      console.error('Error: Bundled Java runtime was not found and `java` is not in PATH or JAVA_HOME.');
+      console.error('  Reinstall with optional dependencies enabled: npm install -g @noharry/bothy');
+      console.error('  Or install Java 17+ manually (Windows: winget install EclipseAdoptium.Temurin.17.JDK).');
       process.exit(127);
     }
     console.error('Failed to launch Bothy:', err && err.message ? err.message : err);

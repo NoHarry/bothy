@@ -1,7 +1,7 @@
 # Bothy Desktop CLI / TUI（`@noharry/bothy`）
 
-跨平台命令行与交互式 TUI（Windows / macOS / Linux 通用，零 `.exe` 安装器）。
-前置要求：**Node.js 18+** 与 **Java 17+**。
+跨平台命令行与交互式 TUI（Windows / macOS / Linux 通用，零 `.exe` 安装器，**内置精简 Temurin 21 JRE，无需手动安装 Java**）。
+前置要求：仅需 **Node.js 18+**。
 
 ---
 

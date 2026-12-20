@@ -1,6 +1,6 @@
 {
   "name": "@noharry/bothy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bothy Desktop TUI and decoupled JSON-RPC app-server (powered by KMP Agent Runtime)",
   "license": "MIT",
   "author": "NoHarry",
@@ -28,6 +28,13 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@noharry/bothy-jre-win32-x64": "21.0.13",
+    "@noharry/bothy-jre-darwin-arm64": "21.0.13",
+    "@noharry/bothy-jre-darwin-x64": "21.0.13",
+    "@noharry/bothy-jre-linux-x64": "21.0.13",
+    "@noharry/bothy-jre-linux-arm64": "21.0.13"
   },
   "bin": {
     "bothy": "bin/bothy.js",

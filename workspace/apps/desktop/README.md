@@ -2,7 +2,7 @@
 
 Pure Kotlin/JVM Codex-style decoupled desktop daemon and terminal UI built directly on `kmp-agent-runtime` 1.0 (`agent-runtime`, `agent-kit`, `agent-app-protocol`, aligned by `agent-bom` on Maven Central).
 
-Install globally via npm (requires Node.js 18+ and Java 17+):
+Install globally via npm (only Node.js 18+ required; bundles a minimal Temurin 21 JRE automatically on Windows x64, macOS arm64/x64, and Linux x64/arm64 — no separate Java install needed):
 
 ```bash
 npm install -g @noharry/bothy

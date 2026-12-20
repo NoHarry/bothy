@@ -179,7 +179,7 @@ Bothy 本身的界面是一个类似 Codex 的开发者控制台。对话区列�
 
 向 Bothy 的本地 A2A 服务（`http://127.0.0.1:8766/a2a`）发送任务时，在控制台打开**设置 → 连接 → A2A**，手机上打开**设置 → 连接器与 A2A → A2A**，显示并复制接收请求的访问令牌，通过 `Authorization: Bearer <token>` 请求头发送。不带令牌的请求会返回 401。
 
-Bothy 按 `workspace/apps/android/gradle.properties` 与 `workspace/apps/desktop/gradle.properties` 的 `agentRuntimeVersion`（当前 `1.0.0`）直接从 Maven Central 解析 `cc.noharry:agent-*`（`agent-runtime`、`agent-kit`、`agent-app-protocol`、`agent-bom`）；本地联调 SDK 时可传 `-PagentRuntimeDir=<SDK目录>` 或 `-PagentRuntimeRepo=<仓库目录>`。桌面 CLI / TUI 可直接通过 npm 安装：`npm install -g @noharry/bothy`（需 Node.js 18+ 与 Java 17+）。
+Bothy 按 `workspace/apps/android/gradle.properties` 与 `workspace/apps/desktop/gradle.properties` 的 `agentRuntimeVersion`（当前 `1.0.0`）直接从 Maven Central 解析 `cc.noharry:agent-*`（`agent-runtime`、`agent-kit`、`agent-app-protocol`、`agent-bom`）；本地联调 SDK 时可传 `-PagentRuntimeDir=<SDK目录>` 或 `-PagentRuntimeRepo=<仓库目录>`。桌面 CLI / TUI 可直接通过 npm 安装：`npm install -g @noharry/bothy`（仅需 Node.js 18+，Windows/macOS/Linux 已按平台自动内置精简 Java 21 运行时，免手动装 Java）。
 
 对话统一存到 Format 4 CAS 会话日志（`no_backup/app-server/log.db` + `blobs/`）。从 0.5 及更早版本升级会一次性清理旧对话、旧计划、旧 A2A 委托、旧用量与旧诊断目录，并保留设置与个人记忆 `files/user-memory/`。豆包纯闲聊仅在触发 `ask_xiaobo` 时携带近几轮上下文一并记录，语音事实也不再写入 `log.db`。陪聊功能已移除。见[迁移指南](docs/design/log-as-source-migration.md)。
 

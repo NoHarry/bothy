@@ -330,17 +330,14 @@ async function runUpdateCli(argv) {
   }
 
   const envSource = (process.env.BOTHY_UPDATE_SOURCE || '').trim();
-  const autoDir = (!fromSource && !envSource && !savedCfg.source) ? autoDetectLocalDir() : null;
   const defaultNpm = `npm:${currentMeta.name || '@noharry/bothy'}`;
-  const effectiveSource = fromSource || envSource || savedCfg.source || autoDir || defaultNpm;
+  const effectiveSource = fromSource || envSource || savedCfg.source || defaultNpm;
 
   console.log(`Current version : ${currentMeta.version}`);
   console.log(`Update source   : ${effectiveSource}`);
 
   if (fromSource && !noSave) {
     writeUpdateConfig(homeInfo.home, Object.assign({}, savedCfg, { source: fromSource }));
-  } else if (autoDir && !savedCfg.source && !noSave) {
-    writeUpdateConfig(homeInfo.home, Object.assign({}, savedCfg, { source: autoDir }));
   }
 
   const target = await resolveUpdateTarget(effectiveSource, currentMeta, force, checkOnly);
