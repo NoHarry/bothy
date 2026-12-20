@@ -26,8 +26,9 @@ internal class TuiConfigCommands(
         }
         val effectiveProvider = deriveConnectProviderId(chosen, baseUrl)
         val rawKey = readSecretKey() ?: return
-        val model = promptModelId(effectiveProvider, baseUrl.ifEmpty { "http://127.0.0.1:8080/v1" }, current) ?: return
-        connectAndReport(effectiveProvider, wire, baseUrl.ifEmpty { "http://127.0.0.1:8080/v1" }, rawKey, model)
+        val normalizedBase = baseUrl.ifEmpty { "http://127.0.0.1:8080/v1" }
+        val model = promptModelId(effectiveProvider, wire, normalizedBase, rawKey, current) ?: return
+        connectAndReport(effectiveProvider, wire, normalizedBase, rawKey, model)
     }
 
     suspend fun handleModels(rawArg: String) {
@@ -185,12 +186,26 @@ internal class TuiConfigCommands(
         }
     }
 
-    private suspend fun promptModelId(provider: String, baseUrl: String, current: ConfigSnapshotDto): String? {
+    private suspend fun promptModelId(provider: String, wire: String, baseUrl: String, rawKey: String, current: ConfigSnapshotDto): String? {
         val fetched = if (console.ansiEnabled && !provider.equals("mock", ignoreCase = true)) {
-            runCatching { session.fetchModels(provider, baseUrl) }.getOrNull()?.models.orEmpty()
+            runCatching {
+                session.connectModel(
+                    ConfigConnectParams(
+                        providerId = provider,
+                        baseUrl = baseUrl,
+                        wire = wire,
+                        model = null,
+                        apiKey = rawKey.takeIf { it.isNotBlank() },
+                        setActive = false,
+                    ),
+                )
+                session.fetchModels(providerId = provider, baseUrl = null).models
+            }.onFailure { err ->
+                console.printlnStyled(theme.warn("! Could not auto-fetch models: ${sanitizeTerminalText(err.message ?: err::class.simpleName.orEmpty())}"))
+            }.getOrDefault(emptyList())
         } else emptyList()
         val defaultModel = fetched.firstOrNull() ?: current.model.takeIf { current.providerId.equals(provider, ignoreCase = true) }.orEmpty()
-        if (console.ansiEnabled && fetched.size > 1) {
+        if (console.ansiEnabled && fetched.isNotEmpty()) {
             val items = fetched.map { m -> TuiSelectItem(m, m, "", active = m == defaultModel) }
             return console.selectOption("Select Model", items, allowCustomInput = true, customMapper = { it })
         }

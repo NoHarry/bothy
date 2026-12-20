@@ -268,39 +268,91 @@ internal class FullScreenTuiFlows(
     }
 
     private fun fetchAndFinishConnect(cfg: ConfigSnapshotDto, providerId: String, wire: String, baseUrl: String, rawKey: String) {
+        val effectiveBase = baseUrl.ifBlank { "http://127.0.0.1:8080/v1" }
         val finish: (String) -> Unit = { selectedModel ->
-            scope.launch {
-                try {
-                    val updated = session.connectModel(
-                        ConfigConnectParams(providerId, baseUrl.ifBlank { "http://127.0.0.1:8080/v1" }, wire, selectedModel.takeIf { it.isNotBlank() }, rawKey.takeIf { it.isNotBlank() }, setActive = true),
-                    )
-                    val ws = session.refreshWorkspaceStatus()
-                    postUi {
-                        model.applyConfig(updated, updatePolicy = true)
-                        model.applyWorkspaceStatus(ws)
-                        model.appendNotice("Connected ${TuiConfigCommands.formatModelDisplay(updated.providerId, updated.model, updated.baseUrl)} [${updated.wire}]", if (model.modelReady) NoticeKind.OK else NoticeKind.WARN)
-                    }
-                } catch (e: Exception) {
-                    postUi { model.appendNotice("Connect failed: ${e.message ?: e::class.simpleName}", NoticeKind.ERROR) }
-                }
-            }
+            commitConnectSelection(providerId, wire, effectiveBase, rawKey, selectedModel)
         }
         val cancelled = AtomicBoolean(false)
-        model.modal = FullScreenModal.Loading("Fetching Models ($providerId)", "Querying $baseUrl…") {
+        model.modal = FullScreenModal.Loading("Fetching Models ($providerId)", "Saving credentials & querying $effectiveBase…") {
             cancelled.set(true)
-            model.modal = FullScreenModal.TextPrompt("Connect $providerId — Model ID", "Enter model ID.", "Model ID", cfg.model.ifBlank { "deepseek-chat" }, allowEmpty = cfg.model.isNotBlank(), onConfirm = { m -> finish(m.ifBlank { cfg.model }) })
+            openManualModelPrompt(cfg, providerId, "Model fetch cancelled — enter Model ID.", finish)
         }
         scope.launch {
-            val fetched = if (providerId.equals("mock", true) || baseUrl.isBlank()) emptyList() else runCatching { session.fetchModels(providerId, baseUrl) }.getOrNull()?.models.orEmpty()
+            val fetchOutcome = persistCredentialsAndFetchModels(providerId, wire, effectiveBase, rawKey)
             postUi {
                 if (cancelled.get()) return@postUi
+                val fetched = fetchOutcome.getOrNull().orEmpty()
                 if (fetched.isNotEmpty()) {
-                    model.modal = FullScreenModal.Picker("Connect $providerId — Select Model", "Fetched ${fetched.size} live models.", fetched.map { TuiSelectItem(it, it) }, allowCustomInput = true, onConfirm = finish)
+                    val activeModel = cfg.model.takeIf { cfg.providerId.equals(providerId, ignoreCase = true) }
+                    val items = fetched.map { TuiSelectItem(it, it, active = it == activeModel) }
+                    model.modal = FullScreenModal.Picker(
+                        title = "Connect $providerId — Select Model",
+                        subtitle = "Fetched ${fetched.size} live models (type to filter or enter custom).",
+                        items = items,
+                        allowCustomInput = true,
+                        onConfirm = finish,
+                    )
                 } else {
-                    model.modal = FullScreenModal.TextPrompt("Connect $providerId — Model ID", "Enter model ID.", "Model ID", cfg.model.ifBlank { "deepseek-chat" }, allowEmpty = cfg.model.isNotBlank(), onConfirm = { m -> finish(m.ifBlank { cfg.model }) })
+                    val reason = fetchOutcome.exceptionOrNull()?.message?.take(90)
+                    val subtitle = if (!reason.isNullOrBlank()) "Auto-fetch failed ($reason). Enter Model ID manually." else "No models returned. Enter Model ID manually."
+                    openManualModelPrompt(cfg, providerId, subtitle, finish)
                 }
             }
         }
+    }
+
+    private suspend fun persistCredentialsAndFetchModels(
+        providerId: String,
+        wire: String,
+        effectiveBase: String,
+        rawKey: String,
+    ): Result<List<String>> {
+        if (providerId.equals("mock", ignoreCase = true) || effectiveBase.isBlank()) {
+            return Result.success(emptyList())
+        }
+        return runCatching {
+            session.connectModel(
+                ConfigConnectParams(
+                    providerId = providerId,
+                    baseUrl = effectiveBase,
+                    wire = wire,
+                    model = null,
+                    apiKey = rawKey.takeIf { it.isNotBlank() },
+                    setActive = false,
+                ),
+            )
+            // Keep baseUrl = null so ModelProfileResolver uses the persisted provider apiKey instead of scrubbing it (BC-6).
+            session.fetchModels(providerId = providerId, baseUrl = null).models
+        }
+    }
+
+    private fun commitConnectSelection(providerId: String, wire: String, effectiveBase: String, rawKey: String, selectedModel: String) {
+        scope.launch {
+            try {
+                val updated = session.connectModel(
+                    ConfigConnectParams(providerId, effectiveBase, wire, selectedModel.takeIf { it.isNotBlank() }, rawKey.takeIf { it.isNotBlank() }, setActive = true),
+                )
+                val ws = session.refreshWorkspaceStatus()
+                postUi {
+                    model.applyConfig(updated, updatePolicy = true)
+                    model.applyWorkspaceStatus(ws)
+                    model.appendNotice("Connected ${TuiConfigCommands.formatModelDisplay(updated.providerId, updated.model, updated.baseUrl)} [${updated.wire}]", if (model.modelReady) NoticeKind.OK else NoticeKind.WARN)
+                }
+            } catch (e: Exception) {
+                postUi { model.appendNotice("Connect failed: ${e.message ?: e::class.simpleName}", NoticeKind.ERROR) }
+            }
+        }
+    }
+
+    private fun openManualModelPrompt(cfg: ConfigSnapshotDto, providerId: String, subtitle: String, finish: (String) -> Unit) {
+        model.modal = FullScreenModal.TextPrompt(
+            title = "Connect $providerId — Model ID",
+            subtitle = subtitle,
+            fieldLabel = "Model ID",
+            placeholder = cfg.model.ifBlank { "deepseek-chat" },
+            allowEmpty = cfg.model.isNotBlank(),
+            onConfirm = { m -> finish(m.ifBlank { cfg.model }) },
+        )
     }
 
     private fun applyModelSwitch(spec: String) {

@@ -16,7 +16,7 @@ DESKTOP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 OUT_DIR="$DESKTOP_DIR/build/npm-jre-stage"
 JRE_FEATURE="21"
 PKG_VERSION=""
-TARGETS="darwin-arm64 darwin-x64 win32-x64 linux-x64 linux-arm64"
+TARGETS="darwin-arm64 win32-x64 linux-x64 linux-arm64"
 MODULES="java.base,java.instrument,java.logging,java.management,java.naming,java.net.http,java.xml,jdk.charsets,jdk.crypto.ec,jdk.unsupported,jdk.zipfs"
 
 while [[ $# -gt 0 ]]; do

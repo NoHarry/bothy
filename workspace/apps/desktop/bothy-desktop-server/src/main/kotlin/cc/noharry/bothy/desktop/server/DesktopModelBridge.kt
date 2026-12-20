@@ -76,20 +76,71 @@ internal class DesktopWireModelClientFactory(
             apiKey: String,
             headers: Map<String, String>,
         ): List<String> {
+            val normalized = baseUrl.trimEnd('/')
+            val urls = candidateModelUrls(normalized)
+            val isGoogle = normalized.contains("generativelanguage.googleapis.com", ignoreCase = true)
+            val isAnthropic = normalized.contains("api.anthropic.com", ignoreCase = true) ||
+                normalized.endsWith("/anthropic", ignoreCase = true)
+            val reqHeaders = buildModelFetchHeaders(apiKey, headers, isAnthropic, isGoogle)
+            var lastStatus = 0
+            var lastUrl = urls.first()
+            for (url in urls) {
+                lastUrl = url
+                val resp = transport.execute(HttpRequest(method = "GET", url = url, headers = reqHeaders))
+                lastStatus = resp.statusCode
+                if (resp.statusCode in 200..299) return parseModelIds(resp.body.decodeToString(), stripModelsPrefix = isGoogle)
+                if (resp.statusCode == 401 && !isAnthropic && !isGoogle && apiKey.isNotBlank() &&
+                    reqHeaders.keys.none { it.equals("x-api-key", ignoreCase = true) }
+                ) {
+                    val alt = buildModelFetchHeaders(apiKey, headers, isAnthropic = true, isGoogle = false)
+                    val retry = transport.execute(HttpRequest(method = "GET", url = url, headers = alt))
+                    if (retry.statusCode in 200..299) return parseModelIds(retry.body.decodeToString(), stripModelsPrefix = false)
+                }
+                if (resp.statusCode !in setOf(404, 405)) break
+            }
+            throw IllegalStateException("GET $lastUrl failed with HTTP $lastStatus.")
+        }
+
+        private fun candidateModelUrls(normalizedBaseUrl: String): List<String> {
+            val primary = "$normalizedBaseUrl/models"
+            val hasVersion = Regex(".*/v\\d+(?:beta\\d*|alpha\\d*)?$", RegexOption.IGNORE_CASE).matches(normalizedBaseUrl)
+            return if (hasVersion) listOf(primary) else listOf(primary, "$normalizedBaseUrl/v1/models")
+        }
+
+        private fun buildModelFetchHeaders(
+            apiKey: String,
+            headers: Map<String, String>,
+            isAnthropic: Boolean,
+            isGoogle: Boolean,
+        ): Map<String, String> {
             val reqHeaders = LinkedHashMap<String, String>(headers)
-            if (apiKey.isNotBlank() && reqHeaders.keys.none { it.equals("Authorization", ignoreCase = true) || it.equals("x-api-key", ignoreCase = true) }) {
-                reqHeaders["Authorization"] = "Bearer $apiKey"
+            val hasAuth = reqHeaders.keys.any {
+                it.equals("Authorization", ignoreCase = true) ||
+                    it.equals("x-api-key", ignoreCase = true) ||
+                    it.equals("x-goog-api-key", ignoreCase = true)
             }
-            val url = baseUrl.trimEnd('/') + "/models"
-            val resp = transport.execute(HttpRequest(method = "GET", url = url, headers = reqHeaders))
-            if (resp.statusCode !in 200..299) {
-                throw IllegalStateException("GET $url failed with HTTP ${resp.statusCode}.")
+            if (apiKey.isNotBlank() && !hasAuth) {
+                when {
+                    isGoogle -> reqHeaders["x-goog-api-key"] = apiKey
+                    isAnthropic -> {
+                        reqHeaders["x-api-key"] = apiKey
+                        if (reqHeaders.keys.none { it.equals("anthropic-version", ignoreCase = true) }) {
+                            reqHeaders["anthropic-version"] = "2023-06-01"
+                        }
+                    }
+                    else -> reqHeaders["Authorization"] = "Bearer $apiKey"
+                }
             }
-            val parsed = Json.parseToJsonElement(resp.body.decodeToString()) as? JsonObject ?: return emptyList()
+            return reqHeaders
+        }
+
+        private fun parseModelIds(body: String, stripModelsPrefix: Boolean): List<String> {
+            val parsed = Json.parseToJsonElement(body) as? JsonObject ?: return emptyList()
             val data = (parsed["data"] as? JsonArray) ?: (parsed["models"] as? JsonArray) ?: return emptyList()
             return data.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
-                (o["id"] as? JsonPrimitive)?.contentOrNull ?: (o["name"] as? JsonPrimitive)?.contentOrNull
+                val raw = (o["id"] as? JsonPrimitive)?.contentOrNull ?: (o["name"] as? JsonPrimitive)?.contentOrNull
+                raw?.let { if (stripModelsPrefix) it.removePrefix("models/") else it }
             }.distinct()
         }
     }
