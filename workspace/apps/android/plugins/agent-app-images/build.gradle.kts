@@ -49,7 +49,7 @@ kotlin {
         }
 
         commonMain.dependencies {
-            api("cc.noharry:agent-app-server:$agentRuntimeVersion")
+            api("cc.noharry:agent-kit:$agentRuntimeVersion")
             api("cc.noharry:agent-app-protocol:$agentRuntimeVersion")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")

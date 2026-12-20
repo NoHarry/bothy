@@ -43,7 +43,6 @@ kotlin {
 
 dependencies {
     val agentRuntimeVersion = providers.gradleProperty("agentRuntimeVersion").get()
-    api("cc.noharry:agent-app-server:$agentRuntimeVersion")
     api("cc.noharry:agent-kit:$agentRuntimeVersion")
     listOf("a2a-java-sdk-client", "a2a-java-sdk-http-client-android").forEach { sdk ->
         implementation("org.a2aproject.sdk:$sdk:1.1.0.Final") { exclude(group = "org.a2aproject.sdk", module = "a2a-java-sdk-common") }

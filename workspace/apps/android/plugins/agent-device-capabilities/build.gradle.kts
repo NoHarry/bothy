@@ -51,12 +51,12 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().matching { 
 dependencies {
     val runtimeVersion = providers.gradleProperty("agentRuntimeVersion").get()
     api(platform("cc.noharry:agent-bom:$runtimeVersion"))
-    api("cc.noharry:agent-api")
+    api("cc.noharry:agent-runtime")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-    compileOnly("cc.noharry:agent-app-server")
+    compileOnly("cc.noharry:agent-kit")
     compileOnly("cc.noharry:agent-app-protocol")
 
-    testImplementation("cc.noharry:agent-app-server")
+    testImplementation("cc.noharry:agent-kit")
     testImplementation("cc.noharry:agent-app-protocol")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")

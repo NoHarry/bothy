@@ -33,7 +33,7 @@ Source modules in `plugins/<module>` keeping `cc.noharry.agent.*` packages, unit
 | `agent-app-a2a` | `A2aPlugin` | External agent delegation over runtime `agent-kit` A2A adapters + A2A Java SDK |
 | `agent-device-capabilities` | `DeviceToolsPlugin` | Calendar, notifications, media tools (`testWithoutAppServer`) |
 
-`AndroidUsePlugin` and A2A adapters ship inside runtime `agent-kit`, `ModelProviderCatalog` ships in `agent-models`, and `CoreModelsPlugin` ships in `agent-app-server` (retired `agent-app-models`, `agent-android-use`, `agent-a2a`, `agent-exec-js`, and `sqlite-jdbc` are removed); Bothy keeps only its own presets (`model-provider-profiles.json`, on-device model).
+`AndroidUsePlugin`, A2A adapters, `ModelProviderCatalog`, and `CoreModelsPlugin`/`AppServer` all ship inside runtime `agent-kit` (while contracts, `.flog` `SessionStore`, and `DefaultAgentRuntime` ship in `agent-runtime`, and thin-client JSON-RPC protocol v3 ships in `agent-app-protocol`; retired `agent-api`, `agent-store`, `agent-models`, `agent-app-server`, `agent-app-models`, `agent-android-use`, `agent-a2a`, `agent-exec-js`, and `sqlite-jdbc` are removed); Bothy keeps only its own presets (`model-provider-profiles.json`, on-device model).
 
 ## Plugin Packages & `tools/`
 

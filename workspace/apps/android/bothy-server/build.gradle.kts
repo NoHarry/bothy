@@ -188,10 +188,7 @@ tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
 dependencies {
     implementation(platform("cc.noharry:agent-bom:${providers.gradleProperty("agentRuntimeVersion").get()}"))
     implementation("cc.noharry:agent-runtime")
-    implementation("cc.noharry:agent-models")
-    implementation("cc.noharry:agent-store")
     implementation("cc.noharry:agent-kit")
-    implementation("cc.noharry:agent-app-server")
     api(project(":bothy-protocol"))
     implementation(project(":bothy-voice"))
     implementation(project(":bothy-llm"))

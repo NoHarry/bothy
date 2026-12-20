@@ -24,9 +24,9 @@ class MobileReleaseHardeningTest {
             assertFalse("bothy-mobile-server must not embed keys via $token", buildText.contains(token))
         }
         assertTrue(buildText.contains("""project(":bothy-mobile-core")"""))
+        assertTrue(buildText.contains("cc.noharry:agent-runtime"))
         assertTrue(buildText.contains("cc.noharry:agent-kit"))
-        assertTrue(buildText.contains("cc.noharry:agent-models"))
-        assertTrue(buildText.contains("cc.noharry:agent-store"))
+        assertTrue(buildText.contains("cc.noharry:agent-app-protocol"))
         assertTrue(buildText.contains("""project(":agent-device-capabilities")"""))
     }
 

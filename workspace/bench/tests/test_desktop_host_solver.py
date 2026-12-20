@@ -64,7 +64,7 @@ def test_desktop_host_solver_runs_patch_exec_and_verifies_tool_outcomes(tmp_path
     assert provenance["workingTreeStatus"] in ("clean", "dirty")
     assert len(provenance["workingTreeSha256"]) == 64
     import hashlib
-    for module in ("api", "runtime", "models"):
+    for module in ("runtime", "kit", "app-protocol"):
         jar = next((binary.parent.parent / "lib").glob(f"agent-{module}-jvm-*.jar"))
         assert provenance["sdkSha256." + jar.name] == hashlib.sha256(jar.read_bytes()).hexdigest()
     public = json.loads(next(tmp_path.glob("*/result.json")).read_text())

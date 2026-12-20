@@ -41,8 +41,7 @@ kotlin {
 
 dependencies {
     val agentRuntimeVersion = providers.gradleProperty("agentRuntimeVersion").get()
-    api("cc.noharry:agent-app-server:$agentRuntimeVersion")
-    implementation("cc.noharry:agent-kit:$agentRuntimeVersion")
+    api("cc.noharry:agent-kit:$agentRuntimeVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     testImplementation("junit:junit:4.13.2")

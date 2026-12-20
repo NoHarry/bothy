@@ -43,10 +43,7 @@ kotlin {
         commonMain.dependencies {
             api("cc.noharry:agent-app-protocol:$agentRuntimeVersion")
             api("cc.noharry:agent-runtime:$agentRuntimeVersion")
-            api("cc.noharry:agent-models:$agentRuntimeVersion")
-            api("cc.noharry:agent-store:$agentRuntimeVersion")
             api("cc.noharry:agent-kit:$agentRuntimeVersion")
-            api("cc.noharry:agent-app-server:$agentRuntimeVersion")
             api(project(":agent-app-cards"))
             api(project(":agent-app-pages"))
             api(project(":agent-app-memory"))
