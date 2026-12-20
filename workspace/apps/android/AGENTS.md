@@ -1,6 +1,6 @@
 # Android Workspace Agent Map
 
-Bothy Gradle workspace on [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime) (`cc.noharry:agent-*` at `agentRuntimeVersion=1.0.0-SNAPSHOT` in `gradle.properties`, Protocol v3, pure-Kotlin `.flog` storage, zero SQLite/`sqlite-jdbc`/v2 shims, resolved via `mavenLocal()`, aligned by `agent-bom`). Override with `-PagentRuntimeDir=<path>` (composite build) or `-PagentRuntimeRepo=<dir>`. Edit/test/commit runtime changes only in the SDK repository.
+Bothy Gradle workspace on [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime) (`cc.noharry:agent-*` at `agentRuntimeVersion=1.0.0` in `gradle.properties`, Protocol v3, pure-Kotlin `.flog` storage, zero SQLite/`sqlite-jdbc`/v2 shims, resolved from Maven Central, aligned by `agent-bom` across `agent-runtime`, `agent-kit`, and `agent-app-protocol`). Override with `-PagentRuntimeDir=<path>` (composite build), `-PagentRuntimeRepo=<dir>`, or `-PagentRuntimeVersion=1.0.0-SNAPSHOT` (`mavenLocal()`). Edit/test/commit runtime changes only in the SDK repository.
 
 ## Modules
 

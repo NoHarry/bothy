@@ -101,7 +101,7 @@ function readBuildMeta() {
     version: meta.version || pkg.version || '0.1.0',
     builtAt: meta.builtAt || 'unknown',
     gitCommit: meta.gitCommit || 'unknown',
-    agentRuntimeVersion: meta.agentRuntimeVersion || '1.0.0-SNAPSHOT',
+    agentRuntimeVersion: meta.agentRuntimeVersion || '1.0.0',
     workingTreeStatus: meta.workingTreeStatus || 'unknown',
   };
 }

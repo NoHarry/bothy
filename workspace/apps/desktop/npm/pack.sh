@@ -42,7 +42,7 @@ TREE_STATUS="clean"
 if [[ -n "$(git -C "$REPO_DIR" status --porcelain 2>/dev/null || true)" ]]; then
   TREE_STATUS="dirty"
 fi
-SDK_VERSION="$(grep -m1 '^agentRuntimeVersion=' "$DESKTOP_DIR/gradle.properties" | cut -d= -f2- | tr -d '\r' || echo '1.0.0-SNAPSHOT')"
+SDK_VERSION="$(grep -m1 '^agentRuntimeVersion=' "$DESKTOP_DIR/gradle.properties" | cut -d= -f2- | tr -d '\r' || echo '1.0.0')"
 
 STAGE="$(mktemp -d /tmp/bothy-npm-pack.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT

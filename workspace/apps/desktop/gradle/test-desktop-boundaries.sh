@@ -8,7 +8,7 @@ cat >"$scratch/negative.init.gradle" <<'GRADLE'
 gradle.projectsEvaluated {
     def tui = gradle.rootProject.project(':bothy-tui')
     def probe = tui.configurations.create('testForbiddenRuntime')
-    tui.dependencies.add(probe.name, 'cc.noharry:agent-runtime:1.0.0-SNAPSHOT')
+    tui.dependencies.add(probe.name, 'cc.noharry:agent-runtime:1.0.0')
     tui.dependencies.add(probe.name, tui.project(':bothy-desktop-tools'))
 }
 GRADLE

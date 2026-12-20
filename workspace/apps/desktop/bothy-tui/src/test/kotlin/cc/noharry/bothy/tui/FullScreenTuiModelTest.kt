@@ -63,7 +63,7 @@ class FullScreenTuiModelTest {
             approvalMode = ApprovalMode.ASK,
             hasApiKey = ready,
         )
-        val ws = WorkspaceStatusResult("/tmp/demo", "default", "/tmp/store", "1.0.0-SNAPSHOT")
+        val ws = WorkspaceStatusResult("/tmp/demo", "default", "/tmp/store", "1.0.0")
         m.applySnapshot(TuiHostSnapshot(init, cfg, ws), sessionId = "abcd1234-5678", policy = ApprovalMode.ASK)
         return m
     }

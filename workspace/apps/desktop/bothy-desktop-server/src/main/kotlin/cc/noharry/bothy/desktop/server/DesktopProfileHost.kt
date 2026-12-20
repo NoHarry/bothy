@@ -480,7 +480,7 @@ class DesktopProfileHost private constructor(
             inherited(config.allowedParentEnvKeys + setOf("TAVILY_API_KEY", "BRAVE_API_KEY"), envLookup)
         }.snapshot()
 
-        fun resolvedRuntimeVersion(): String = loadProvenance().getProperty("agentRuntimeVersion", "1.0.0-SNAPSHOT")
+        fun resolvedRuntimeVersion(): String = loadProvenance().getProperty("agentRuntimeVersion", "1.0.0")
         fun provenance(): Map<String, String> = loadProvenance().let { p -> p.stringPropertyNames().sorted().associateWith { p.getProperty(it) } }
         private fun loadProvenance(): Properties = Properties().apply {
             DesktopProfileHost::class.java.classLoader.getResourceAsStream("bothy-desktop-provenance.properties")?.use(::load)

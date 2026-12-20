@@ -216,7 +216,7 @@ architecture:
         - "cc.noharry.agent.mcp."
         - "cc.noharry.agent.spi."
         - "cc.noharry.agent.vfs."
-    # Bothy's server uses cc.noharry:agent-app-server (Protocol v3 + .flog) and agent-app-protocol at agentRuntimeVersion (1.0.0-SNAPSHOT via mavenLocal()).
+    # Bothy's server uses cc.noharry:agent-kit (Protocol v3 + .flog), agent-runtime, and agent-app-protocol at agentRuntimeVersion (1.0.0 from Maven Central).
     # It adds voice, the on-device model, checks, Playground and settings, and imports nothing from the front ends.
     - name: "bothy_server"
       path: "workspace/apps/android/bothy-server/src/main"

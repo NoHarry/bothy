@@ -5,7 +5,7 @@
 ## 仓库定位与双端拆分
 - **Bothy** 是 [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)（独立 SDK 仓）的开源演示 App（MIT）。通用运行时能力（会话、MCP、工具内核、通用插件协议）留在 SDK 仓；演示 MCP 服务、小博人设、唤醒词与中文文案留在本仓。
 - **车机/平板与多端 KMP/CMP（`workspace/apps/android/`、`workspace/apps/ios/`）**：车机/平板端（`bothy-protocol`、`bothy-server`、`bothy-app`、`bothy-voice`、`bothy-llm`、`bothy-playground`）；共享纯 KMP 客户端状态机与多端 Compose UI（`bothy-client`、`bothy-ui`）和移动核心（`bothy-mobile-core`、`bothy-mobile-server`）；原生 Compose Multiplatform 独立手机版（`bothy-mobile-android`，applicationId `cc.noharry.bothy.mobile`）、薄 iOS 组装框架（`bothy-ios-framework` → `BothyMobileUi.xcframework` + `workspace/apps/ios/BothyKmp`）以及第一方源码插件 `plugins/*` 与 `tools/`。详见 `workspace/apps/android/AGENTS.md`。
-- **跨仓运行时边界**：本仓通过 `cc.noharry:agent-*`（`gradle.properties` 的 `agentRuntimeVersion=1.0.0-SNAPSHOT`，默认 `mavenLocal()`，`agent-bom` 对齐 8 个 KMP 1.0 构件；已退役 `sqlite-jdbc`、`agent-app-models`、`agent-android-use`、`agent-a2a`、`agent-exec-js`）消费 SDK；本地联调传 `-PagentRuntimeDir=<目录>` 或 `-PagentRuntimeRepo=<目录>`。改 SDK 代码只去 SDK 仓修改并提交。
+- **跨仓运行时边界**：本仓通过 `cc.noharry:agent-*`（`gradle.properties` 的 `agentRuntimeVersion=1.0.0`，默认从 Maven Central 解析，`agent-bom` 对齐 3 个 KMP 1.0 库：`agent-runtime`、`agent-kit`、`agent-app-protocol`；已退役 `agent-api`、`agent-models`、`agent-store`、`agent-app-server`、`sqlite-jdbc`、`agent-app-models`、`agent-android-use`、`agent-a2a`、`agent-exec-js`）消费 SDK；本地联调传 `-PagentRuntimeDir=<目录>`、`-PagentRuntimeRepo=<目录>` 或 `-PagentRuntimeVersion=1.0.0-SNAPSHOT`（走 `mavenLocal()`）。改 SDK 代码只去 SDK 仓修改并提交。
 
 ## 必读顺序与关键目录
 顺序：`python scripts/agent_runtime.py next --json` → 本文件 → 绑定 feature 的 `goal-contract.md`（如有）→ 局部 `AGENTS.md` → `CONSTRAINTS.md` / `WORKFLOW.md` / `harness.yaml`。
