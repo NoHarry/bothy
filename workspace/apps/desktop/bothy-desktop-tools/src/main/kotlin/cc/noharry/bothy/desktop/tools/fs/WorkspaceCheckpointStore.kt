@@ -1,31 +1,33 @@
 package cc.noharry.bothy.desktop.tools.fs
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
-import java.sql.Connection
-import java.sql.DriverManager
-import java.sql.PreparedStatement
-import java.sql.Types
 import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * Minimal single-SQLite workspace checkpoint store (`checkpoints.db`, `user_version = 1`).
- * 3 tables (`checkpoints`, `checkpoint_blobs`, `checkpoint_files`) + 1 workspace OS lock (`checkpoints.lock`).
+ * Pure-Kotlin atomic file + content-addressed blob workspace checkpoint store (`checkpoints.json`, `schemaVersion = 1`).
+ * Persists checkpoint metadata atomically alongside deduplicated SHA-256 preimage blobs under `blobs/`, guarded by `checkpoints.lock`.
  */
 internal class WorkspaceCheckpointStore(canonicalWorkspaceRoot: Path, bothyHome: Path = defaultBothyHome()) {
     val workspaceId: String = workspaceDigest(canonicalWorkspaceRoot)
     val stateDir: Path = canonicalOrNormalized(bothyHome).resolve("state").resolve("workspaces").resolve(workspaceId)
-    val dbFile: Path = stateDir.resolve("checkpoints.db")
+    val dbFile: Path = stateDir.resolve("checkpoints.json")
+    val blobsDir: Path = stateDir.resolve("blobs")
     private val lockFile: Path = stateDir.resolve("checkpoints.lock")
     private val lockState: WorkspaceLockState = lockPool.computeIfAbsent(lockFile.toAbsolutePath().normalize()) { WorkspaceLockState(it) }
 
@@ -132,203 +134,355 @@ internal class WorkspaceCheckpointStore(canonicalWorkspaceRoot: Path, bothyHome:
         createdAtMs: Long,
         files: List<CheckpointFileEntry>,
         preimages: Map<String, ByteArray>,
-    ): TurnCheckpoint = withTx { conn ->
-        conn.prepareStatement("INSERT INTO checkpoint_blobs(sha256, data) VALUES (?, ?) ON CONFLICT(sha256) DO NOTHING").use { ps ->
-            for ((shaHex, bytes) in preimages) {
-                val shaBytes = hexToBytes32(shaHex)
-                if (!sha256Bytes(bytes).contentEquals(shaBytes)) throw IOException("Preimage SHA-256 mismatch for $shaHex.")
-                ps.setBytes(1, shaBytes); ps.setBytes(2, bytes); ps.executeUpdate()
-            }
+    ): TurnCheckpoint = withStoreLock(createDir = true) {
+        val profileHex = bytes32ToHex(profile)
+        val catalog = loadCatalogLocked()
+        if (catalog.checkpoints.any { it.profileHex == profileHex && it.turnId == turnId }) {
+            throw IOException("Duplicate checkpoint for turn '$turnId'.")
         }
-        val seq = insertCheckpointRow(conn, profile, threadId, turnId, createdAtMs, STATUS_READY, null)
-        conn.prepareStatement(
-            "INSERT INTO checkpoint_files(seq, path, action, before_sha, after_sha, before_mode, after_mode, attributed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        ).use { ps ->
-            for (f in files) {
-                ps.setLong(1, seq); ps.setString(2, f.path); ps.setString(3, f.action)
-                setOptBlob(ps, 4, f.beforeSha256?.let(::hexToBytes32)); setOptBlob(ps, 5, f.afterSha256?.let(::hexToBytes32))
-                setOptText(ps, 6, f.beforePermissions); setOptText(ps, 7, f.afterPermissions)
-                ps.setInt(8, if (f.attributed) 1 else 0); ps.executeUpdate()
-            }
-        }
-        TurnCheckpoint(turnId, threadId, createdAtMs, files, undone = false, reversible = true, workspaceId = workspaceId, workspaceSeq = seq)
+        val storedFiles = files.map(::toStoredFile).sortedBy { it.path }
+        storedFiles.forEach(::validateFileEntry)
+        writePreimageBlobsLocked(preimages)
+        val seq = catalog.nextSeq
+        val row = StoredCheckpointRow(seq, profileHex, threadId, turnId, createdAtMs, STATUS_READY, null, storedFiles)
+        validateRow(row)
+        saveCatalogLocked(catalog.copy(nextSeq = seq + 1L, checkpoints = catalog.checkpoints + row))
+        toCheckpoint(row, storedFiles.map(::fromStoredFile))
     }
 
-    fun recordBlocked(profile: ByteArray, threadId: String, turnId: String, reason: String) = withTx { conn ->
-        conn.prepareStatement(
-            "INSERT INTO checkpoints(profile, thread_id, turn_id, created_at_ms, status, reason) VALUES (?, ?, ?, ?, ?, ?) " +
-                "ON CONFLICT(profile, turn_id) DO UPDATE SET status = excluded.status, reason = excluded.reason",
-        ).use { ps ->
-            ps.setBytes(1, profile); ps.setString(2, threadId); ps.setString(3, turnId)
-            ps.setLong(4, System.currentTimeMillis()); ps.setString(5, STATUS_BLOCKED); setOptText(ps, 6, reason); ps.executeUpdate()
+    fun recordBlocked(profile: ByteArray, threadId: String, turnId: String, reason: String) = withStoreLock(createDir = true) {
+        val profileHex = bytes32ToHex(profile)
+        val catalog = loadCatalogLocked()
+        val existingIdx = catalog.checkpoints.indexOfFirst { it.profileHex == profileHex && it.turnId == turnId }
+        val updated = if (existingIdx >= 0) {
+            val prev = catalog.checkpoints[existingIdx]
+            val next = prev.copy(status = STATUS_BLOCKED, reason = reason)
+            validateRow(next)
+            catalog.copy(checkpoints = catalog.checkpoints.toMutableList().apply { set(existingIdx, next) })
+        } else {
+            val seq = catalog.nextSeq
+            val row = StoredCheckpointRow(seq, profileHex, threadId, turnId, System.currentTimeMillis(), STATUS_BLOCKED, reason, emptyList())
+            validateRow(row)
+            catalog.copy(nextSeq = seq + 1L, checkpoints = catalog.checkpoints + row)
         }
+        saveCatalogLocked(updated)
     }
 
     fun listCheckpoints(profile: ByteArray, threadId: String? = null, limit: Int = 200): List<TurnCheckpoint> {
         if (!Files.isRegularFile(dbFile)) return emptyList()
         val safeLimit = limit.coerceIn(1, 10_000)
-        return withTx { conn ->
-            val sql = if (threadId == null) {
-                "SELECT seq, thread_id, turn_id, created_at_ms, status, reason FROM checkpoints WHERE profile = ? AND status != 'BLOCKED' ORDER BY seq DESC LIMIT ?"
-            } else {
-                "SELECT seq, thread_id, turn_id, created_at_ms, status, reason FROM checkpoints WHERE profile = ? AND thread_id = ? AND status != 'BLOCKED' ORDER BY seq DESC LIMIT ?"
-            }
-            val headers = buildList {
-                conn.prepareStatement(sql).use { ps ->
-                    ps.setBytes(1, profile)
-                    if (threadId != null) { ps.setString(2, threadId); ps.setInt(3, safeLimit) } else ps.setInt(2, safeLimit)
-                    ps.executeQuery().use { rs -> while (rs.next()) add(readHeader(rs)) }
-                }
-            }
-            headers.map { h -> toCheckpoint(h, loadFiles(conn, h.seq)) }
+        val profileHex = bytes32ToHex(profile)
+        return withStoreLock(createDir = false) {
+            loadCatalogLocked().checkpoints
+                .asSequence()
+                .filter { it.profileHex == profileHex && it.status != STATUS_BLOCKED && (threadId == null || it.threadId == threadId) }
+                .sortedByDescending { it.seq }
+                .take(safeLimit)
+                .map { row -> toCheckpoint(row, row.files.sortedBy { it.path }.map(::fromStoredFile)) }
+                .toList()
         }
     }
 
     fun loadUndoCandidate(profile: ByteArray, threadId: String?, turnId: String?, maxFileBytes: Long, maxTotalBytes: Long): LoadedUndoCandidate? {
         if (!Files.isRegularFile(dbFile)) return null
-        return withTx { conn ->
-            val header = selectUndoHeader(conn, profile, threadId, turnId) ?: return@withTx null
-            findBlockingLaterRow(conn, profile, header.seq)?.let { reason ->
-                return@withTx LoadedUndoCandidate(toCheckpoint(header, emptyList()), STATUS_BLOCKED, reason, emptyMap(), 0L, emptyList())
+        val profileHex = bytes32ToHex(profile)
+        return withStoreLock(createDir = false) {
+            val catalog = loadCatalogLocked()
+            val row = selectUndoRow(catalog.checkpoints, profileHex, threadId, turnId) ?: return@withStoreLock null
+            findBlockingLaterRow(catalog.checkpoints, profileHex, row.seq)?.let { reason ->
+                return@withStoreLock LoadedUndoCandidate(toCheckpoint(row, emptyList()), STATUS_BLOCKED, reason, emptyMap(), 0L, emptyList())
             }
-            if (header.status != STATUS_READY) {
-                return@withTx LoadedUndoCandidate(toCheckpoint(header, emptyList()), header.status, header.reason ?: "checkpoint status is ${header.status}", emptyMap(), 0L, emptyList())
+            if (row.status != STATUS_READY) {
+                return@withStoreLock LoadedUndoCandidate(
+                    toCheckpoint(row, emptyList()),
+                    row.status,
+                    row.reason ?: "checkpoint status is ${row.status}",
+                    emptyMap(),
+                    0L,
+                    emptyList(),
+                )
             }
-            val files = loadFiles(conn, header.seq)
-            val preimages = LinkedHashMap<String, ByteArray>()
-            val conflicts = mutableListOf<String>()
-            var totalBytes = 0L
-            conn.prepareStatement("SELECT length(data), data FROM checkpoint_blobs WHERE sha256 = ?").use { ps ->
-                for (entry in files) {
-                    val sha = entry.beforeSha256 ?: continue
-                    if (sha in preimages) continue
-                    val shaBytes = hexToBytes32(sha)
-                    ps.setBytes(1, shaBytes)
-                    ps.executeQuery().use { rs ->
-                        if (!rs.next()) {
-                            conflicts += "${entry.path} (pre-turn blob missing or corrupted)"
-                        } else {
-                            val size = rs.getLong(1); val data = rs.getBytes(2)
-                            when {
-                                size < 0L || size > maxFileBytes -> conflicts += "${entry.path} (pre-turn blob exceeds size limit)"
-                                totalBytes + size > maxTotalBytes -> conflicts += "${entry.path} (undo memory budget exceeded)"
-                                data == null || data.size.toLong() != size || !sha256Bytes(data).contentEquals(shaBytes) ->
-                                    conflicts += "${entry.path} (pre-turn blob missing or corrupted)"
-                                else -> { totalBytes += size; preimages[sha] = data }
-                            }
-                        }
-                    }
-                }
-            }
-            LoadedUndoCandidate(toCheckpoint(header, files), header.status, header.reason, preimages, totalBytes, conflicts)
+            val files = row.files.sortedBy { it.path }.map(::fromStoredFile)
+            val (preimages, totalBytes, conflicts) = loadVerifiedPreimages(files, maxFileBytes, maxTotalBytes)
+            LoadedUndoCandidate(toCheckpoint(row, files), row.status, row.reason, preimages, totalBytes, conflicts)
         }
     }
 
-    fun transitionStatus(seq: Long, expectedFrom: String, targetTo: String, reason: String? = null): Boolean = withTx { conn ->
-        conn.prepareStatement("UPDATE checkpoints SET status = ?, reason = ? WHERE seq = ? AND status = ?").use { ps ->
-            ps.setString(1, targetTo); setOptText(ps, 2, reason); ps.setLong(3, seq); ps.setString(4, expectedFrom)
-            ps.executeUpdate() == 1
-        }
+    fun transitionStatus(seq: Long, expectedFrom: String, targetTo: String, reason: String? = null): Boolean = withStoreLock(createDir = true) {
+        val catalog = loadCatalogLocked()
+        val idx = catalog.checkpoints.indexOfFirst { it.seq == seq && it.status == expectedFrom }
+        if (idx < 0) return@withStoreLock false
+        val updatedRow = catalog.checkpoints[idx].copy(status = targetTo, reason = reason)
+        validateRow(updatedRow)
+        val rows = catalog.checkpoints.toMutableList().apply { set(idx, updatedRow) }
+        saveCatalogLocked(catalog.copy(checkpoints = rows))
+        true
     }
 
     fun purgeThread(profile: ByteArray, threadId: String) {
         if (!Files.isRegularFile(dbFile)) return
-        withTx { conn ->
-            conn.prepareStatement("DELETE FROM checkpoints WHERE profile = ? AND thread_id = ?").use { ps ->
-                ps.setBytes(1, profile); ps.setString(2, threadId); ps.executeUpdate()
+        val profileHex = bytes32ToHex(profile)
+        withStoreLock(createDir = false) {
+            val catalog = loadCatalogLocked()
+            val remaining = catalog.checkpoints.filterNot { it.profileHex == profileHex && it.threadId == threadId }
+            saveCatalogLocked(catalog.copy(checkpoints = remaining))
+            sweepUnreferencedBlobsLocked(remaining)
+        }
+    }
+
+    internal fun countCheckpoints(status: String? = null): Long = withStoreLock(createDir = false) {
+        if (!Files.isRegularFile(dbFile)) return@withStoreLock 0L
+        loadCatalogLocked().checkpoints.count { status == null || it.status == status }.toLong()
+    }
+
+    internal fun countCheckpointFiles(): Long = withStoreLock(createDir = false) {
+        if (!Files.isRegularFile(dbFile)) return@withStoreLock 0L
+        loadCatalogLocked().checkpoints.sumOf { it.files.size.toLong() }
+    }
+
+    internal fun countBlobs(sha256Hex: String? = null): Long = withStoreLock(createDir = false) {
+        if (!Files.isDirectory(blobsDir)) return@withStoreLock 0L
+        val target = sha256Hex?.lowercase()
+        Files.list(blobsDir).use { stream ->
+            stream.filter { Files.isRegularFile(it) && (target == null || it.fileName.toString().lowercase() == target) }.count()
+        }
+    }
+
+    internal fun checkpointStatusBySeq(seq: Long): String? = withStoreLock(createDir = false) {
+        if (!Files.isRegularFile(dbFile)) return@withStoreLock null
+        loadCatalogLocked().checkpoints.firstOrNull { it.seq == seq }?.status
+    }
+
+    internal fun checkpointStatusByTurn(turnId: String): String? = withStoreLock(createDir = false) {
+        if (!Files.isRegularFile(dbFile)) return@withStoreLock null
+        loadCatalogLocked().checkpoints.firstOrNull { it.turnId == turnId }?.status
+    }
+
+    internal fun schemaVersionOnDisk(): Int = withStoreLock(createDir = false) {
+        if (!Files.isRegularFile(dbFile)) 0 else loadCatalogLocked().schemaVersion
+    }
+
+    internal fun forceStatusForTest(seq: Long, status: String, reason: String? = null) = withStoreLock(createDir = true) {
+        val catalog = loadCatalogLocked()
+        val idx = catalog.checkpoints.indexOfFirst { it.seq == seq }
+        if (idx < 0) throw IOException("No checkpoint with seq=$seq")
+        val updatedRow = catalog.checkpoints[idx].copy(status = status, reason = reason)
+        validateRow(updatedRow)
+        val rows = catalog.checkpoints.toMutableList().apply { set(idx, updatedRow) }
+        saveCatalogLocked(catalog.copy(checkpoints = rows))
+    }
+
+    internal fun blobPath(sha256Hex: String): Path = blobsDir.resolve(bytes32ToHex(hexToBytes32(sha256Hex)))
+
+    private fun loadVerifiedPreimages(
+        files: List<CheckpointFileEntry>,
+        maxFileBytes: Long,
+        maxTotalBytes: Long,
+    ): Triple<Map<String, ByteArray>, Long, List<String>> {
+        val preimages = LinkedHashMap<String, ByteArray>()
+        val conflicts = mutableListOf<String>()
+        var totalBytes = 0L
+        for (entry in files) {
+            val sha = entry.beforeSha256 ?: continue
+            if (sha in preimages) continue
+            val shaBytes = hexToBytes32(sha)
+            val path = blobsDir.resolve(bytes32ToHex(shaBytes))
+            if (!Files.isRegularFile(path)) {
+                conflicts += "${entry.path} (pre-turn blob missing or corrupted)"
+                continue
             }
-            conn.prepareStatement("DELETE FROM checkpoint_blobs WHERE NOT EXISTS (SELECT 1 FROM checkpoint_files f WHERE f.before_sha = checkpoint_blobs.sha256)").use { it.executeUpdate() }
-        }
-    }
-
-    internal fun querySqliteVersion(): String = withTx { conn ->
-        conn.createStatement().use { st -> st.executeQuery("SELECT sqlite_version()").use { rs -> if (rs.next()) rs.getString(1) else "" } }
-    }
-
-    private fun selectUndoHeader(conn: Connection, profile: ByteArray, threadId: String?, turnId: String?): RowHeader? {
-        val where = when {
-            !turnId.isNullOrBlank() && threadId != null -> "profile = ? AND turn_id = ? AND thread_id = ? AND status != 'UNDONE' LIMIT 1"
-            !turnId.isNullOrBlank() -> "profile = ? AND turn_id = ? AND status != 'UNDONE' LIMIT 1"
-            threadId != null -> "profile = ? AND thread_id = ? AND status != 'UNDONE' ORDER BY seq DESC LIMIT 1"
-            else -> "profile = ? AND status != 'UNDONE' ORDER BY seq DESC LIMIT 1"
-        }
-        return conn.prepareStatement("SELECT seq, thread_id, turn_id, created_at_ms, status, reason FROM checkpoints WHERE $where").use { ps ->
-            ps.setBytes(1, profile)
+            val size = runCatching { Files.size(path) }.getOrDefault(-1L)
             when {
-                !turnId.isNullOrBlank() && threadId != null -> { ps.setString(2, turnId); ps.setString(3, threadId) }
-                !turnId.isNullOrBlank() -> ps.setString(2, turnId)
-                threadId != null -> ps.setString(2, threadId)
-            }
-            ps.executeQuery().use { rs -> if (rs.next()) readHeader(rs) else null }
-        }
-    }
-
-    private fun findBlockingLaterRow(conn: Connection, profile: ByteArray, seq: Long): String? =
-        conn.prepareStatement("SELECT status, reason FROM checkpoints WHERE profile = ? AND seq > ? AND status IN ('BLOCKED', 'UNDOING') ORDER BY seq DESC LIMIT 1").use { ps ->
-            ps.setBytes(1, profile); ps.setLong(2, seq)
-            ps.executeQuery().use { rs -> if (rs.next()) rs.getString(2) ?: "later checkpoint has status ${rs.getString(1)}" else null }
-        }
-
-    private fun insertCheckpointRow(conn: Connection, profile: ByteArray, threadId: String, turnId: String, createdAtMs: Long, status: String, reason: String?): Long {
-        conn.prepareStatement("INSERT INTO checkpoints(profile, thread_id, turn_id, created_at_ms, status, reason) VALUES (?, ?, ?, ?, ?, ?)").use { ps ->
-            ps.setBytes(1, profile); ps.setString(2, threadId); ps.setString(3, turnId); ps.setLong(4, createdAtMs); ps.setString(5, status); setOptText(ps, 6, reason); ps.executeUpdate()
-        }
-        return conn.createStatement().use { st -> st.executeQuery("SELECT last_insert_rowid()").use { rs -> if (rs.next()) rs.getLong(1) else throw IOException("No checkpoint seq.") } }
-    }
-
-    private fun loadFiles(conn: Connection, seq: Long): List<CheckpointFileEntry> = buildList {
-        conn.prepareStatement("SELECT path, action, before_sha, after_sha, before_mode, after_mode, attributed FROM checkpoint_files WHERE seq = ? ORDER BY path ASC").use { ps ->
-            ps.setLong(1, seq)
-            ps.executeQuery().use { rs ->
-                while (rs.next()) {
-                    add(CheckpointFileEntry(rs.getString(1), rs.getString(2), rs.getBytes(3)?.let(::bytes32ToHex), rs.getBytes(4)?.let(::bytes32ToHex), rs.getString(5), rs.getString(6), rs.getInt(7) == 1))
+                size < 0L || size > maxFileBytes -> conflicts += "${entry.path} (pre-turn blob exceeds size limit)"
+                totalBytes + size > maxTotalBytes -> conflicts += "${entry.path} (undo memory budget exceeded)"
+                else -> {
+                    val data = runCatching { Files.readAllBytes(path) }.getOrNull()
+                    if (data == null || data.size.toLong() != size || !sha256Bytes(data).contentEquals(shaBytes)) {
+                        conflicts += "${entry.path} (pre-turn blob missing or corrupted)"
+                    } else {
+                        totalBytes += size
+                        preimages[sha] = data
+                    }
                 }
             }
         }
+        return Triple(preimages, totalBytes, conflicts)
     }
 
-    private fun readHeader(rs: java.sql.ResultSet) = RowHeader(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getString(6))
-    private fun toCheckpoint(h: RowHeader, files: List<CheckpointFileEntry>) =
-        TurnCheckpoint(h.turnId, h.threadId, h.createdAtMs, files, undone = h.status == STATUS_UNDONE, reversible = h.status == STATUS_READY, unreversibleReason = h.reason, workspaceId = workspaceId, workspaceSeq = h.seq)
+    private fun writePreimageBlobsLocked(preimages: Map<String, ByteArray>) {
+        if (preimages.isEmpty()) return
+        ensureDirPrivate(blobsDir)
+        for ((shaHex, bytes) in preimages) {
+            val shaBytes = hexToBytes32(shaHex)
+            if (!sha256Bytes(bytes).contentEquals(shaBytes)) throw IOException("Preimage SHA-256 mismatch for $shaHex.")
+            val target = blobsDir.resolve(bytes32ToHex(shaBytes))
+            if (!Files.exists(target)) writeAtomicPrivateFile(target, bytes)
+        }
+    }
 
-    private fun <T> withTx(block: (Connection) -> T): T {
+    private fun sweepUnreferencedBlobsLocked(remaining: List<StoredCheckpointRow>) {
+        if (!Files.isDirectory(blobsDir)) return
+        val live = buildSet {
+            for (row in remaining) {
+                for (f in row.files) f.beforeSha?.lowercase()?.let(::add)
+            }
+        }
+        Files.list(blobsDir).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.forEach { file ->
+                if (file.fileName.toString().lowercase() !in live) runCatching { Files.deleteIfExists(file) }
+            }
+        }
+    }
+
+    private fun selectUndoRow(rows: List<StoredCheckpointRow>, profileHex: String, threadId: String?, turnId: String?): StoredCheckpointRow? = when {
+        !turnId.isNullOrBlank() && threadId != null -> rows.firstOrNull { it.profileHex == profileHex && it.turnId == turnId && it.threadId == threadId && it.status != STATUS_UNDONE }
+        !turnId.isNullOrBlank() -> rows.firstOrNull { it.profileHex == profileHex && it.turnId == turnId && it.status != STATUS_UNDONE }
+        threadId != null -> rows.filter { it.profileHex == profileHex && it.threadId == threadId && it.status != STATUS_UNDONE }.maxByOrNull { it.seq }
+        else -> rows.filter { it.profileHex == profileHex && it.status != STATUS_UNDONE }.maxByOrNull { it.seq }
+    }
+
+    private fun findBlockingLaterRow(rows: List<StoredCheckpointRow>, profileHex: String, seq: Long): String? =
+        rows.filter { it.profileHex == profileHex && it.seq > seq && (it.status == STATUS_BLOCKED || it.status == STATUS_UNDOING) }
+            .maxByOrNull { it.seq }
+            ?.let { it.reason ?: "later checkpoint has status ${it.status}" }
+
+    private fun <T> withStoreLock(createDir: Boolean, block: () -> T): T = lockState.mutex.withLock {
+        val hadOsLock = lockState.hasOsLock()
+        val needsOsLock = !hadOsLock && (createDir || Files.isDirectory(stateDir))
+        if (createDir) ensureStateDir()
+        if (needsOsLock) lockState.acquireOsLockLocked()
+        try { block() } finally {
+            if (needsOsLock && lockState.activeHolds.isEmpty() && lockState.activeWriterHolds.isEmpty()) lockState.releaseOsLockLocked()
+        }
+    }
+
+    private fun loadCatalogLocked(): CheckpointCatalog {
+        if (!Files.isRegularFile(dbFile)) return CheckpointCatalog()
+        val raw = Files.readString(dbFile, StandardCharsets.UTF_8)
+        val catalog = checkpointJson.decodeFromString(CheckpointCatalog.serializer(), raw)
+        if (catalog.schemaVersion != SCHEMA_VERSION) {
+            throw IOException("Unsupported checkpoints.json schema version ${catalog.schemaVersion} (expected $SCHEMA_VERSION).")
+        }
+        return catalog
+    }
+
+    private fun saveCatalogLocked(catalog: CheckpointCatalog) {
         ensureStateDir()
-        DriverManager.getConnection("jdbc:sqlite:${dbFile.toAbsolutePath().normalize()}").use { conn ->
-            conn.createStatement().use { st ->
-                st.execute("PRAGMA journal_mode = WAL"); st.execute("PRAGMA synchronous = FULL"); st.execute("PRAGMA foreign_keys = ON")
-                st.execute("PRAGMA busy_timeout = 5000"); st.execute("PRAGMA secure_delete = ON"); st.execute("BEGIN IMMEDIATE")
+        val bytes = checkpointJson.encodeToString(CheckpointCatalog.serializer(), catalog).toByteArray(StandardCharsets.UTF_8)
+        writeAtomicPrivateFile(dbFile, bytes)
+    }
+
+    private fun writeAtomicPrivateFile(target: Path, bytes: ByteArray) {
+        val tmp = target.parent.resolve(".${target.fileName}.${System.nanoTime()}.tmp")
+        try {
+            FileChannel.open(tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { ch ->
+                val buf = ByteBuffer.wrap(bytes)
+                while (buf.hasRemaining()) ch.write(buf)
+                ch.force(true)
             }
+            runCatching { Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------")) }
             try {
-                ensureSchema(conn)
-                return block(conn).also { conn.createStatement().use { it.execute("COMMIT") } }
-            } catch (err: Throwable) {
-                runCatching { conn.createStatement().use { it.execute("ROLLBACK") } }
-                throw err
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
             }
+        } catch (err: Throwable) {
+            runCatching { Files.deleteIfExists(tmp) }
+            throw err
         }
     }
 
-    private fun ensureSchema(conn: Connection) {
-        conn.createStatement().use { st ->
-            val uv = st.executeQuery("PRAGMA user_version").use { rs -> if (rs.next()) rs.getInt(1) else 0 }
-            if (uv == SCHEMA_VERSION) return
-            if (uv != 0) throw IOException("Unsupported checkpoints.db schema version $uv (expected $SCHEMA_VERSION).")
-            st.execute(DDL_CHECKPOINTS); st.execute(DDL_CHECKPOINTS_IDX); st.execute(DDL_BLOBS); st.execute(DDL_FILES); st.execute(DDL_FILES_BLOB_IDX)
-            st.execute("PRAGMA user_version = $SCHEMA_VERSION")
+    private fun validateRow(row: StoredCheckpointRow) {
+        hexToBytes32(row.profileHex)
+        if (row.threadId.isEmpty() || row.turnId.isEmpty()) throw IOException("Checkpoint threadId and turnId must be non-empty.")
+        if (row.status !in VALID_STATUSES) throw IOException("Invalid checkpoint status '${row.status}'.")
+        row.files.forEach(::validateFileEntry)
+    }
+
+    private fun validateFileEntry(f: StoredCheckpointFile) {
+        if (f.path.isEmpty()) throw IOException("Checkpoint file path must be non-empty.")
+        f.beforeSha?.let(::hexToBytes32)
+        f.afterSha?.let(::hexToBytes32)
+        val ok = when (f.action) {
+            "added" -> f.beforeSha == null && f.beforeMode == null && f.afterSha != null
+            "modified" -> f.beforeSha != null && f.afterSha != null
+            "deleted" -> f.beforeSha != null && f.afterSha == null && f.afterMode == null
+            else -> false
+        }
+        if (!ok) throw IOException("Invalid checkpoint file entry for '${f.path}' with action '${f.action}'.")
+    }
+
+    private fun toStoredFile(f: CheckpointFileEntry) = StoredCheckpointFile(
+        path = f.path,
+        action = f.action,
+        beforeSha = f.beforeSha256?.lowercase(),
+        afterSha = f.afterSha256?.lowercase(),
+        beforeMode = f.beforePermissions,
+        afterMode = f.afterPermissions,
+        attributed = f.attributed,
+    )
+
+    private fun fromStoredFile(f: StoredCheckpointFile) = CheckpointFileEntry(
+        path = f.path,
+        action = f.action,
+        beforeSha256 = f.beforeSha,
+        afterSha256 = f.afterSha,
+        beforePermissions = f.beforeMode,
+        afterPermissions = f.afterMode,
+        attributed = f.attributed,
+    )
+
+    private fun toCheckpoint(row: StoredCheckpointRow, files: List<CheckpointFileEntry>) = TurnCheckpoint(
+        turnId = row.turnId,
+        threadId = row.threadId,
+        createdAtEpochMillis = row.createdAtMs,
+        files = files,
+        undone = row.status == STATUS_UNDONE,
+        reversible = row.status == STATUS_READY,
+        unreversibleReason = row.reason,
+        workspaceId = workspaceId,
+        workspaceSeq = row.seq,
+    )
+
+    private fun ensureStateDir() = ensureDirPrivate(stateDir)
+
+    private fun ensureDirPrivate(dir: Path) {
+        if (!Files.isDirectory(dir)) {
+            Files.createDirectories(dir)
+            runCatching { Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------")) }
         }
     }
 
-    private fun ensureStateDir() {
-        if (!Files.isDirectory(stateDir)) {
-            Files.createDirectories(stateDir)
-            runCatching { Files.setPosixFilePermissions(stateDir, PosixFilePermissions.fromString("rwx------")) }
-        }
-    }
+    @Serializable
+    internal data class CheckpointCatalog(
+        val schemaVersion: Int = SCHEMA_VERSION,
+        val nextSeq: Long = 1L,
+        val checkpoints: List<StoredCheckpointRow> = emptyList(),
+    )
 
-    private fun setOptBlob(ps: PreparedStatement, index: Int, value: ByteArray?) = if (value == null) ps.setNull(index, Types.BLOB) else ps.setBytes(index, value)
-    private fun setOptText(ps: PreparedStatement, index: Int, value: String?) = if (value == null) ps.setNull(index, Types.VARCHAR) else ps.setString(index, value)
+    @Serializable
+    internal data class StoredCheckpointRow(
+        val seq: Long,
+        val profileHex: String,
+        val threadId: String,
+        val turnId: String,
+        val createdAtMs: Long,
+        val status: String,
+        val reason: String? = null,
+        val files: List<StoredCheckpointFile> = emptyList(),
+    )
 
-    private data class RowHeader(val seq: Long, val threadId: String, val turnId: String, val createdAtMs: Long, val status: String, val reason: String?)
+    @Serializable
+    internal data class StoredCheckpointFile(
+        val path: String,
+        val action: String,
+        val beforeSha: String? = null,
+        val afterSha: String? = null,
+        val beforeMode: String? = null,
+        val afterMode: String? = null,
+        val attributed: Boolean,
+    )
+
     internal class ActiveTurnConflictException(message: String) : IOException(message)
 
     internal class WorkspaceLockState(private val lockFile: Path) {
@@ -337,6 +491,8 @@ internal class WorkspaceCheckpointStore(canonicalWorkspaceRoot: Path, bothyHome:
         val activeWriterHolds = LinkedHashSet<AutoCloseable>()
         private var channel: FileChannel? = null
         private var fileLock: FileLock? = null
+
+        fun hasOsLock(): Boolean = fileLock != null
 
         fun acquireOsLockLocked(nonBlocking: Boolean = false) {
             if (fileLock != null) return
@@ -362,38 +518,9 @@ internal class WorkspaceCheckpointStore(canonicalWorkspaceRoot: Path, bothyHome:
         const val STATUS_UNDOING = "UNDOING"
         const val STATUS_UNDONE = "UNDONE"
         const val STATUS_BLOCKED = "BLOCKED"
+        private val VALID_STATUSES = setOf(STATUS_READY, STATUS_UNDOING, STATUS_UNDONE, STATUS_BLOCKED)
+        private val checkpointJson = Json { ignoreUnknownKeys = false; encodeDefaults = true }
         private val lockPool = ConcurrentHashMap<Path, WorkspaceLockState>()
-
-        private val DDL_CHECKPOINTS = """
-            CREATE TABLE IF NOT EXISTS checkpoints(
-                seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                profile BLOB NOT NULL CHECK(length(profile) = 32),
-                thread_id TEXT NOT NULL CHECK(length(thread_id) > 0),
-                turn_id TEXT NOT NULL CHECK(length(turn_id) > 0),
-                created_at_ms INTEGER NOT NULL,
-                status TEXT NOT NULL CHECK(status IN ('READY', 'UNDOING', 'UNDONE', 'BLOCKED')),
-                reason TEXT,
-                UNIQUE(profile, turn_id)
-            ) STRICT
-        """.trimIndent()
-        private const val DDL_CHECKPOINTS_IDX = "CREATE INDEX IF NOT EXISTS cp_profile_thread ON checkpoints(profile, thread_id, seq DESC)"
-        private val DDL_BLOBS = "CREATE TABLE IF NOT EXISTS checkpoint_blobs(sha256 BLOB PRIMARY KEY CHECK(length(sha256) = 32), data BLOB NOT NULL) STRICT, WITHOUT ROWID"
-        private val DDL_FILES = """
-            CREATE TABLE IF NOT EXISTS checkpoint_files(
-                seq INTEGER NOT NULL REFERENCES checkpoints(seq) ON DELETE CASCADE,
-                path TEXT NOT NULL CHECK(length(path) > 0),
-                action TEXT NOT NULL CHECK(action IN ('added', 'modified', 'deleted')),
-                before_sha BLOB REFERENCES checkpoint_blobs(sha256),
-                after_sha BLOB CHECK(after_sha IS NULL OR length(after_sha) = 32),
-                before_mode TEXT, after_mode TEXT,
-                attributed INTEGER NOT NULL CHECK(attributed IN (0, 1)),
-                PRIMARY KEY(seq, path),
-                CHECK((action = 'added' AND before_sha IS NULL AND before_mode IS NULL AND after_sha IS NOT NULL)
-                   OR (action = 'modified' AND before_sha IS NOT NULL AND after_sha IS NOT NULL)
-                   OR (action = 'deleted' AND before_sha IS NOT NULL AND after_sha IS NULL AND after_mode IS NULL))
-            ) STRICT, WITHOUT ROWID
-        """.trimIndent()
-        private const val DDL_FILES_BLOB_IDX = "CREATE INDEX IF NOT EXISTS cp_file_blobs ON checkpoint_files(before_sha)"
 
         fun defaultBothyHome(envLookup: (String) -> String? = System::getenv): Path =
             envLookup("BOTHY_HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: Path.of(System.getProperty("user.home", "."), ".bothy")

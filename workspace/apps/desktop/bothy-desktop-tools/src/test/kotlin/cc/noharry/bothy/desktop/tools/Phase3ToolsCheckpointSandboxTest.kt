@@ -238,8 +238,8 @@ class Phase3ToolsCheckpointSandboxTest {
         val base = checkpoints.beginTurn("th-ro", "t-ro")
         val cp = checkpoints.commitTurn(base)
         assertEquals("Read-only turn over capped workspace must create zero checkpoint", null, cp)
-        assertFalse("Read-only turn must not create checkpoints.db", Files.exists(checkpoints.store.dbFile))
-        assertFalse("Single-SQLite checkpoints must never create external blobs dir", Files.exists(cpRoot.resolve("blobs")))
+        assertFalse("Read-only turn must not create checkpoints.json", Files.exists(checkpoints.store.dbFile))
+        assertFalse("Checkpoints must never create external blobs dir under checkpointRoot", Files.exists(cpRoot.resolve("blobs")))
         assertTrue(Files.exists(root.resolve("f3.txt")))
         assertTrue(Files.exists(root.resolve("big.txt")))
 
@@ -286,28 +286,28 @@ class Phase3ToolsCheckpointSandboxTest {
         val bAddOnly = gcMgr.beginTurn("th-add-only", "t-add-only")
         writeManaged(gcMgr, bAddOnly, gcWs, "brand-new.txt", "added-postimage-not-stored")
         assertNotNull(gcMgr.commitTurn(bAddOnly))
-        assertEquals("Added-only turn must store zero blobs in checkpoint_blobs", 0L, queryLongSql(gcMgr.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals("Added-only turn must store zero preimage blobs", 0L, gcMgr.store.countBlobs())
         Files.deleteIfExists(gcWs.resolve("brand-new.txt"))
         gcMgr.purgeThreadCheckpoints("th-add-only")
 
-        // Two threads modifying files with the SAME preimage share ONE deduplicated blob in SQLite
+        // Two threads modifying files with the SAME preimage share ONE deduplicated CAS blob
         val bClean1 = gcMgr.beginTurn("th-purge", "t-purge-1")
         writeManaged(gcMgr, bClean1, gcWs, "f1.txt", "changed-cleanly-1")
         assertNotNull(gcMgr.commitTurn(bClean1))
-        assertEquals("Modified turn must persist exactly 1 preimage blob (no postimage)", 1L, queryLongSql(gcMgr.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals("Modified turn must persist exactly 1 preimage blob (no postimage)", 1L, gcMgr.store.countBlobs())
         val bClean2 = gcMgr.beginTurn("th-keep-shared", "t-keep-shared-1")
         writeManaged(gcMgr, bClean2, gcWs, "f2.txt", "changed-cleanly-2")
         assertNotNull(gcMgr.commitTurn(bClean2))
-        assertEquals("Identical preimage across two turns must deduplicate to 1 SQLite blob", 1L, queryLongSql(gcMgr.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals("Identical preimage across two turns must deduplicate to 1 CAS blob", 1L, gcMgr.store.countBlobs())
 
         // Purging th-purge retains the shared preimage for th-keep-shared; purging th-keep-shared GCs it to 0!
         gcMgr.purgeThreadCheckpoints("th-purge")
         assertTrue(gcMgr.listCheckpoints("th-purge").isEmpty())
-        assertEquals("Shared preimage must be retained while th-keep-shared still references it", 1L, queryLongSql(gcMgr.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals("Shared preimage must be retained while th-keep-shared still references it", 1L, gcMgr.store.countBlobs())
         assertTrue("Surviving thread must still undo cleanly using retained shared preimage", gcMgr.undoTurn("th-keep-shared").ok)
         assertEquals(sharedPreimage, Files.readString(gcWs.resolve("f2.txt")))
         gcMgr.purgeThreadCheckpoints("th-keep-shared")
-        assertEquals("Once last referencing turn is purged, SQLite blob GC must remove unreferenced preimage", 0L, queryLongSql(gcMgr.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals("Once last referencing turn is purged, blob GC must remove unreferenced preimage", 0L, gcMgr.store.countBlobs())
 
         // P0 #3: Storage directory located INSIDE workspace must NEVER be captured or undone by checkpoints
         val inWsStorage = Files.createDirectories(root.resolve("custom-state"))
@@ -417,9 +417,9 @@ class Phase3ToolsCheckpointSandboxTest {
         writeManaged(cpMgr, b2, root, "d.txt", "del-after")
         val cpDel = checkNotNull(cpMgr.commitTurn(b2))
         val delBeforeSha = checkNotNull(cpDel.files.single().beforeSha256)
-        runSql(cpMgr.store.dbFile, "UPDATE checkpoint_blobs SET data = X'DEADBEEF' WHERE hex(sha256) = '${delBeforeSha.uppercase()}'")
+        Files.write(cpMgr.store.blobPath(delBeforeSha), byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte()))
         val tamperedUndo = cpMgr.undoTurn("th-del")
-        assertFalse("Tampered SQLite preimage bytes must fail undo closed", tamperedUndo.ok)
+        assertFalse("Tampered preimage blob bytes must fail undo closed", tamperedUndo.ok)
         assertTrue("Tampered digest refusal must report conflict", tamperedUndo.conflicts.any { it.contains("corrupted", ignoreCase = true) })
         cpMgr.purgeThreadCheckpoints("th-del")
         assertEquals(0, cpMgr.listCheckpoints("th-del").size)
@@ -429,25 +429,20 @@ class Phase3ToolsCheckpointSandboxTest {
 
     @Test
     fun round5SqliteVersionAtomicPurgeAndSingleSnapshotPaging(): Unit = runBlocking {
-        // #5 & #9: Verify bundled SQLite engine version (>= 3.53.4 with WAL-reset fix) & schema v1!
+        // #5 & #9: Verify pure-Kotlin checkpoint schema v1, zero sqlite-jdbc on classpath, and atomic purge!
+        assertTrue("sqlite-jdbc must not be present on desktop tools classpath", runCatching { Class.forName("org.sqlite.JDBC") }.isFailure)
         val purgeWs = temp.newFolder("r5-purge-ws").toPath()
         val purgeGuard = WorkspacePathGuard(purgeWs)
         val purgeCpRoot = temp.newFolder("r5-purge-cp").toPath()
         val purgeMgr = WorkspaceCheckpointManager(purgeGuard, purgeCpRoot)
-        val sqliteVer = purgeMgr.store.querySqliteVersion()
-        val verParts = sqliteVer.split('.').mapNotNull { it.toIntOrNull() }
-        assertTrue(
-            "Expected SQLite >= 3.53.4 with WAL-reset fix, got '$sqliteVer'",
-            verParts.size >= 3 && (verParts[0] > 3 || (verParts[0] == 3 && (verParts[1] > 53 || (verParts[1] == 53 && verParts[2] >= 4)))),
-        )
-        assertEquals(1L, queryLongSql(purgeMgr.store.dbFile, "PRAGMA user_version"))
         val bp = purgeMgr.beginTurn("th-p", "t-p")
         writeManaged(purgeMgr, bp, purgeWs, "p.txt", "secret-data")
         assertNotNull(purgeMgr.commitTurn(bp))
+        assertEquals(1, purgeMgr.store.schemaVersionOnDisk())
         purgeMgr.purgeThreadCheckpoints("th-p")
-        assertEquals(0L, queryLongSql(purgeMgr.store.dbFile, "SELECT COUNT(*) FROM checkpoints"))
-        assertEquals(0L, queryLongSql(purgeMgr.store.dbFile, "SELECT COUNT(*) FROM checkpoint_files"))
-        assertEquals(0L, queryLongSql(purgeMgr.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals(0L, purgeMgr.store.countCheckpoints())
+        assertEquals(0L, purgeMgr.store.countCheckpointFiles())
+        assertEquals(0L, purgeMgr.store.countBlobs())
 
         // #8: Multi-chunk sequential read hashes ONCE via single snapshot, detects mid-paging drift, and >4MiB skips hashing
         val readWs = temp.newFolder("r5-read-ws").toPath()
@@ -673,12 +668,9 @@ class Phase3ToolsCheckpointSandboxTest {
         val oversizedUndo = tinyLimitCp.undoTurn("th-live")
         assertFalse("Preimage exceeding maxFileBytes must be boundedly refused on undo", oversizedUndo.ok)
         assertTrue(oversizedUndo.conflicts.any { it.contains("size limit", ignoreCase = true) })
-        // Purging unrelated th-12 keeps th-live's preimage blob intact in SQLite!
+        // Purging unrelated th-12 keeps th-live's preimage blob intact!
         cp12.purgeThreadCheckpoints("th-12")
-        assertEquals(
-            1L,
-            queryLongSql(cp12.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs WHERE hex(sha256) = '${liveBeforeSha.uppercase()}'"),
-        )
+        assertEquals(1L, cp12.store.countBlobs(liveBeforeSha))
 
         // Round 8 #11: Multi-file delete patch produces bounded diffPreview without allocating unbounded diff StringBuilder!
         assertRound8MultiFileDeleteDiffBounded()
@@ -897,9 +889,9 @@ class Phase3ToolsCheckpointSandboxTest {
         writeManaged(cp12Fail, bF1, ws12Fail, "a.txt", "v1")
         assertNotNull(cp12Fail.commitTurn(bF1))
         cp12Fail.recordCommitFailureBarrier("th-r12-fail", "t-f2", "disk-blocked")
-        assertFalse("Implicit undo must remain blocked by durable SQLite BLOCKED row", cp12Fail.undoTurn("th-r12-fail").ok)
+        assertFalse("Implicit undo must remain blocked by durable BLOCKED row", cp12Fail.undoTurn("th-r12-fail").ok)
         cp12Fail.purgeThreadCheckpoints("th-r12-fail")
-        assertEquals(0L, queryLongSql(cp12Fail.store.dbFile, "SELECT COUNT(*) FROM checkpoints"))
+        assertEquals(0L, cp12Fail.store.countCheckpoints())
 
         // Round 13 #7: Failed pre-exec NUL command fails validation cleanly
         val ws13Nul = temp.newFolder("r13-nul-ws").toPath()
@@ -920,7 +912,7 @@ class Phase3ToolsCheckpointSandboxTest {
             mgr13Nul.close()
         }
 
-        // Round 13 #9: Atomic SQLite purge cascades checkpoint_files and sweeps unreferenced checkpoint_blobs in ONE tx!
+        // Round 13 #9: Atomic purge cascades checkpoint files and sweeps unreferenced preimage blobs!
         val ws13Orphan = temp.newFolder("r13-orphan-ws").toPath()
         val cpRoot13Orphan = temp.newFolder("r13-orphan-cp").toPath()
         val guard13Orphan = WorkspacePathGuard(ws13Orphan)
@@ -929,12 +921,12 @@ class Phase3ToolsCheckpointSandboxTest {
         val bOrph = cp13Orphan.beginTurn("th-r13-orphan", "t-orph-1")
         writeManaged(cp13Orphan, bOrph, ws13Orphan, "secret.txt", "private-after")
         assertNotNull(cp13Orphan.commitTurn(bOrph))
-        assertEquals(1L, queryLongSql(cp13Orphan.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs"))
-        assertEquals(1L, queryLongSql(cp13Orphan.store.dbFile, "SELECT COUNT(*) FROM checkpoint_files"))
+        assertEquals(1L, cp13Orphan.store.countBlobs())
+        assertEquals(1L, cp13Orphan.store.countCheckpointFiles())
         cp13Orphan.purgeThreadCheckpoints("th-r13-orphan")
-        assertEquals(0L, queryLongSql(cp13Orphan.store.dbFile, "SELECT COUNT(*) FROM checkpoints"))
-        assertEquals(0L, queryLongSql(cp13Orphan.store.dbFile, "SELECT COUNT(*) FROM checkpoint_files"))
-        assertEquals(0L, queryLongSql(cp13Orphan.store.dbFile, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals(0L, cp13Orphan.store.countCheckpoints())
+        assertEquals(0L, cp13Orphan.store.countCheckpointFiles())
+        assertEquals(0L, cp13Orphan.store.countBlobs())
 
         // Round 13 #10: Failure barrier recorded via symlinked checkpoint storage MUST block undo when reopened via real path!
         val ws13Sym = temp.newFolder("r13-sym-ws").toPath()
@@ -952,27 +944,6 @@ class Phase3ToolsCheckpointSandboxTest {
         val cp13Real = WorkspaceCheckpointManager(guard13Sym, realCp13)
         assertFalse("Reopening checkpoint root via real path MUST see BLOCKED barrier recorded via symlinked path", cp13Real.undoTurn("th-r13-sym").ok)
         cp13Real.purgeThreadCheckpoints("th-r13-sym")
-    }
-
-    private fun runSql(dbFile: java.nio.file.Path, sql: String) {
-        java.sql.DriverManager.getConnection("jdbc:sqlite:${dbFile.toAbsolutePath().normalize()}").use { conn ->
-            conn.createStatement().use { st ->
-                for (stmt in sql.split(';').map { it.trim() }.filter { it.isNotEmpty() }) {
-                    st.execute(stmt)
-                }
-            }
-        }
-    }
-
-    private fun queryLongSql(dbFile: java.nio.file.Path, sql: String): Long {
-        java.sql.DriverManager.getConnection("jdbc:sqlite:${dbFile.toAbsolutePath().normalize()}").use { conn ->
-            conn.createStatement().use { st ->
-                st.executeQuery(sql).use { rs ->
-                    assertTrue("Expected row for query: $sql", rs.next())
-                    return rs.getLong(1)
-                }
-            }
-        }
     }
 
     private fun writeManaged(

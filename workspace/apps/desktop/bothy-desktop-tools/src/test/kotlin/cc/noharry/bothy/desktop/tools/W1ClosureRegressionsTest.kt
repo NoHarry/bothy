@@ -21,11 +21,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
-import java.sql.DriverManager
 import java.util.HexFormat
 
 /**
- * Plan A Wave 1 checkpoint & guard regression suite verifying the 3-table SQLite schema,
+ * Plan A Wave 1 checkpoint & guard regression suite verifying the pure-Kotlin checkpoint catalog + CAS blob store,
  * crash-safe UNDOING/BLOCKED barriers, conflict checks, unattributed confirmation token pinning,
  * guarded undo rollback, headless zero-scan, and filesystem-semantic symlink containment.
  */
@@ -37,34 +36,6 @@ class W1ClosureRegressionsTest {
 
     private fun sha256(bytes: ByteArray): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-
-    private fun runSql(dbFile: Path, sql: String) {
-        DriverManager.getConnection("jdbc:sqlite:${dbFile.toAbsolutePath().normalize()}").use { conn ->
-            conn.createStatement().use { st -> st.execute(sql) }
-        }
-    }
-
-    private fun queryLong(dbFile: Path, sql: String): Long {
-        DriverManager.getConnection("jdbc:sqlite:${dbFile.toAbsolutePath().normalize()}").use { conn ->
-            conn.createStatement().use { st ->
-                st.executeQuery(sql).use { rs ->
-                    assertTrue(rs.next())
-                    return rs.getLong(1)
-                }
-            }
-        }
-    }
-
-    private fun queryString(dbFile: Path, sql: String): String {
-        DriverManager.getConnection("jdbc:sqlite:${dbFile.toAbsolutePath().normalize()}").use { conn ->
-            conn.createStatement().use { st ->
-                st.executeQuery(sql).use { rs ->
-                    assertTrue(rs.next())
-                    return rs.getString(1)
-                }
-            }
-        }
-    }
 
     private fun writeManaged(
         mgr: WorkspaceCheckpointManager,
@@ -115,25 +86,18 @@ class W1ClosureRegressionsTest {
         writeManaged(mgr, b2, ws, "b.txt", "b-v2")
         assertNotNull(mgr.commitTurn(b2))
 
-        val db = mgr.store.dbFile
-        assertEquals(1L, queryLong(db, "PRAGMA user_version"))
-        assertEquals(
-            3L,
-            queryLong(
-                db,
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-            ),
-        )
-        assertEquals(1L, queryLong(db, "SELECT COUNT(*) FROM checkpoint_blobs"))
-        assertEquals(2L, queryLong(db, "SELECT COUNT(*) FROM checkpoints"))
+        assertEquals(1, mgr.store.schemaVersionOnDisk())
+        assertTrue(Files.isRegularFile(mgr.store.dbFile))
+        assertEquals(1L, mgr.store.countBlobs())
+        assertEquals(2L, mgr.store.countCheckpoints())
 
-        // Purge th-1 keeps shared blob; purge th-2 sweeps orphan blob in the same tx.
+        // Purge th-1 keeps shared blob; purge th-2 sweeps orphan blob cleanly.
         mgr.purgeThreadCheckpoints("th-1")
-        assertEquals(1L, queryLong(db, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals(1L, mgr.store.countBlobs())
         mgr.purgeThreadCheckpoints("th-2")
-        assertEquals(0L, queryLong(db, "SELECT COUNT(*) FROM checkpoints"))
-        assertEquals(0L, queryLong(db, "SELECT COUNT(*) FROM checkpoint_files"))
-        assertEquals(0L, queryLong(db, "SELECT COUNT(*) FROM checkpoint_blobs"))
+        assertEquals(0L, mgr.store.countCheckpoints())
+        assertEquals(0L, mgr.store.countCheckpointFiles())
+        assertEquals(0L, mgr.store.countBlobs())
     }
 
     @Test
@@ -154,7 +118,7 @@ class W1ClosureRegressionsTest {
         val cp2 = checkNotNull(mgr.commitTurn(b2))
 
         // Simulate crash mid-undo on t-2 (status left as UNDOING).
-        runSql(mgr.store.dbFile, "UPDATE checkpoints SET status = 'UNDOING' WHERE seq = ${cp2.workspaceSeq}")
+        mgr.store.forceStatusForTest(checkNotNull(cp2.workspaceSeq), WorkspaceCheckpointStore.STATUS_UNDOING)
 
         val retryT2 = mgr.undoTurn("th-1", "t-2")
         assertFalse("Interrupted UNDOING checkpoint must refuse automatic retry", retryT2.ok)
@@ -166,7 +130,7 @@ class W1ClosureRegressionsTest {
         assertFalse("Explicit undo of earlier turn must refuse while later UNDOING barrier exists", earlierT1.ok)
 
         // Transition t-2 to BLOCKED: still refuses silent fall-through to t-1.
-        runSql(mgr.store.dbFile, "UPDATE checkpoints SET status = 'BLOCKED', reason = 'manual-block' WHERE seq = ${cp2.workspaceSeq}")
+        mgr.store.forceStatusForTest(checkNotNull(cp2.workspaceSeq), WorkspaceCheckpointStore.STATUS_BLOCKED, "manual-block")
         assertFalse("Implicit undo must refuse to skip over BLOCKED barrier", mgr.undoTurn("th-1").ok)
         assertFalse("Explicit undo of earlier turn must refuse over later BLOCKED barrier", mgr.undoTurn("th-1", cp1.turnId).ok)
         assertEquals("v1", Files.readString(ws.resolve("a.txt")))
@@ -230,7 +194,7 @@ class W1ClosureRegressionsTest {
             val failed = mgr.undoTurn("th-rb", cp.turnId)
             assertFalse("Undo must fail when second file cannot be replaced", failed.ok)
             assertEquals("a.txt must be rolled back to a-after cleanly", "a-after", Files.readString(ws.resolve("a.txt")))
-            assertEquals("READY", queryString(mgr.store.dbFile, "SELECT status FROM checkpoints WHERE seq = ${cp.workspaceSeq}"))
+            assertEquals("READY", mgr.store.checkpointStatusBySeq(checkNotNull(cp.workspaceSeq)))
         } finally {
             Files.setPosixFilePermissions(roDir, PosixFilePermissions.fromString("rwx------"))
         }
@@ -255,7 +219,7 @@ class W1ClosureRegressionsTest {
         writeManaged(mgr, b2, ws, "b.txt", "2")
         assertNull("Overlapped turn B must commit as BLOCKED", mgr.commitTurn(b2))
         assertNull("Overlapped turn A must commit as BLOCKED", mgr.commitTurn(b1))
-        assertEquals(2L, queryLong(mgr.store.dbFile, "SELECT COUNT(*) FROM checkpoints WHERE status = 'BLOCKED'"))
+        assertEquals(2L, mgr.store.countCheckpoints(WorkspaceCheckpointStore.STATUS_BLOCKED))
 
         mgr.close()
         assertTrue(runCatching { mgr.beginTurn("th-c", "t-c") }.isFailure)
@@ -345,7 +309,7 @@ class W1ClosureRegressionsTest {
         Files.delete(wsInc.resolve(uncaptured))
         writeManaged(mgrInc, bInc, wsInc, captured, "modified")
         assertNull("Incomplete baseline must unconditionally block partial READY checkpoint", mgrInc.commitTurn(bInc))
-        assertEquals("BLOCKED", queryString(mgrInc.store.dbFile, "SELECT status FROM checkpoints WHERE turn_id = 't-inc'"))
+        assertEquals("BLOCKED", mgrInc.store.checkpointStatusByTurn("t-inc"))
 
         // P1 #3: Headless turn hold AND background shell writer hold block concurrent undo on same workspace/BOTHY_HOME!
         val wsLock = temp.newFolder("ws-lock").toPath()

@@ -140,6 +140,18 @@ tasks.register("checkDesktopBoundaries") {
                 .forEach { found += "Process helper depends on $it" }
         }
 
+        // Zero SQLite across all desktop modules (session storage uses pure-Kotlin .flog; checkpoints use pure-Kotlin JSON + CAS blobs).
+        subprojects.forEach { sub ->
+            listOf("compileClasspath", "runtimeClasspath").forEach { cfgName ->
+                sub.configurations.findByName(cfgName)?.let { cfg ->
+                    resolvedIds(cfg)
+                        .filter { it.contains("sqlite-jdbc", ignoreCase = true) }
+                        .distinct()
+                        .forEach { found += "${sub.path} ($cfgName) -> forbidden $it" }
+                }
+            }
+        }
+
         found.distinct()
     }
     inputs.property("violations", violations)
