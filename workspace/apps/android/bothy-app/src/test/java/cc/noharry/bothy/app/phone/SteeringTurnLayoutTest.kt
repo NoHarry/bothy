@@ -1,10 +1,10 @@
 package cc.noharry.bothy.app.phone
 
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.USER_STEERING_LABEL
-import cc.noharry.agent.appserver.protocol.USER_TURN_LABEL
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.USER_STEERING_LABEL
+import cc.noharry.bothy.protocol.USER_TURN_LABEL
 import cc.noharry.bothy.app.console.ConversationRenderItem
 import cc.noharry.bothy.app.console.toRenderItems
 import cc.noharry.bothy.app.overlay.toCompact

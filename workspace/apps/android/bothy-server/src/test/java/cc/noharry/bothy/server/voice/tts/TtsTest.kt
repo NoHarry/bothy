@@ -1,9 +1,7 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
 package cc.noharry.bothy.server.voice.tts
-import cc.noharry.agent.appserver.runtime.RuntimeRunScope
-import cc.noharry.agent.appserver.runtime.SpokenRuns
-import cc.noharry.agent.ThreadEvent
+import cc.noharry.agent.session.TurnEvent
 import cc.noharry.bothy.server.runtime.*
 import cc.noharry.agent.spi.reliability.RuntimeCompletionOutcome
 import cc.noharry.agent.spi.reliability.RuntimeCompletionSummary

@@ -43,10 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.A2aClientState
+import java.net.URI
 import cc.noharry.agent.appserver.protocol.A2aProfile
 import cc.noharry.agent.appserver.protocol.DelegationStage
 import cc.noharry.agent.appserver.protocol.DelegationView
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.a2a.A2aClientActions
 import cc.noharry.bothy.app.a2a.A2aClientPane
@@ -61,7 +62,7 @@ import cc.noharry.bothy.app.words
  * the client mode, on only while its page is open.
  */
 @Composable
-internal fun PhoneA2a(state: ServerState, client: A2aClientState, actions: A2aClientActions?, onManage: () -> Unit, onBack: () -> Unit) {
+internal fun PhoneA2a(state: BothyState, client: A2aClientState, actions: A2aClientActions?, onManage: () -> Unit, onBack: () -> Unit) {
     // Client mode left on (by the tablet, or before a restart) opens on talking to the agent.
     var talking by rememberSaveable { mutableStateOf(client.enabled) }
     BackHandler(enabled = talking) { talking = false }
@@ -138,7 +139,7 @@ private fun AgentCard(profile: A2aProfile, enabled: Boolean, error: String?) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(profile.label, style = PhoneType.cardTitle, color = if (enabled) colors.text else colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val about = profile.description.ifBlank { profile.endpoint.host.orEmpty() }
+                val about = profile.description.ifBlank { runCatching { URI(profile.endpoint).host }.getOrNull().orEmpty() }
                 if (about.isNotBlank()) Text(about, style = PhoneType.body, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))

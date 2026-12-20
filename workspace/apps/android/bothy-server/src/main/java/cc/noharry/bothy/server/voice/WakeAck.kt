@@ -5,8 +5,9 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import cc.noharry.agent.appserver.http.AppServerHttpTransport
-import cc.noharry.agent.appserver.model.ProviderConfig
+import cc.noharry.agent.transport.HttpTransport
+import cc.noharry.bothy.server.model.BothyHttpSupport
+import cc.noharry.bothy.server.model.ProviderConfig
 import cc.noharry.bothy.protocol.TtsProvider
 import cc.noharry.bothy.server.voice.tts.MimoTtsVoice
 import cc.noharry.bothy.server.voice.tts.TtsActivity
@@ -126,9 +127,9 @@ internal object WakeAck {
         return true
     }
 
-    @Volatile private var http: AppServerHttpTransport? = null
+    @Volatile private var http: HttpTransport? = null
 
-    private fun transport(app: Context): AppServerHttpTransport = http ?: AppServerHttpTransport(app).also { http = it }
+    private fun transport(app: Context): HttpTransport = http ?: BothyHttpSupport.httpTransport(app).also { http = it }
 
     /** The lines for the 播报 settings now; [before] is kept when it is for the same voice and had them all. */
     private suspend fun load(app: Context, before: WakeAckSet?): WakeAckSet {

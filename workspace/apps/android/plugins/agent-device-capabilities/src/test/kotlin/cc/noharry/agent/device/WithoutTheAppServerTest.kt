@@ -24,7 +24,7 @@ class WithoutTheAppServerTest {
     private companion object {
         /** Set by testWithoutAppServer. */
         const val WITHOUT_APP_SERVER = "agent.withoutAppServer"
-        const val PLUGIN_API = "cc.noharry.agent.appserver.server.AppServerPlugin"
+        const val PLUGIN_API = "cc.noharry.agent.appserver.plugin.AppServerPlugin"
         /** The plugin for the device's tools on the app server. */
         const val PLUGIN = "cc.noharry.agent.device.appserver.DeviceToolsPlugin"
     }

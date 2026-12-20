@@ -2,8 +2,6 @@ package cc.noharry.bothy.server.server
 
 import android.content.Context
 import cc.noharry.agent.appserver.protocol.Empty
-import cc.noharry.agent.appserver.server.RouteModule
-import cc.noharry.agent.appserver.server.RouteTable
 import cc.noharry.bothy.llm.GEMMA_4_E4B
 import cc.noharry.bothy.llm.LlamaServer
 import cc.noharry.bothy.llm.LocalModelSpec
@@ -22,8 +20,8 @@ import cc.noharry.bothy.server.R
 import cc.noharry.bothy.server.model.OnDeviceModel
 
 /** Settings → 模型与服务 → 本机模型: downloads and the inference server, by model id. */
-internal class OnDeviceRoutes : RouteModule {
-    override fun RouteTable.install() {
+internal class OnDeviceRoutes : BothyRouteModule {
+    override fun BothyRouteTable.install() {
         on(OnDeviceRequests.DOWNLOAD) { done { OnDeviceModel.startDownload(spec(it.id)) } }
         on(OnDeviceRequests.CANCEL) { done { OnDeviceModel.cancelDownload(spec(it.id)) } }
         on(OnDeviceRequests.DELETE) { done { OnDeviceModel.deleteModel(spec(it.id)) } }

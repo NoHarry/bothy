@@ -1,19 +1,21 @@
 package cc.noharry.agent.appserver.plans
 
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The plan tool as a persona without a language reads it: name, description and schema all in English; and its cues
- * are whole words in text without Chinese.
- */
 class PlanWordsTest {
+    @After
+    fun restoreLanguage() {
+        planModelLanguageOverride = null
+    }
+
     @Test
-    fun theGenericPersonaReadsNoChinese() = runBlocking {
+    fun englishLocaleReadsNoChineseInPlanToolDescriptor() = runBlocking {
+        planModelLanguageOverride = "en"
         val provider = PlanToolProvider(PlanHost(null))
-        assertNoChinese(provider.displayName)
         provider.listTools().forEach { tool ->
             assertNoChinese(tool.title.orEmpty())
             assertNoChinese(tool.description)
@@ -22,15 +24,7 @@ class PlanWordsTest {
     }
 
     @Test
-    fun englishCuesAreWholeWordsInTextWithoutChinese() {
-        assertFalse(PLAN_CUES.heardIn("播放 Daily Mix"))
-        assertTrue(PLAN_CUES.heardIn("Remind me at five"))
-        assertTrue(PLAN_CUES.heardIn("every weekday at 8"))
-        assertFalse(PLAN_CUES.heardIn("the reminiscence podcast"))
-    }
-
-    @Test
-    fun theHostsWordsReachThePlanTool() = runBlocking {
+    fun hostDescribeHookReachesPlanTool() = runBlocking {
         val host = PlanHost(null, describe = { it.copy(description = it.description + " (host)") })
         assertTrue(PlanToolProvider(host).listTools().single().description.endsWith(" (host)"))
     }

@@ -224,6 +224,39 @@ def parse_args():
 # ----------------------------------------------------------------------
 # Layer utilities
 # ----------------------------------------------------------------------
+def _normalize_layer_path(path_text):
+    normalized = str(path_text or "").replace("\\", "/").strip()
+    while (
+        normalized.endswith("/**")
+        or normalized.endswith("/*")
+        or normalized.endswith("/")
+    ):
+        if normalized.endswith("/**"):
+            normalized = normalized[:-3]
+        elif normalized.endswith("/*"):
+            normalized = normalized[:-2]
+        else:
+            normalized = normalized[:-1]
+    return normalized.strip("/")
+
+
+def _normalize_prefixes(raw_prefixes):
+    if not isinstance(raw_prefixes, list):
+        return []
+    prefixes = []
+    for item in raw_prefixes:
+        text = (
+            str(item or "")
+            .replace("\\", ".")
+            .replace("/", ".")
+            .strip()
+            .rstrip(".")
+        )
+        if text:
+            prefixes.append(text)
+    return prefixes
+
+
 def get_layers(config):
     architecture = config.get("architecture") or {}
     raw_layers = architecture.get("layers") or []
@@ -234,9 +267,9 @@ def get_layers(config):
             and item.get("path") is not None
             and item.get("level") is not None
         ):
-            layer_path = (
-                str(item.get("path", "")).replace("\\", "/").strip().rstrip("/")
-            )
+            layer_path = _normalize_layer_path(item.get("path", ""))
+            if not layer_path:
+                continue
             layers.append(
                 {
                     "name": str(item.get("name") or Path(layer_path).name or "layer"),
@@ -246,9 +279,23 @@ def get_layers(config):
                     .replace("\\", ".")
                     .strip()
                     .rstrip("."),
+                    "external_import_prefixes": _normalize_prefixes(
+                        item.get("external_import_prefixes")
+                    ),
                 }
             )
     return sorted(layers, key=lambda item: len(item["path"]), reverse=True)
+
+
+def get_external_import_prefixes(config):
+    architecture = config.get("architecture") or {}
+    return _normalize_prefixes(architecture.get("external_import_prefixes"))
+
+
+def is_external_import(reference, external_prefixes):
+    return any(
+        reference_matches_prefix(reference, prefix) for prefix in external_prefixes
+    )
 
 
 def get_isolation_rules(config):
@@ -263,11 +310,23 @@ def get_isolation_rules(config):
         prefix = str(item.get("import_prefix") or "").replace("\\", ".").strip().rstrip(".")
         raw_paths = item.get("allowed_paths")
         allowed_paths = raw_paths if isinstance(raw_paths, list) else []
+        raw_facade_paths = item.get("allowed_facade_paths")
+        facade_paths = raw_facade_paths if isinstance(raw_facade_paths, list) else []
+        raw_facade_refs = item.get("allowed_facade_references")
+        facade_refs = raw_facade_refs if isinstance(raw_facade_refs, list) else []
         rules.append(
             {
                 "index": index,
                 "import_prefix": prefix,
                 "allowed_paths": [str(path).replace("\\", "/").strip() for path in allowed_paths],
+                "allowed_facade_paths": [
+                    str(path).replace("\\", "/").strip() for path in facade_paths
+                ],
+                "allowed_facade_references": {
+                    str(ref).replace("\\", ".").replace("/", ".").strip().rstrip(".")
+                    for ref in facade_refs
+                    if str(ref or "").strip()
+                },
                 "note": str(item.get("note") or "").strip(),
             }
         )
@@ -309,7 +368,7 @@ def validate_isolation_config(rules):
         path = f"architecture.isolation[{rule['index']}]"
         if not rule["import_prefix"]:
             errors.append((path, "missing import_prefix"))
-        for allowed_path in rule["allowed_paths"]:
+        for allowed_path in [*rule["allowed_paths"], *rule.get("allowed_facade_paths", [])]:
             if allowed_path.startswith(("/", "//")) or re.match(
                 r"^[A-Za-z]:[\\/]", allowed_path
             ):
@@ -318,8 +377,10 @@ def validate_isolation_config(rules):
 
 
 def matches_layer_path(path_text, layer_path):
-    normalized_path = path_text.lower().strip("/")
-    normalized_layer = layer_path.lower().strip("/")
+    normalized_path = _normalize_layer_path(path_text).lower()
+    normalized_layer = _normalize_layer_path(layer_path).lower()
+    if not normalized_layer:
+        return False
     return normalized_path == normalized_layer or normalized_path.startswith(
         normalized_layer + "/"
     )
@@ -445,12 +506,49 @@ def normalize_reference(reference, source_path):
         return text
 
 
+_C_STYLE_TOKEN = re.compile(
+    r'''""".*?"""+|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|//[^\n]*|/\*''', re.DOTALL
+)
+_BLOCK_DELIMITER = re.compile(r"/\*|\*/")
+
+
+def _strip_c_style_comments(text, *, mask_strings=False):
+    """Keep line numbers, skipping quoted literals before looking for comment delimiters."""
+    out = []
+    i = 0
+    while match := _C_STYLE_TOKEN.search(text, i):
+        out.append(text[i:match.start()])
+        i = match.end()
+        if match[0] == "/*":
+            depth = 1
+            for delimiter in _BLOCK_DELIMITER.finditer(text, i):
+                depth += 1 if delimiter[0] == "/*" else -1
+                if not depth:
+                    i = delimiter.end()
+                    break
+            else:
+                i = len(text)
+        elif not match[0].startswith("//") and not mask_strings:
+            out.append(match[0])
+            continue
+        out.append(" " + "\n" * text.count("\n", match.start(), i))
+    out.append(text[i:])
+    return "".join(out)
+
+
 # ----------------------------------------------------------------------
 # Import extraction
 # ----------------------------------------------------------------------
 def extract_imports(text, suffix):
     imports = []
     go_block = False
+    if suffix in {".kt", ".kts", ".java"}:
+        text = _strip_c_style_comments(text, mask_strings=True)
+    if suffix == ".java":
+        for match in re.finditer(r"\bimport\s+(?:static\s+)?([\w$]+(?:\s*\.\s*[\w$*]+)*)\s*;", text):
+            reference = re.sub(r"\s+", "", match[1])
+            imports.append((text.count("\n", 0, match.start()) + 1, reference))
+        return imports
     for line_number, line in enumerate(text.splitlines(), start=1):
         if suffix == ".py":
             match = re.match(r"^\s*from\s+([A-Za-z0-9_\.]+)\s+import\s+", line)
@@ -469,11 +567,6 @@ def extract_imports(text, suffix):
             for match in re.finditer(r"require\(\s*['\"]([^'\"]+)['\"]\s*\)", line):
                 imports.append((line_number, match.group(1)))
             continue
-        if suffix == ".java":
-            match = re.match(r"^\s*import\s+([A-Za-z0-9_\.]+)\s*;", line)
-            if match:
-                imports.append((line_number, match.group(1)))
-            continue
         if suffix == ".go":
             if re.match(r"^\s*import\s*\(\s*$", line):
                 go_block = True
@@ -490,17 +583,12 @@ def extract_imports(text, suffix):
             continue
         # Kotlin (.kt, .kts)
         if suffix in {".kt", ".kts"}:
-            # Matches: import com.example.MyClass
-            #          import com.example.MyClass as Baz
-            #          import com.example.MyClass.*  (wildcard)
-            # Kotlin has no semicolon, may have 'as' alias, may end with .*
             match = re.match(
-                r"^\s*import\s+([A-Za-z0-9_\.]+)(?:\s+as\s+\w+)?(?:\s*\.\*)?\s*$",
+                r"^\s*import\s+([A-Za-z0-9_\.]+)(?:\s*\.\*)?(?:\s+as\s+[A-Za-z0-9_`]+)?\s*;?\s*$",
                 line,
             )
             if match:
-                raw = match.group(1)
-                # Wildcard import — store prefix + .* for wildcard matching in layer resolution
+                raw = match.group(1).rstrip(".")
                 if ".*" in line:
                     imports.append((line_number, raw + ".*"))
                 else:
@@ -531,12 +619,105 @@ _RE_COMPILEONLY_DEP = re.compile(
 # Pattern 7: comment line skip
 _RE_COMMENT = re.compile(r"^\s*//")
 # Pattern 8: string interpolation skip
-_RE_INTERPOLATION = re.compile(r"\$\{")
+_RE_INTERPOLATION = re.compile(r"\$(?:\{|[A-Za-z_])")
+# Pattern 9: projectDir override in settings.gradle(.kts)
+_RE_PROJECT_DIR = re.compile(
+    r'project\s*\(\s*["\']:?([^"\)\s]+)["\']\s*\)\.projectDir\s*=\s*file\s*\(\s*["\']([^"\']+)["\']\s*\)'
+)
 
 
 def _normalize_gradle_name(s):
     """Strip quotes and leading colon from a Gradle module name."""
     return s.strip().strip("'\"").lstrip(":")
+
+
+def gradle_roots(config):
+    """Discover Gradle roots from repo root and configured platform directories."""
+    candidates = [ROOT]
+    for platform_root in platform_roots(config):
+        candidates.append(platform_root)
+        android_subdir = platform_root / "android"
+        if android_subdir.exists():
+            candidates.append(android_subdir)
+
+    roots = []
+    seen = set()
+    for candidate in candidates:
+        if not candidate.exists():
+            continue
+        if not any(
+            (candidate / name).exists()
+            for name in ("settings.gradle", "settings.gradle.kts", "settings.kts")
+        ):
+            continue
+        resolved = candidate.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            roots.append(candidate)
+    return roots
+
+
+def _strip_gradle_comments(text):
+    return _strip_c_style_comments(text)
+
+
+def _body_projects_var(body, var_name):
+    v = re.escape(var_name)
+    return bool(
+        re.search(
+            rf'\bproject\s*\(\s*(?:{v}\b|["\'][^"\']*\$(?:\{{{v}\}}|{v}\b)[^"\']*["\'])',
+            body,
+        )
+    )
+
+
+def _loop_var_name(body):
+    m = re.match(r"^\s*(\w+)\s*->", body)
+    return m.group(1) if m else "it"
+
+
+def _extract_literal_list_project_deps(build_text):
+    """Expand literal listOf(...).forEach { ... project(...) } patterns into module names."""
+    clean = _strip_gradle_comments(build_text)
+    named_lists = {}
+    for match in re.finditer(r"\bval\s+(\w+)\s*=\s*listOf\s*\(([^)]*)\)", clean):
+        items = re.findall(r'["\']([^"\']+)["\']', match.group(2))
+        if items:
+            named_lists[match.group(1)] = items
+
+    deps = set()
+    for match in re.finditer(r"listOf\s*\(([^)]*)\)\s*\.forEach\s*\{([^}]*)\}", clean):
+        body = match.group(2)
+        if _body_projects_var(body, _loop_var_name(body)):
+            for item in re.findall(r'["\']([^"\']+)["\']', match.group(1)):
+                deps.add(_normalize_gradle_name(item))
+
+    for var_name, items in named_lists.items():
+        pattern = re.compile(rf"\b{re.escape(var_name)}\s*\.forEach\s*\{{([^}}]*)\}}")
+        for match in pattern.finditer(clean):
+            body = match.group(1)
+            if _body_projects_var(body, _loop_var_name(body)):
+                for item in items:
+                    deps.add(_normalize_gradle_name(item))
+    return deps
+
+
+def _scan_gradle_build_deps(build_text):
+    deps = _extract_literal_list_project_deps(build_text)
+    for line in _strip_gradle_comments(build_text).splitlines():
+        stripped = line.strip()
+        if not stripped or _RE_INTERPOLATION.search(stripped):
+            continue
+        for pattern in (
+            _RE_PROJECT_DEP,
+            _RE_PROJECT_DEP_KTS,
+            _RE_API_DEP,
+            _RE_COMPILEONLY_DEP,
+        ):
+            m = pattern.search(stripped)
+            if m:
+                deps.add(_normalize_gradle_name(m.group(1)))
+    return deps
 
 
 def scan_gradle_modules(root):
@@ -558,13 +739,20 @@ def scan_gradle_modules(root):
     if not settings_path:
         return graph
 
-    settings_text = settings_path.read_text(encoding="utf-8", errors="ignore")
+    settings_text = _strip_gradle_comments(settings_path.read_text(encoding="utf-8", errors="ignore"))
 
-    # Collect all module names from settings file
+    # Collect all module names and explicit projectDir overrides from settings file
     module_names = set()
+    project_dirs = {}
     for line in settings_text.splitlines():
         stripped = line.strip()
         if _RE_COMMENT.match(stripped) or _RE_INTERPOLATION.search(stripped):
+            continue
+        dir_match = _RE_PROJECT_DIR.search(stripped)
+        if dir_match:
+            mod_name = _normalize_gradle_name(dir_match.group(1))
+            project_dirs[mod_name] = dir_match.group(2).strip()
+            module_names.add(mod_name)
             continue
         m = _RE_SETTINGS_INCLUDE.search(stripped)
         if m:
@@ -577,12 +765,23 @@ def scan_gradle_modules(root):
                 if part:
                     module_names.add(_normalize_gradle_name(part))
 
+    # Also support dynamic plugin loops (e.g. plugins/<name> included via forEach)
+    plugins_dir = root / "plugins"
+    if plugins_dir.is_dir() and "plugins/" in settings_text:
+        for child in sorted(plugins_dir.iterdir()):
+            if not child.is_dir():
+                continue
+            if (child / "build.gradle.kts").is_file() or (child / "build.gradle").is_file():
+                module_names.add(child.name)
+                project_dirs.setdefault(child.name, f"plugins/{child.name}")
+
     # Map each module to its build file path
     module_build_paths = {}
     for module_name in module_names:
+        rel_dir = project_dirs.get(module_name, module_name.replace(":", "/"))
         for gradle_name in (
-            f"{module_name}/build.gradle",
-            f"{module_name}/build.gradle.kts",
+            f"{rel_dir}/build.gradle",
+            f"{rel_dir}/build.gradle.kts",
         ):
             p = root / gradle_name
             if p.exists():
@@ -594,19 +793,7 @@ def scan_gradle_modules(root):
         if module_name not in graph:
             graph[module_name] = set()
         build_text = build_path.read_text(encoding="utf-8", errors="ignore")
-        for line in build_text.splitlines():
-            stripped = line.strip()
-            if _RE_COMMENT.match(stripped) or _RE_INTERPOLATION.search(stripped):
-                continue
-            for pattern in (
-                _RE_PROJECT_DEP,
-                _RE_PROJECT_DEP_KTS,
-                _RE_API_DEP,
-                _RE_COMPILEONLY_DEP,
-            ):
-                m = pattern.search(stripped)
-                if m:
-                    graph[module_name].add(_normalize_gradle_name(m.group(1)))
+        graph[module_name].update(_scan_gradle_build_deps(build_text))
 
     return graph
 
@@ -614,26 +801,28 @@ def scan_gradle_modules(root):
 def _detect_circular_deps(graph):
     """DFS-based cycle detector. Returns list of (module_a, module_b) directed edges in cycles."""
     cycles = []
+    seen_cycles = set()
     visited = set()
     rec_stack = set()
 
-    def dfs(node, path):
+    def dfs(node):
         visited.add(node)
         rec_stack.add(node)
-        path = path + [node]
-        for neighbor in graph.get(node, set()):
-            if neighbor not in visited:
-                if dfs(neighbor, path):
-                    return True
-            elif neighbor in rec_stack:
-                cycles.append((neighbor, node))
-                return True
-        rec_stack.remove(node)
-        return False
+        try:
+            for neighbor in sorted(graph.get(node, set())):
+                if neighbor not in visited:
+                    dfs(neighbor)
+                elif neighbor in rec_stack:
+                    edge = (neighbor, node)
+                    if edge not in seen_cycles:
+                        seen_cycles.add(edge)
+                        cycles.append(edge)
+        finally:
+            rec_stack.remove(node)
 
-    for node in graph:
+    for node in sorted(graph):
         if node not in visited:
-            dfs(node, [])
+            dfs(node)
     return cycles
 
 
@@ -649,11 +838,13 @@ def check_circular_gradle_deps(config, args):
     arch = config.get("architecture") or {}
     generated_globs = arch.get("generated_code_paths") or []
 
-    graph = scan_gradle_modules(ROOT)
-    if not graph:
-        return [], 0
+    all_cycles = []
+    for gradle_root in gradle_roots(config):
+        graph = scan_gradle_modules(gradle_root)
+        if not graph:
+            continue
+        all_cycles.extend(_detect_circular_deps(graph))
 
-    all_cycles = _detect_circular_deps(graph)
     if not all_cycles:
         return [], 0
 
@@ -688,6 +879,12 @@ def check_isolation_violations(rules, layers, config):
                 if not reference_matches_prefix(normalized_reference, rule["import_prefix"]):
                     continue
                 if path_allowed_by_isolation(relative, rule["allowed_paths"]):
+                    continue
+                if (
+                    rule.get("allowed_facade_paths")
+                    and path_allowed_by_isolation(relative, rule["allowed_facade_paths"])
+                    and normalized_reference in rule.get("allowed_facade_references", set())
+                ):
                     continue
                 violations.append(
                     {
@@ -761,6 +958,7 @@ def main():
         return 1 if violations else 0
 
     warn_on_unresolved = getattr(args, "warn_on_unresolved", False)
+    external_prefixes = get_external_import_prefixes(config)
 
     for path in iter_source_files(layers, config):
         relative = path.resolve().relative_to(ROOT.resolve())
@@ -771,17 +969,27 @@ def main():
         for line_number, reference in extract_imports(text, path.suffix.lower()):
             normalized_reference = normalize_reference(reference, relative)
             imported_layer = layer_from_reference(normalized_reference, layers)
-            if not imported_layer or imported_layer == source_layer:
-                # Unresolved import (not mapped to any layer)
-                if warn_on_unresolved:
+            if imported_layer == source_layer:
+                continue
+            if not imported_layer:
+                allowed_external = [
+                    *external_prefixes,
+                    *source_layer.get("external_import_prefixes", []),
+                ]
+                if is_external_import(normalized_reference, allowed_external):
+                    continue
+                if reference_matches_prefix(normalized_reference, "cc.noharry.agent"):
+                    violations += 1
+                    print(f"[VIOLATION] {relative.as_posix()}:{line_number}")
+                    print(f'  Layer "{source_layer["name"]}" cannot import unlisted SDK API: {normalized_reference}')
+                elif warn_on_unresolved:
                     warn(
                         f"{relative.as_posix()}:{line_number}",
                         f"Could not resolve import '{normalized_reference}' to any architecture layer.",
-                        "All imports in checked source files should resolve to a defined architecture layer.",
-                        "Add a layer entry in architecture.layers that matches this import, "
+                        "All non-external imports in checked source files should resolve to a defined architecture layer.",
+                        "Add a layer entry in architecture.layers or an allowlisted prefix in architecture.external_import_prefixes, "
                         "or move the imported code to a layer that is already defined.",
                     )
-                # else: silently skip (old behaviour for unresolved)
                 continue
             if int(imported_layer["level"]) >= int(source_layer["level"]):
                 continue

@@ -1,0 +1,236 @@
+package cc.noharry.bothy.tui
+
+import cc.noharry.agent.appserver.protocol.BoardMessageDto
+import cc.noharry.agent.appserver.protocol.BoardTaskDto
+import cc.noharry.agent.appserver.protocol.SwarmMemberDto
+import cc.noharry.agent.appserver.protocol.SwarmMemberStateDto
+import cc.noharry.bothy.desktop.protocol.WorktreeDiffResult
+import cc.noharry.bothy.desktop.protocol.WorktreeSummaryDto
+
+/**
+ * Antigravity-style live Swarm Board panel renderer for Bothy's full-screen and line-mode TUIs.
+ * Renders the roster header strip (member, preset, live state, worktree branch), structured task cards,
+ * and ordered board message feed (`#seq @from -> @mentions: body`).
+ */
+internal class FullScreenSwarmPanel(
+    private val theme: TuiTheme,
+    private val redactor: TuiRedactor,
+) {
+    fun renderLines(
+        snapshot: TuiSwarmSnapshot,
+        contentWidth: Int,
+        subagents: List<TuiSubagentRecord> = emptyList(),
+    ): List<String> {
+        val w = contentWidth.coerceAtLeast(40)
+        return buildList {
+            add(renderTitleRow(snapshot, subagents, w))
+            add(theme.border("─".repeat(w)))
+            addAll(renderSubagentsSection(subagents, w))
+            add("")
+            addAll(renderRosterSection(snapshot, w))
+            add("")
+            addAll(renderTasksSection(snapshot.tasks, w))
+            add("")
+            addAll(renderMessagesSection(snapshot.messages, w))
+        }
+    }
+
+    fun renderSummaryCardLines(snapshot: TuiSwarmSnapshot, contentWidth: Int = 72): List<String> {
+        val w = contentWidth.coerceAtLeast(40)
+        return buildList {
+            val statusTag = if (snapshot.stalled) " ${theme.err("[STALLED]")}" else ""
+            add("${theme.bold("Swarm")} head #${snapshot.headSeq} · ${snapshot.runningCount} running · ${snapshot.parkedCount} parked · ${snapshot.members.size} total$statusTag")
+            if (snapshot.members.isEmpty()) {
+                add(theme.dim("No active swarm members in this session."))
+            } else {
+                snapshot.members.forEach { add(formatMemberRow(it, snapshot.branchFor(it), w)) }
+            }
+            if (snapshot.tasks.isNotEmpty()) {
+                add(theme.dim("Tasks (${snapshot.tasks.size}):"))
+                snapshot.tasks.take(8).forEach { add(formatTaskRow(it, w)) }
+            }
+            if (snapshot.messages.isNotEmpty()) {
+                add(theme.dim("Recent Messages (${snapshot.messages.size}):"))
+                snapshot.messages.takeLast(8).forEach { addAll(formatMessageRows(it, w)) }
+            }
+        }
+    }
+
+    private fun renderTitleRow(snapshot: TuiSwarmSnapshot, subagents: List<TuiSubagentRecord>, width: Int): String {
+        val stallPill = if (snapshot.stalled) " ${theme.err("[STALLED]")}" else ""
+        val activeSubs = subagents.count { it.isRunning }
+        val stats = "${activeSubs + snapshot.runningCount} running · ${subagents.size} subagents · ${snapshot.members.size} swarm"
+        val left = "${theme.brand("◆ Agents & Swarm Board")}  ${theme.dim(stats)}$stallPill"
+        val hint = theme.dim("Tab / esc back to chat · /swarm post <msg>")
+        val gap = (width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(hint)).coerceAtLeast(1)
+        return if (TuiTheme.visibleWidth(left) + TuiTheme.visibleWidth(hint) + 1 <= width) {
+            left + " ".repeat(gap) + hint
+        } else {
+            left
+        }
+    }
+
+    private fun renderSubagentsSection(subagents: List<TuiSubagentRecord>, width: Int): List<String> = buildList {
+        add("${theme.bold("Subagents")} ${theme.dim("(${subagents.size})")}")
+        if (subagents.isEmpty()) {
+            add(theme.dim("  No subagents spawned in this session yet."))
+            return@buildList
+        }
+        subagents.forEach { sa ->
+            val badge = when (sa.status) {
+                "RUNNING" -> theme.accent("[RUNNING]")
+                "FAILED" -> theme.err("[FAILED]")
+                "INTERRUPTED" -> theme.warn("[INTERRUPTED]")
+                else -> theme.ok("[DONE]")
+            }
+            val dur = String.format(java.util.Locale.US, "%.1fs", sa.durationSecs())
+            val label = theme.bold(sanitizeTerminalText(redactor.clean(sa.label)))
+            val id = theme.dim(sanitizeTerminalText(sa.childSessionId.take(8)))
+            val raw = "  $badge $label  ${theme.dim(dur)}  $id"
+            add(if (TuiTheme.visibleWidth(raw) <= width) raw else TuiTheme.truncatePlain(TuiTheme.stripAnsi(raw), width))
+        }
+    }
+
+    private fun renderRosterSection(snapshot: TuiSwarmSnapshot, width: Int): List<String> = buildList {
+        add("${theme.bold("Roster")} ${theme.dim("(${snapshot.members.size})")}")
+        if (snapshot.members.isEmpty()) {
+            add(theme.dim("  No swarm members registered yet. Ask the agent to spawn a swarm or use /swarm post."))
+            return@buildList
+        }
+        snapshot.members.forEach { member -> add(formatMemberRow(member, snapshot.branchFor(member), width)) }
+    }
+
+    private fun renderTasksSection(tasks: List<BoardTaskDto>, width: Int): List<String> = buildList {
+        add("${theme.bold("Tasks")} ${theme.dim("(${tasks.size})")}")
+        if (tasks.isEmpty()) {
+            add(theme.dim("  No board tasks."))
+            return@buildList
+        }
+        tasks.forEach { task -> add(formatTaskRow(task, width)) }
+    }
+
+    private fun renderMessagesSection(messages: List<BoardMessageDto>, width: Int): List<String> = buildList {
+        add("${theme.bold("Board Feed")} ${theme.dim("(${messages.size})")}")
+        if (messages.isEmpty()) {
+            add(theme.dim("  No messages posted yet. Send one with: /swarm post @worker <message>"))
+            return@buildList
+        }
+        messages.forEach { msg -> addAll(formatMessageRows(msg, width)) }
+    }
+
+    private fun formatMemberRow(member: SwarmMemberDto, branch: String?, width: Int): String {
+        val stateBadge = styleMemberState(member.state)
+        val name = theme.accentBold("@${sanitizeTerminalText(member.name)}")
+        val preset = theme.dim("[${sanitizeTerminalText(member.preset.uppercase())}]")
+        val branchPart = branch?.takeIf { it.isNotBlank() }?.let { " ${theme.subtle("⎇ ${sanitizeTerminalText(it)}")}" }.orEmpty()
+        val errPart = member.lastError?.takeIf { it.isNotBlank() }?.let {
+            " ${theme.err(TuiTheme.truncatePlain(sanitizeTerminalText(redactor.clean(it)), 36))}"
+        }.orEmpty()
+        val raw = "  $stateBadge $name $preset$branchPart$errPart"
+        return if (TuiTheme.visibleWidth(raw) <= width) raw else TuiTheme.truncatePlain(TuiTheme.stripAnsi(raw), width)
+    }
+
+    private fun formatTaskRow(task: BoardTaskDto, width: Int): String {
+        val statusTag = styleTaskStatus(task.status)
+        val owner = task.ownerMemberId?.takeIf { it.isNotBlank() }?.let { " ${theme.accent("@${sanitizeTerminalText(it)}")}" }.orEmpty()
+        val title = sanitizeTerminalText(redactor.clean(task.title))
+        val summary = task.summary?.takeIf { it.isNotBlank() }?.let { " — ${theme.dim(sanitizeTerminalText(redactor.clean(it)))}" }.orEmpty()
+        val line = "  $statusTag ${theme.bold(sanitizeTerminalText(task.taskId))}$owner $title$summary"
+        return if (TuiTheme.visibleWidth(line) <= width) line else TuiTheme.truncatePlain(TuiTheme.stripAnsi(line), width)
+    }
+
+    private fun formatMessageRows(msg: BoardMessageDto, width: Int): List<String> {
+        val from = sanitizeTerminalText(msg.fromName.ifBlank { msg.fromMemberId })
+        val targetTag = formatMessageTargets(msg)
+        val header = "  ${theme.dim("#${msg.seq}")} ${theme.accent("@$from")}$targetTag:"
+        val cleanBody = sanitizeTerminalText(redactor.clean(msg.body)).replace('\n', ' ').trim()
+        val bodyWidth = (width - 4).coerceAtLeast(24)
+        val single = "$header $cleanBody"
+        if (TuiTheme.visibleWidth(single) <= width) return listOf(single)
+        val wrapped = wrapPlain(cleanBody, bodyWidth).map { "    $it" }
+        return listOf(header) + wrapped
+    }
+
+    private fun wrapPlain(text: String, maxCols: Int): List<String> {
+        if (text.isBlank()) return emptyList()
+        val limit = maxCols.coerceAtLeast(12)
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        for (word in text.split(Regex("\\s+"))) {
+            if (word.isEmpty()) continue
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (TuiTheme.displayWidth(candidate) <= limit) {
+                current = StringBuilder(candidate)
+            } else {
+                if (current.isNotEmpty()) lines += current.toString()
+                current = StringBuilder(if (TuiTheme.displayWidth(word) <= limit) word else TuiTheme.truncatePlain(word, limit))
+            }
+        }
+        if (current.isNotEmpty()) lines += current.toString()
+        return lines
+    }
+
+    private fun formatMessageTargets(msg: BoardMessageDto): String = when {
+        !msg.directedTo.isNullOrBlank() -> " ${theme.warn("-> [direct @${sanitizeTerminalText(msg.directedTo!!)}]")}"
+        msg.broadcastAll -> " ${theme.subtle("-> @all")}"
+        msg.mentions.isNotEmpty() -> {
+            val formatted = msg.mentions.joinToString(", ") { "@${sanitizeTerminalText(it)}" }
+            " ${theme.subtle("-> $formatted")}"
+        }
+        else -> ""
+    }
+
+    private fun styleMemberState(state: SwarmMemberStateDto): String = when (state) {
+        SwarmMemberStateDto.RUNNING, SwarmMemberStateDto.READY -> theme.accent("[${state.name}]")
+        SwarmMemberStateDto.PARKING -> theme.warn("[PARKING]")
+        SwarmMemberStateDto.PARKED -> theme.ok("[PARKED]")
+        SwarmMemberStateDto.FAILED, SwarmMemberStateDto.BLOCKED -> theme.err("[${state.name}]")
+        SwarmMemberStateDto.REGISTERED, SwarmMemberStateDto.CLOSING, SwarmMemberStateDto.CLOSED -> theme.dim("[${state.name}]")
+    }
+
+    private fun styleTaskStatus(status: String): String = when (status.trim().uppercase()) {
+        "DONE", "COMPLETED" -> theme.ok("[DONE]")
+        "IN_PROGRESS" -> theme.accent("[IN_PROGRESS]")
+        "BLOCKED" -> theme.err("[BLOCKED]")
+        "CANCELLED" -> theme.dim("[CANCELLED]")
+        else -> theme.warn("[OPEN]")
+    }
+
+    fun formatWorktreeListLines(worktrees: List<WorktreeSummaryDto>): List<String> {
+        if (worktrees.isEmpty()) return listOf(theme.dim("No managed git worktrees active."))
+        return worktrees.map { wt ->
+            val dirtyTag = if (wt.dirty) theme.warn("[DIRTY:${wt.changedFiles.size}]") else theme.ok("[CLEAN]")
+            val branch = wt.branch?.takeIf { it.isNotBlank() } ?: "detached@${wt.baseSha.take(7)}"
+            val stateTag = theme.dim("[${sanitizeTerminalText(wt.state)}]")
+            "${theme.accent(sanitizeTerminalText(wt.workspaceId))} $dirtyTag $stateTag ${theme.subtle("⎇ ${sanitizeTerminalText(branch)}")} ${theme.dim("(${sanitizeTerminalText(wt.memberId)} · ${sanitizeTerminalText(wt.role)})")}"
+        }
+    }
+
+    fun formatWorktreeDiffLines(diff: WorktreeDiffResult): List<String> = buildList {
+        if (!diff.ok) {
+            add(theme.err(sanitizeTerminalText(redactor.clean(diff.message.ifBlank { "Worktree diff unavailable." }))))
+            return@buildList
+        }
+        val branch = diff.branch?.takeIf { it.isNotBlank() } ?: "detached@${diff.baseSha.take(7)}"
+        add("${theme.bold(sanitizeTerminalText(diff.workspaceId))} · ${theme.subtle("⎇ ${sanitizeTerminalText(branch)}")} · ${diff.changedFiles.size} file(s)")
+        if (diff.changedFiles.isNotEmpty()) {
+            add(theme.dim("Changed: ${diff.changedFiles.joinToString(", ") { sanitizeTerminalText(it) }}"))
+        }
+        val body = redactor.clean(diff.diff).trimEnd()
+        if (body.isEmpty()) {
+            add(theme.dim("(no diff against base ${diff.baseSha.take(7)})"))
+        } else {
+            body.lineSequence().take(60).forEach { line ->
+                val clean = sanitizeTerminalText(line)
+                val styled = when {
+                    clean.startsWith("+") && !clean.startsWith("+++") -> theme.ok(clean)
+                    clean.startsWith("-") && !clean.startsWith("---") -> theme.err(clean)
+                    clean.startsWith("@@") -> theme.accent(clean)
+                    else -> theme.dim(clean)
+                }
+                add(styled)
+            }
+            if (diff.truncated) add(theme.warn("… diff truncated by server limit"))
+        }
+    }
+}

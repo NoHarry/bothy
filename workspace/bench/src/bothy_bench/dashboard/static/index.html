@@ -1,0 +1,1124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bothy Harness Benchmark Observatory</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #172033;
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans);
+      line-height: 1.5; font-size: 14px;
+    }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 20px; background: rgba(11, 15, 23, 0.92); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: 0.2px; }
+    .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .status-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+      background: var(--panel); border: 1px solid var(--border); font-size: 12px; color: var(--muted);
+    }
+    .pill.ok { color: #86efac; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.1); }
+    .pill.warn { color: #fde68a; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
+    .pill.err { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
+    .pill.info { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.1); }
+    .actions { display: flex; gap: 8px; align-items: center; }
+    button {
+      cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 600;
+      padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel-2); color: var(--text); transition: 0.15s;
+    }
+    button:hover { border-color: var(--accent); color: #fff; }
+    button.primary { background: linear-gradient(135deg, #0ea5e9, #2563eb); border-color: transparent; color: #fff; }
+    button.primary:hover { filter: brightness(1.08); }
+    button.danger { background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.5); color: #fca5a5; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .tabs {
+      display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--border); background: rgba(18, 24, 38, 0.5);
+    }
+    .tab {
+      padding: 8px 16px; border-radius: 8px 8px 0 0; border: 1px solid transparent; border-bottom: none;
+      background: transparent; color: var(--muted); font-weight: 600;
+    }
+    .tab.active { background: var(--bg); color: var(--accent); border-color: var(--border); }
+
+    main { max-width: 1440px; margin: 0 auto; padding: 18px 20px 48px; }
+    .grid-main { display: grid; grid-template-columns: 320px 1fr; gap: 18px; align-items: start; }
+    @media (max-width: 960px) { .grid-main { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card h3 { margin: 0 0 12px; font-size: 14px; font-weight: 700; color: #f8fafc; display: flex; justify-content: space-between; align-items: center; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    .run-item {
+      padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border); background: rgba(23, 32, 51, 0.45);
+      margin-bottom: 8px; cursor: pointer; transition: 0.15s;
+    }
+    .run-item:hover { border-color: rgba(56, 189, 248, 0.5); }
+    .run-item.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.12); }
+    .run-item .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+    .run-item .tag { font-weight: 700; font-size: 14px; color: #f8fafc; word-break: break-word; }
+    .run-item .sub { display: flex; flex-wrap: wrap; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+    .round-mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+    .round-mini-cell {
+      padding: 5px 8px; border-radius: 7px; background: rgba(11, 15, 23, 0.55); border: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; font-size: 11px; gap: 4px;
+    }
+    .round-mini-cell .sname { color: var(--muted); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .round-mini-cell .sval { font-family: var(--mono); color: #e2e8f0; font-weight: 700; }
+
+    .suite-tabs {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; padding: 8px 10px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    }
+    .suite-tab {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: rgba(23, 32, 51, 0.45); color: var(--muted);
+      font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.15s;
+    }
+    .suite-tab:hover { border-color: rgba(56, 189, 248, 0.5); color: #fff; }
+    .suite-tab.active { background: rgba(56, 189, 248, 0.16); border-color: var(--accent); color: #7dd3fc; }
+    .suite-row-click { cursor: pointer; transition: background 0.12s; }
+    .suite-row-click:hover { background: rgba(56, 189, 248, 0.08); }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
+    .kpi .val { font-size: 22px; font-weight: 700; font-family: var(--mono); margin: 4px 0 2px; color: #fff; }
+    .kpi .hint { font-size: 11px; color: var(--muted); }
+
+    .bar-stack { height: 10px; border-radius: 999px; overflow: hidden; display: flex; background: rgba(148,163,184,0.15); margin: 8px 0; }
+    .bar-cache { background: var(--green); }
+    .bar-uncached { background: var(--amber); }
+    .bar-output { background: var(--accent); }
+
+    .prefix-flow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .prefix-step {
+      padding: 6px 10px; border-radius: 8px; font-size: 12px; font-family: var(--mono);
+      border: 1px solid var(--border); background: var(--panel-2);
+    }
+    .prefix-step.FIRST { border-color: rgba(56,189,248,0.45); color: #7dd3fc; }
+    .prefix-step.APPEND_ONLY { border-color: rgba(34,197,94,0.45); color: #86efac; }
+    .prefix-step.DEFERRED_TOOLS_ADDED { border-color: #0e7490; color: #67e8f9; }
+    .prefix-step.DIVERGED { border-color: rgba(239,68,68,0.65); background: rgba(239,68,68,0.14); color: #fecaca; font-weight: 700; }
+    .prefix-step.COMPACTION, .prefix-step.COMPACTION_RESET { border-color: rgba(168,85,247,0.5); color: #d8b4fe; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    td.num, th.num { text-align: right; font-family: var(--mono); }
+
+    .sample-toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      margin: 14px 0 10px; padding: 10px 12px; border-radius: 10px;
+      background: rgba(23, 32, 51, 0.55); border: 1px solid var(--border);
+    }
+    .filter-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .filter-btn {
+      padding: 4px 10px; font-size: 12px; border-radius: 999px; background: var(--panel);
+      color: var(--muted); border: 1px solid var(--border);
+    }
+    .filter-btn.active { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.5); }
+    .sample-search { width: 210px !important; padding: 5px 10px !important; font-size: 12px !important; }
+
+    .sample-row {
+      border: 1px solid var(--border); border-radius: 9px; margin-bottom: 6px;
+      background: rgba(15, 23, 42, 0.55); overflow: hidden; transition: border-color 0.15s;
+    }
+    .sample-row:hover { border-color: rgba(56, 189, 248, 0.42); }
+    .sample-row.open { border-color: rgba(56, 189, 248, 0.55); background: rgba(15, 23, 42, 0.85); }
+    .sample-summary {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 12px; cursor: pointer; user-select: none;
+    }
+    .sample-summary-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .sample-chev { display: inline-block; width: 14px; font-size: 11px; color: var(--muted); transition: transform 0.15s; }
+    .sample-row.open .sample-chev { transform: rotate(90deg); color: var(--accent); }
+    .sample-title { font-weight: 600; font-size: 13px; color: #f1f5f9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sample-summary-right { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .sample-body {
+      padding: 12px 14px 14px; border-top: 1px solid var(--border); background: rgba(10, 14, 22, 0.65);
+    }
+    .prog-bar { height: 6px; border-radius: 999px; background: rgba(148,163,184,0.16); overflow: hidden; margin-top: 6px; }
+    .prog-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #22c55e); transition: width 0.3s; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .chip { font-size: 11px; font-family: var(--mono); padding: 2px 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); color: #cbd5e1; }
+    .answer-box { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: #0a0e16; border: 1px solid var(--border); font-size: 12px; white-space: pre-wrap; color: #cbd5e1; max-height: 280px; overflow-y: auto; }
+
+    .verdict { font-size: 13px; font-weight: 800; padding: 4px 12px; border-radius: 999px; letter-spacing: 0.5px; }
+    .verdict.IMPROVED { background: rgba(34,197,94,0.2); color: #86efac; border: 1px solid rgba(34,197,94,0.5); }
+    .verdict.NEUTRAL { background: rgba(148,163,184,0.2); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.4); }
+    .verdict.TRADE_OFF { background: rgba(245,158,11,0.2); color: #fde68a; border: 1px solid rgba(245,158,11,0.5); }
+    .verdict.REGRESSION, .verdict.INCOMPARABLE { background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.5); }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.68); backdrop-filter: blur(4px);
+      display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 560px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,0.5);
+    }
+    .form-row { margin-bottom: 12px; }
+    .form-row label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+    select, input[type="text"], input[type="number"] {
+      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0b0f17; color: var(--text); font-family: inherit; font-size: 13px;
+    }
+    .terminal {
+      background: #06090f; border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+      font-family: var(--mono); font-size: 12px; color: #a7f3d0; height: 260px; overflow-y: auto;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .hidden { display: none !important; }
+    svg.trend { width: 100%; height: 190px; display: block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot"></span>
+      <span>Bothy Harness Benchmark</span>
+    </div>
+    <div id="statusStrip" class="status-strip">
+      <span class="pill">探测真机与服务中...</span>
+    </div>
+    <div class="actions">
+      <button id="autoRefreshBtn" class="pill ok" style="cursor:pointer; padding:6px 12px;" onclick="toggleAutoRefresh()">● 自动刷新 5s</button>
+      <button onclick="refreshAll()">↻ 刷新</button>
+      <button class="primary" onclick="openRunModal()">▶ 运行公开 Benchmark</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="overview" onclick="switchTab('overview')">真机基线与 Prefix 诊断</button>
+    <button class="tab" data-tab="compare" onclick="switchTab('compare')">A/B 升级对比 (Bootstrap CI)</button>
+    <button class="tab" data-tab="live" onclick="switchTab('live')">实时执行流 <span id="liveBadge"></span></button>
+  </nav>
+
+  <main>
+    <!-- TAB 1: OVERVIEW -->
+    <section id="tab-overview">
+      <div class="grid-main">
+        <aside>
+          <div class="card">
+            <h3>
+              <span>评测轮次</span>
+              <span id="runCount" class="muted">0 轮</span>
+            </h3>
+            <div id="runList"><div class="muted">加载中...</div></div>
+          </div>
+        </aside>
+
+        <div>
+          <div id="suiteTabBar"></div>
+          <div id="runDetail">
+            <div class="card muted">选择左侧评测轮次查看 4 套公开基准总览、逐轮 Prefix Cache 诊断与单题明细。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: COMPARE -->
+    <section id="tab-compare" class="hidden">
+      <div class="card">
+        <h3><span>A/B 配对统计对比（95% Paired Task-Cluster Bootstrap CI）</span></h3>
+        <div style="display:grid; grid-template-columns: 1fr 1fr auto; gap:12px; align-items:end;">
+          <div>
+            <label class="muted">Baseline（旧基线）</label>
+            <select id="cmpBase"></select>
+          </div>
+          <div>
+            <label class="muted">Candidate（升级候选）</label>
+            <select id="cmpCand"></select>
+          </div>
+          <button class="primary" onclick="runCompare()">开始对比</button>
+        </div>
+      </div>
+      <div id="compareResult"></div>
+    </section>
+
+    <!-- TAB 3: LIVE RUNNER -->
+    <section id="tab-live" class="hidden">
+      <div class="card">
+        <h3>
+          <span>实时执行日志</span>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span id="activeJobStatus" class="pill">空闲</span>
+            <button id="cancelJobBtn" class="danger hidden" onclick="cancelActiveJob()">■ 中止任务</button>
+          </div>
+        </h3>
+        <div id="liveTerminal" class="terminal">点击右上角「▶ 在真机运行 Benchmark」即可实时流式观测真机执行进度。</div>
+      </div>
+      <div class="card">
+        <h3><span>近期任务队列</span></h3>
+        <div id="jobHistory" class="muted">暂无执行任务</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- RUN MODAL -->
+  <div id="runModal" class="modal-backdrop">
+    <div class="modal">
+      <h3 style="margin-top:0;">在真机运行 Harness Benchmark</h3>
+      <div class="form-row">
+        <label>测试套件</label>
+        <select id="suiteSelect" onchange="onSuiteChange()"></select>
+        <div id="suiteDesc" class="muted" style="margin-top:6px;"></div>
+      </div>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+        <div class="form-row">
+          <label>切片规模</label>
+          <select id="sliceSelect"></select>
+        </div>
+        <div class="form-row">
+          <label>版本/实验标签（用于目录与趋势图命名）</label>
+          <input id="tagInput" type="text" value="device-baseline" placeholder="如 wave1-prefix-freeze" />
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+        <div class="form-row">
+          <label>目标真机 Serial</label>
+          <input id="serialInput" type="text" placeholder="自动使用已连接设备" />
+        </div>
+        <div class="form-row">
+          <label>安全预算上限（¥ CNY，超限自动停并可续跑）</label>
+          <input id="budgetInput" type="number" value="40" min="0" step="1" />
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+        <div class="form-row">
+          <label>长尾干扰工具数（持有税套件生效）</label>
+          <input id="noiseInput" type="number" value="80" min="0" max="200" />
+        </div>
+        <div class="form-row">
+          <label>Ollama 反代端口（可选，如 11434）</label>
+          <input id="ollamaPortInput" type="number" placeholder="留空不启用" />
+        </div>
+      </div>
+      <div class="form-row">
+        <label>外部公开集 JSONL 路径（可选，如 MCPMark / CompactBench / MobileWorld）</label>
+        <input id="datasetPathInput" type="text" placeholder="留空则运行内置标准切片" />
+      </div>
+      <div id="costNotice" class="pill warn" style="margin-bottom:14px; display:flex;">提示：云端真机套件将使用真机当前激活模型，会产生少量 API 额度消耗。</div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button onclick="closeRunModal()">取消</button>
+        <button class="primary" onclick="submitJob()">▶ 立即开始执行</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let state = {
+      doctor: null,
+      suites: [],
+      runs: [],
+      rounds: [],
+      trend: [],
+      selectedRoundId: null,
+      selectedSuiteKey: 'summary',
+      selectedRunId: null,
+      currentRun: null,
+      expandedSamples: new Set(),
+      sampleFilter: 'all',
+      sampleQuery: '',
+      autoRefresh: true,
+      autoRefreshTimer: null,
+      activeJobId: null,
+      activeEventSource: null,
+    };
+
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    const pct = (v) => (v == null ? '-' : (Number(v) * 100).toFixed(1) + '%');
+    const num = (v, d=0) => (v == null ? '-' : Number(v).toLocaleString('en-US', {maximumFractionDigits: d, minimumFractionDigits: d}));
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.tab === name));
+      ['overview', 'compare', 'live'].forEach(t => document.getElementById('tab-' + t).classList.toggle('hidden', t !== name));
+      if (name === 'compare') populateCompareSelects();
+      if (name === 'live') loadJobs();
+    }
+
+    async function loadDoctor() {
+      const res = await fetch('/api/doctor').then(r => r.json());
+      state.doctor = res;
+      const strip = document.getElementById('statusStrip');
+      const pills = [];
+      if (res.selected_serial) {
+        const dev = (res.devices || []).find(d => d.serial === res.selected_serial);
+        pills.push(`<span class="pill ok">📱 ${esc(res.selected_serial)}${dev && dev.model ? ' · ' + esc(dev.model) : ''}</span>`);
+        const si = document.getElementById('serialInput');
+        if (!si.value) si.value = res.selected_serial;
+      } else {
+        pills.push('<span class="pill warn">📱 未检测到授权 Android 设备</span>');
+      }
+      pills.push(res.bothy_socket_reachable
+        ? `<span class="pill ok">⚡ Bothy v${esc(res.protocol_version)} (${esc(res.server_info?.version || '')})</span>`
+        : '<span class="pill err">⚡ Bothy Socket 未就绪</span>');
+      pills.push(res.accessibility_enabled
+        ? '<span class="pill ok">♿ 无障碍已开启</span>'
+        : '<span class="pill warn">♿ 无障碍未开启</span>');
+      if (res.active_model?.model) {
+        const eff = res.active_model.variant || 'none';
+        pills.push(`<span class="pill info">🧠 ${esc(res.active_model.provider || '')} · ${esc(res.active_model.model)}</span>`);
+        pills.push(`<span class="pill info">💭 思考强度: ${esc(eff)}</span>`);
+      }
+      strip.innerHTML = pills.join('');
+    }
+
+    async function loadSuites() {
+      const res = await fetch('/api/suites').then(r => r.json());
+      state.suites = res.suites || [];
+      const sel = document.getElementById('suiteSelect');
+      sel.innerHTML = state.suites.map(s => `<option value="${esc(s.key)}">${esc(s.title)}</option>`).join('');
+      onSuiteChange();
+    }
+
+    function onSuiteChange() {
+      const key = document.getElementById('suiteSelect').value;
+      const suite = state.suites.find(s => s.key === key);
+      if (!suite) return;
+      document.getElementById('suiteDesc').textContent = suite.description;
+      document.getElementById('sliceSelect').innerHTML = (suite.slices || [])
+        .map(sl => `<option value="${esc(sl.id)}">${esc(sl.label)}</option>`).join('');
+      const notice = document.getElementById('costNotice');
+      if (suite.uses_api) {
+        notice.className = 'pill warn';
+        notice.textContent = '提示：真机云端套件会调用真机当前激活模型，产生少量 API 额度消耗（可用 Smoke 1 题先验通）。';
+      } else {
+        notice.className = 'pill ok';
+        notice.textContent = '0 API 费用：离线 Mock 套件仅在本地验证运行时与 metrics-export.v1.json 指标链路。';
+      }
+    }
+
+    async function loadRuns(autoSelectLatest = false) {
+      const res = await fetch('/api/runs').then(r => r.json());
+      state.runs = res.runs || [];
+      state.rounds = res.rounds || [];
+      state.trend = res.trend || [];
+      document.getElementById('runCount').textContent = `${state.rounds.length} 轮`;
+      populateCompareSelects();
+      if (state.rounds.length > 0 && (autoSelectLatest || !state.selectedRoundId || !state.rounds.some(x => x.id === state.selectedRoundId))) {
+        state.selectedRoundId = state.rounds[0].id;
+        state.selectedSuiteKey = 'summary';
+        state.selectedRunId = null;
+      }
+      renderRoundList();
+      await renderActiveRoundView();
+    }
+
+    function getSelectedRound() {
+      return state.rounds.find(r => r.id === state.selectedRoundId) || state.rounds[0] || null;
+    }
+
+    function renderRoundList() {
+      const container = document.getElementById('runList');
+      if (!state.rounds.length) {
+        container.innerHTML = '<div class="muted">暂无 .eval 跑批日志，请点击右上角运行一次基线。</div>';
+        return;
+      }
+      container.innerHTML = state.rounds.map(rd => {
+        const s = rd.summary || {};
+        const planned = s.planned_tasks || s.tasks || 0;
+        const progPct = planned > 0 ? Math.min(100, (s.tasks / planned) * 100) : 0;
+        const statusPill = rd.status === 'running'
+          ? `<span class="pill info" style="padding:1px 7px;">● 进行中 ${s.suites_done}/${s.suites_present}</span>`
+          : (rd.status === 'completed'
+            ? `<span class="pill ok" style="padding:1px 7px;">✓ 已完成 ${s.suites_done}/${s.suites_present}</span>`
+            : `<span class="pill warn" style="padding:1px 7px;">部分 ${s.suites_done}/${s.suites_present}</span>`);
+        const miniGrid = (rd.suites || []).map(st => {
+          const pr = st.primary_run;
+          if (!pr) {
+            return `<div class="round-mini-cell"><span class="sname">${esc(st.short_name)}</span><span class="sval" style="color:var(--muted);">未运行</span></div>`;
+          }
+          const ps = pr.summary || {};
+          const dot = pr.status === 'started' ? '<span style="color:#38bdf8;">●</span>' : (pr.status === 'success' ? '<span style="color:#22c55e;">✓</span>' : '<span style="color:#f59e0b;">!</span>');
+          const metric = pr.status === 'started'
+            ? `${ps.tasks}/${ps.planned_tasks || ps.tasks}`
+            : pct(ps.pass_rate);
+          return `<div class="round-mini-cell" title="${esc(st.title)}"><span class="sname">${dot} ${esc(st.short_name)}</span><span class="sval">${metric}</span></div>`;
+        }).join('');
+        return `<div class="run-item ${rd.id === state.selectedRoundId ? 'active' : ''}" onclick="selectRound('${esc(rd.id)}')">
+          <div class="top">
+            <span class="tag">${esc(rd.title)}</span>
+            ${statusPill}
+          </div>
+          ${rd.subtitle ? `<div class="muted" style="margin-bottom:5px;">${esc(rd.subtitle)}</div>` : ''}
+          <div class="sub">
+            ${s.model ? `<span class="mono" style="color:#7dd3fc;">${esc(s.model)}</span>` : ''}
+            ${s.reasoning_effort ? `<span class="mono">effort:${esc(s.reasoning_effort)}</span>` : ''}
+            <span class="mono">Cache ${pct(s.cache_hit_rate)}</span>
+            <span class="mono">¥${Number(s.estimated_cost_cny || 0).toFixed(2)}</span>
+          </div>
+          <div class="prog-bar" title="总进度 ${s.tasks}/${planned}"><div class="prog-fill" style="width:${progPct.toFixed(1)}%"></div></div>
+          <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin-top:3px;">
+            <span class="mono">总进度 ${s.tasks}/${planned} 题</span>
+            <span class="mono">${progPct.toFixed(0)}%</span>
+          </div>
+          <div class="round-mini-grid">${miniGrid}</div>
+        </div>`;
+      }).join('');
+    }
+
+    async function selectRound(roundId) {
+      if (state.selectedRoundId !== roundId) {
+        state.selectedRoundId = roundId;
+        state.selectedSuiteKey = 'summary';
+        state.selectedRunId = null;
+        state.currentRun = null;
+        state.expandedSamples = new Set();
+        state.sampleFilter = 'all';
+        state.sampleQuery = '';
+      }
+      renderRoundList();
+      await renderActiveRoundView();
+    }
+
+    async function selectSuiteTab(suiteKey, specificRunId = null) {
+      const switched = state.selectedSuiteKey !== suiteKey || (specificRunId && state.selectedRunId !== specificRunId);
+      state.selectedSuiteKey = suiteKey;
+      if (switched) {
+        state.expandedSamples = new Set();
+        state.sampleFilter = 'all';
+        state.sampleQuery = '';
+      }
+      if (suiteKey === 'summary') {
+        state.selectedRunId = null;
+        state.currentRun = null;
+      } else {
+        const rd = getSelectedRound();
+        const st = rd ? (rd.suites || []).find(x => x.suite_key === suiteKey) : null;
+        state.selectedRunId = specificRunId || (st && st.primary_run ? st.primary_run.id : null);
+      }
+      await renderActiveRoundView();
+    }
+
+    async function renderActiveRoundView() {
+      const rd = getSelectedRound();
+      const tabBar = document.getElementById('suiteTabBar');
+      const detail = document.getElementById('runDetail');
+      if (!rd) {
+        tabBar.innerHTML = '';
+        detail.innerHTML = '<div class="card muted">暂无评测记录，点击右上角运行公开 Benchmark。</div>';
+        return;
+      }
+      const tabs = [`<button class="suite-tab ${state.selectedSuiteKey === 'summary' ? 'active' : ''}" onclick="selectSuiteTab('summary')">📊 本轮总览</button>`];
+      for (const st of (rd.suites || [])) {
+        const pr = st.primary_run;
+        const ps = pr ? (pr.summary || {}) : null;
+        const badge = !pr ? '未运行'
+          : (pr.status === 'started' ? `${ps.tasks}/${ps.planned_tasks || ps.tasks} ●` : `${ps.passed}/${ps.tasks}`);
+        const extraStyle = !pr ? 'opacity:0.55;' : '';
+        tabs.push(`<button class="suite-tab ${state.selectedSuiteKey === st.suite_key ? 'active' : ''}" style="${extraStyle}" onclick="selectSuiteTab('${esc(st.suite_key)}')">
+          <span>${esc(st.short_name)}</span>
+          <span class="mono" style="font-size:11px; color:${pr && pr.status === 'started' ? '#38bdf8' : 'inherit'};">(${badge})</span>
+        </button>`);
+      }
+      tabBar.innerHTML = `<div class="suite-tabs">${tabs.join('')}</div>`;
+
+      if (state.selectedSuiteKey === 'summary') {
+        renderRoundSummary(rd);
+        return;
+      }
+      const st = (rd.suites || []).find(x => x.suite_key === state.selectedSuiteKey);
+      if (!st || !st.primary_run) {
+        detail.innerHTML = `<div class="card muted">「${esc(rd.title)}」尚未运行 ${esc(st ? st.title : state.selectedSuiteKey)}。</div>`;
+        return;
+      }
+      const targetId = (state.selectedRunId && (st.history_runs || []).some(h => h.id === state.selectedRunId))
+        ? state.selectedRunId
+        : st.primary_run.id;
+      state.selectedRunId = targetId;
+      const run = await fetch(`/api/runs/${encodeURIComponent(targetId)}`).then(r => r.json());
+      state.currentRun = run;
+      renderRunDetail(run, st);
+    }
+
+    function renderRoundChart(rd) {
+      const suites = (rd.suites || []).filter(st => st.primary_run);
+      if (!suites.length) return '<div class="muted">尚无图表数据</div>';
+      const W = 760, H = 175, padL = 44, padR = 24, padT = 18, padB = 34;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const yPct = (p) => padT + (1 - Math.max(0, Math.min(1, p))) * plotH;
+      const grid = [0, 0.25, 0.5, 0.75, 1.0].map(v => {
+        const y = yPct(v);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(148,163,184,0.14)" />
+                <text x="${padL - 6}" y="${y + 4}" text-anchor="end" fill="#94a3b8" font-size="10">${Math.round(v*100)}%</text>`;
+      }).join('');
+      const slot = plotW / Math.max(1, suites.length);
+      const barW = Math.min(34, slot * 0.24);
+      const bars = suites.map((st, i) => {
+        const s = st.primary_run.summary || {};
+        const cx = padL + slot * (i + 0.5);
+        const yp = yPct(s.pass_rate || 0), yc = yPct(s.cache_hit_rate || 0);
+        const hp = Math.max(2, (padT + plotH) - yp), hc = Math.max(2, (padT + plotH) - yc);
+        return `<rect x="${cx - barW - 3}" y="${yp}" width="${barW}" height="${hp}" rx="4" fill="#38bdf8"><title>${esc(st.short_name)} Pass ${pct(s.pass_rate)}</title></rect>
+                <text x="${cx - barW/2 - 3}" y="${yp - 4}" text-anchor="middle" fill="#7dd3fc" font-size="10">${pct(s.pass_rate)}</text>
+                <rect x="${cx + 3}" y="${yc}" width="${barW}" height="${hc}" rx="4" fill="#22c55e"><title>${esc(st.short_name)} Cache ${pct(s.cache_hit_rate)}</title></rect>
+                <text x="${cx + barW/2 + 3}" y="${yc - 4}" text-anchor="middle" fill="#86efac" font-size="10">${pct(s.cache_hit_rate)}</text>
+                <text x="${cx}" y="${H - 10}" text-anchor="middle" fill="#cbd5e1" font-size="11">${esc(st.short_name)}</text>`;
+      }).join('');
+      return `<svg class="trend" viewBox="0 0 ${W} ${H}">${grid}${bars}</svg>
+        <div class="chips" style="margin-top:4px;">
+          <span class="chip" style="color:#7dd3fc;">■ Pass Rate (W)</span>
+          <span class="chip" style="color:#86efac;">■ Prefix Cache Hit Rate</span>
+        </div>`;
+    }
+
+    function observationChips(s) {
+      const counts = obj => Object.entries(obj || {}).map(([name, n]) => esc(name) + ' ' + n).join(' · ');
+      const chips = [
+        `请求头变化 ${num(s.header_changed)}`,
+        `延迟工具扩展 ${num(s.deferred_tools_added)}`,
+        `有效前缀改写 ${num(s.effective_prefix_rewritten)}（可核验 ${s.prefix_samples_measured}/${s.tasks} 题）`,
+        `每成功题未缓存输入 ${num(s.uncached_input_per_success)} tokens`,
+        `模型 E2E ${num(s.model_e2e_tps, 1)} tok/s`,
+        `Agent 墙钟 ${num(s.agent_wall_tps, 1)} tok/s`,
+        `任务耗时 P50 / P95 ${num(s.task_wall_seconds_p50, 1)} / ${num(s.task_wall_seconds_p95, 1)} s`,
+        `Runtime · ${counts(s.runtime_status_counts)}`,
+        `AppServer · ${counts(s.app_server_outcome_counts)}`,
+        `评分器 · ${counts(s.scorer_status_counts)}`,
+        `无回复 ${s.no_answer_count}`,
+      ];
+      if (s.beam_judges?.length) chips.push(`BEAM · ${esc(s.beam_judges.join(', '))}`);
+      if (s.strict_pass_rate != null) chips.push(`BEAM 严格通过 ${pct(s.strict_pass_rate)} · 原始评分 ${pct(s.raw_scorer_pass_rate)}`);
+      for (const [key, label] of [['db_mutation', '预期改库'], ['read_only', '只读']]) {
+        const g = s[key];
+        if (g) chips.push(`τ² ${label} · 整题 ${g.passed}/${g.tasks} (${pct(g.pass_rate)}) · DB 匹配 ${g.db_matches}/${g.tasks}`);
+      }
+      for (const [key, label] of [['transfer_ok_rate', '转人工'], ['communicate_ok_rate', '回复断言'], ['confirmation_ok_rate', '确认流程']]) {
+        if (s[key] != null) chips.push(`τ² ${label} ${pct(s[key])}`);
+      }
+      return '<div class="chips" style="margin-bottom:14px">' + chips.map(c => `<span class="chip">${c}</span>`).join('') + '</div>';
+    }
+
+    function renderRoundSummary(rd) {
+      const s = rd.summary || {};
+      const planned = s.planned_tasks || s.tasks || 0;
+      const progPct = planned > 0 ? Math.min(100, (s.tasks / planned) * 100) : 0;
+      const rowsHtml = (rd.suites || []).map(st => {
+        const pr = st.primary_run;
+        if (!pr) {
+          return `<tr><td><strong>${esc(st.title)}</strong></td><td colspan="7" class="muted">尚未开始</td></tr>`;
+        }
+        const ps = pr.summary || {};
+        const pPlanned = ps.planned_tasks || ps.tasks || 0;
+        const stPill = pr.status === 'started'
+          ? '<span class="pill info" style="padding:1px 7px;">⏳ 运行中</span>'
+          : (pr.status === 'success' ? '<span class="pill ok" style="padding:1px 7px;">✓ 完成</span>' : '<span class="pill warn" style="padding:1px 7px;">中断</span>');
+        const extraHist = (st.history_runs || []).length > 1
+          ? ` <span class="muted" style="font-size:11px;">(+${st.history_runs.length - 1} 次历史)</span>` : '';
+        return `<tr class="suite-row-click" onclick="selectSuiteTab('${esc(st.suite_key)}')">
+          <td><strong>${esc(st.short_name)}</strong><div class="muted" style="font-size:11px;">${esc(pr.tag)}${extraHist}</div></td>
+          <td class="num">${ps.tasks}/${pPlanned}</td>
+          <td class="num" style="color:#7dd3fc; font-weight:700;">${pct(ps.pass_rate)} <span class="muted">(${ps.passed}/${ps.tasks})</span></td>
+          <td class="num" style="color:#86efac;">${pct(ps.cache_hit_rate)}</td>
+          <td class="num" style="color:${ps.effective_prefix_rewritten > 0 ? '#fca5a5' : '#86efac'};">${num(ps.effective_prefix_rewritten)} / ${num(ps.deferred_tools_added)}</td>
+          <td class="num">${ps.decode_tps != null ? ps.decode_tps + ' tok/s' : '-'}</td>
+          <td class="num">${ps.max_sampled_post_turn_pss_mb != null ? ps.max_sampled_post_turn_pss_mb + ' MB' : '-'}</td>
+          <td class="num">¥${Number(ps.estimated_cost_cny || 0).toFixed(2)}</td>
+          <td>${stPill}</td>
+        </tr>`;
+      }).join('');
+
+      const spendHint = s.total_spend_cny > s.estimated_cost_cny + 0.01
+        ? `含历史重试累计 ¥${Number(s.total_spend_cny).toFixed(2)}`
+        : `总耗时 ${Math.round((s.wall_seconds || 0) / 60)} min`;
+
+      document.getElementById('runDetail').innerHTML = `
+        <div class="card">
+          <h3>
+            <span>${esc(rd.title)}${rd.subtitle ? ` · <span class="muted">${esc(rd.subtitle)}</span>` : ''}</span>
+            <span style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${s.model ? `<span class="pill info">🧠 ${esc(s.model)}</span>` : ''}
+              ${s.reasoning_effort ? `<span class="pill" style="color:#d8b4fe;border-color:rgba(168,85,247,0.4);">💭 effort: ${esc(s.reasoning_effort)}</span>` : ''}
+              ${rd.status === 'running' ? '<span class="pill info">⏳ 每 5 秒自动刷新</span>' : '<span class="pill ok">✓ 已归档</span>'}
+            </span>
+          </h3>
+          ${rd.status === 'running' ? `
+          <div style="margin-bottom:14px; padding:10px 12px; border-radius:9px; border:1px solid rgba(56,189,248,0.4); background:rgba(56,189,248,0.08);">
+            <div style="display:flex; justify-content:space-between; font-size:12px;">
+              <strong style="color:#7dd3fc;">⏳ 本轮评测进行中（点击下方任意测试集查看单题实时详情）</strong>
+              <span class="mono">${s.tasks} / ${planned} 题 (${progPct.toFixed(0)}%)</span>
+            </div>
+            <div class="prog-bar"><div class="prog-fill" style="width:${progPct.toFixed(1)}%"></div></div>
+          </div>` : ''}
+          <div class="kpi-grid">
+            <div class="kpi"><div class="label">本轮总进度</div><div class="val">${s.tasks}/${planned}</div><div class="hint">${s.suites_done}/${s.suites_present} 套件完赛 (${progPct.toFixed(0)}%)</div></div>
+            <div class="kpi"><div class="label">累计通过题数</div><div class="val" style="color:#7dd3fc;">${pct(s.pass_rate)}</div><div class="hint">${s.passed} / ${s.tasks} 题通过</div></div>
+            <div class="kpi"><div class="label">加权 Cache Hit</div><div class="val" style="color:#86efac;">${pct(s.cache_hit_rate)}</div><div class="hint">未缓存输入 ${num(s.uncached_input_tokens)} tokens</div></div>
+            <div class="kpi"><div class="label">平均 Decode 速度</div><div class="val" style="color:#7dd3fc;">${s.decode_tps != null ? s.decode_tps + ' tok/s' : '-'}</div><div class="hint">${s.model_e2e_tps != null ? '模型 E2E ' + s.model_e2e_tps + ' tok/s' : '输出吞吐'}</div></div>
+            <div class="kpi"><div class="label">结束采样 PSS 最大值</div><div class="val">${s.max_sampled_post_turn_pss_mb != null ? s.max_sampled_post_turn_pss_mb + ' MB' : '-'}</div><div class="hint">每题结束时采样</div></div>
+            <div class="kpi"><div class="label">本轮预估费用</div><div class="val">¥${Number(s.estimated_cost_cny || 0).toFixed(2)}</div><div class="hint">${spendHint}</div></div>
+          </div>
+          ${observationChips(s)}
+          <h3 style="margin-top:6px;"><span>公开测试集明细</span><span class="muted">点击任意行进入逐题详情</span></h3>
+          <table>
+            <thead><tr><th>测试集</th><th class="num">进度</th><th class="num">通过率</th><th class="num">Cache Hit</th><th class="num">改写 / 延迟扩展</th><th class="num">Decode</th><th class="num">结束采样 PSS 最大值</th><th class="num">费用</th><th>状态</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3><span>本轮各测试集表现对比（通过率 vs Prefix Cache 命中率）</span><span class="muted">${esc(rd.title)}</span></h3>
+          ${renderRoundChart(rd)}
+        </div>`;
+    }
+
+    async function selectRun(runId) {
+      const switched = state.selectedRunId !== runId;
+      state.selectedRunId = runId;
+      if (switched) {
+        state.expandedSamples = new Set();
+        state.sampleFilter = 'all';
+        state.sampleQuery = '';
+      }
+      await renderActiveRoundView();
+    }
+
+    function toggleSample(sampleId) {
+      if (state.expandedSamples.has(sampleId)) state.expandedSamples.delete(sampleId);
+      else state.expandedSamples.add(sampleId);
+      if (state.currentRun) renderRunDetail(state.currentRun);
+    }
+
+    function setSampleFilter(f) {
+      state.sampleFilter = f;
+      if (state.currentRun) renderRunDetail(state.currentRun);
+    }
+
+    function setSampleQuery(q) {
+      state.sampleQuery = q || '';
+      if (state.currentRun) renderSampleListOnly(state.currentRun);
+    }
+
+    function renderSampleListOnly(run) {
+      const box = document.getElementById('sampleListContainer');
+      if (!box) { renderRunDetail(run); return; }
+      const allSamples = run.samples || [];
+      const q = (state.sampleQuery || '').trim().toLowerCase();
+      const filtered = allSamples.filter(sp => {
+        if (state.sampleFilter === 'fail' && sp.passed) return false;
+        if (state.sampleFilter === 'pass' && !sp.passed) return false;
+        if (state.sampleFilter === 'div' && !(((sp.metrics || {}).prefix || {}).effective_prefix_rewritten > 0)) return false;
+        if (q && !sp.id.toLowerCase().includes(q) && !(sp.input || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+      box.innerHTML = filtered.length ? filtered.map((sp, idx) => {
+        const hm = sp.metrics || {};
+        const pref = hm.prefix || {};
+        const lat = hm.latency || {};
+        const isOpen = state.expandedSamples.has(sp.id);
+        const divN = pref.effective_prefix_rewritten ?? "-";
+        const cnyStr = sp.estimated_cost_cny != null ? `¥${Number(sp.estimated_cost_cny).toFixed(3)}` : '-';
+        return `<div class="sample-row ${isOpen ? 'open' : ''}">
+          <div class="sample-summary" onclick="toggleSample('${esc(sp.id)}')">
+            <div class="sample-summary-left">
+              <span class="sample-chev">▶</span>
+              ${sp.passed ? '<span class="pill ok" style="padding:1px 7px;">PASS</span>' : '<span class="pill err" style="padding:1px 7px;">FAIL</span>'}
+              <span class="sample-title mono" title="${esc(sp.id)}">#${idx + 1} ${esc(sp.id)}</span>
+            </div>
+            <div class="sample-summary-right">
+              <span class="chip">Calls ${hm.model_calls ?? '-'}</span>
+              <span class="chip">Cache ${pct(hm.cache_hit_rate)}</span>
+              <span class="chip" style="${divN > 0 ? 'color:#fca5a5;border-color:rgba(239,68,68,0.4);' : ''}">改写 ${divN}</span>
+              ${sp.decode_tps != null ? `<span class="chip" style="color:#86efac;">${sp.decode_tps} tok/s</span>` : ''}
+              <span class="chip">${lat.wall_seconds != null ? lat.wall_seconds + 's' : '-'}</span>
+              <span class="chip">${cnyStr}</span>
+            </div>
+          </div>
+          ${isOpen ? renderSampleBody(sp) : ''}
+        </div>`;
+      }).join('') : '<div class="muted" style="padding:16px 4px;">当前筛选条件下暂无题目。</div>';
+    }
+
+    function expandAllSamples(open) {
+      if (!state.currentRun) return;
+      if (open) (state.currentRun.samples || []).forEach(sp => state.expandedSamples.add(sp.id));
+      else state.expandedSamples.clear();
+      renderRunDetail(state.currentRun);
+    }
+
+    function renderSampleBody(sp) {
+      const hm = sp.metrics || {};
+      const tok = hm.tokens || {};
+      const pref = hm.prefix || {};
+      const lat = hm.latency || {};
+      const tools = hm.tools || {};
+      const totalTok = Math.max(1, (tok.cache_read || 0) + (tok.uncached_input || 0) + (tok.output || 0));
+      const wCache = ((tok.cache_read || 0) / totalTok) * 100;
+      const wUnc = ((tok.uncached_input || 0) / totalTok) * 100;
+      const wOut = ((tok.output || 0) / totalTok) * 100;
+
+      const flow = (pref.comparisons || []).map((c, idx) => {
+        const ptr = c.pointer ? ` · ${esc(c.pointer)} (${esc(c.detail)})` : '';
+        const status = c.status;
+        return `<div class="prefix-step ${esc(status)}">#${idx + 1} seq=${c.seq} ${esc(status)}${ptr}</div>`;
+      }).join('');
+
+      const toolChips = Object.entries(tools.by_name || {})
+        .map(([k, v]) => `<span class="chip">${esc(k)} ×${v}</span>`).join('');
+
+      const checksRows = (sp.checks || []).map(ch => {
+        const label = ch.path || ch.required_tool || ch.must_contain || ch.must_not_contain || ch.verify_cmd || 'check';
+        const exp = ch.expected !== undefined ? JSON.stringify(ch.expected) : (ch.op || '');
+        const act = ch.actual !== undefined ? JSON.stringify(ch.actual) : (ch.called !== undefined ? String(ch.called) : '');
+        return `<tr>
+          <td class="mono">${esc(label)}</td>
+          <td class="mono">${esc(ch.op || '')}</td>
+          <td class="mono">${esc(exp)}</td>
+          <td class="mono">${esc(act)}</td>
+          <td>${ch.ok ? '<span class="pill ok">PASS</span>' : '<span class="pill err">FAIL</span>'}</td>
+        </tr>`;
+      }).join('');
+
+      let expPretty = '';
+      if (sp.explanation) {
+        try { expPretty = JSON.stringify(JSON.parse(sp.explanation), null, 2); }
+        catch { expPretty = sp.explanation; }
+      }
+
+      return `<div class="sample-body">
+        <div class="muted" style="margin-bottom:8px;">
+          <strong>题目描述</strong> ${sp.thread_id ? `<span class="mono" style="margin-left:8px;">thread=${esc(sp.thread_id)}</span>` : ''}
+        </div>
+        <div class="answer-box" style="margin-top:0; max-height:140px;">${esc(sp.input)}</div>
+
+        <div style="margin-top:10px;">
+          <div class="muted">Token 构成（Startup: <strong class="mono">${num(tok.startup_overhead)}</strong> · Cache Read: <strong class="mono" style="color:#86efac;">${num(tok.cache_read)}</strong> · Uncached: <strong class="mono" style="color:#fde68a;">${num(tok.uncached_input)}</strong> · Output: <strong class="mono" style="color:#7dd3fc;">${num(tok.output)}</strong>）</div>
+          <div class="bar-stack">
+            <div class="bar-cache" style="width:${wCache.toFixed(1)}%"></div>
+            <div class="bar-uncached" style="width:${wUnc.toFixed(1)}%"></div>
+            <div class="bar-output" style="width:${wOut.toFixed(1)}%"></div>
+          </div>
+        </div>
+
+        <div style="margin-top:10px;">
+          <div class="muted">逐请求前缀 · 改写 ${num(pref.effective_prefix_rewritten)} · 延迟扩展 ${num(pref.deferred_tools_added)} · 请求头变化 ${num(pref.header_changed)}</div>
+          <div class="prefix-flow">${flow || '<span class="muted">无请求记录</span>'}</div>
+        </div>
+
+        <div class="chips" style="margin-top:10px;">
+          ${sp.model ? `<span class="chip" style="color:#7dd3fc;">🧠 ${esc(sp.model)}</span>` : ''}
+          ${sp.reasoning_effort ? `<span class="chip" style="color:#d8b4fe;">💭 effort: ${esc(sp.reasoning_effort)}</span>` : ''}
+          ${sp.decode_tps != null ? `<span class="chip" style="color:#86efac;">⚡ Decode ${sp.decode_tps} tok/s</span>` : ''}
+          ${sp.model_e2e_tps != null ? `<span class="chip">模型 E2E ${sp.model_e2e_tps} tok/s</span>` : ''}
+          ${toolChips}
+          <span class="chip">Runtime ${esc(sp.runtime_status)}</span>
+          <span class="chip">AppServer ${esc(sp.app_server_outcome ?? '-')}</span>
+          <span class="chip">评分器 ${esc(sp.scorer_status)}</span>
+          ${sp.strict_pass != null ? '<span class="chip">BEAM 严格 ' + (sp.strict_pass ? 'PASS' : 'FAIL') + ' · 原始 ' + (sp.raw_scorer_pass ? 'PASS' : 'FAIL') + '</span>' : ''}
+          <span class="chip">用户追问 ${sp.user_interactions?.length ?? 0}</span>
+          ${sp.aw_clock ? `<span class="chip">${esc(sp.aw_clock.mode)} · ${esc(sp.aw_clock.device_datetime)}</span>` : ''}
+          <span class="chip">Agent 墙钟 ${num(sp.agent_wall_tps, 1)} tok/s</span>
+          <span class="chip">任务 ${lat.task_wall_seconds ?? '-'}s</span>
+          <span class="chip">Span ${lat.span_wall_seconds ?? '-'}s</span>
+          <span class="chip">TTFT P50 ${lat.ttft_ms_p50 ?? '-'}ms</span>
+          <span class="chip">Tools ${lat.tool_union_ms ?? '-'}ms</span>
+          <span class="chip">SQLite Flush ${lat.flush_ms_total ?? '-'}ms</span>
+          ${sp.max_sampled_post_turn_pss_mb != null ? `<span class="chip">结束采样 PSS ${num(sp.max_sampled_post_turn_pss_mb, 1)} MB</span>` : ''}
+        </div>
+
+        ${checksRows ? `<table style="margin-top:10px;"><thead><tr><th>断言项</th><th>Op</th><th>期望</th><th>实测</th><th>结果</th></tr></thead><tbody>${checksRows}</tbody></table>` : ''}
+        ${expPretty ? `<div class="muted" style="margin-top:10px;"><strong>官方评分明细</strong></div><div class="answer-box mono">${esc(expPretty)}</div>` : ''}
+        ${sp.answer ? `<div class="muted" style="margin-top:10px;"><strong>模型最终回复</strong></div><div class="answer-box">${esc(sp.answer)}</div>` : ''}
+      </div>`;
+    }
+
+    function renderRunDetail(run, suiteCtx = null) {
+      if (!suiteCtx) {
+        const rd = getSelectedRound();
+        suiteCtx = rd ? (rd.suites || []).find(x => x.suite_key === state.selectedSuiteKey) || null : null;
+      }
+      const s = run.summary;
+      const el = document.getElementById('runDetail');
+      const allSamples = run.samples || [];
+      const passCnt = allSamples.filter(sp => sp.passed).length;
+      const failCnt = allSamples.length - passCnt;
+      const divCnt = allSamples.filter(sp => ((sp.metrics || {}).prefix || {}).effective_prefix_rewritten > 0).length;
+      const hist = (suiteCtx && suiteCtx.history_runs && suiteCtx.history_runs.length > 1) ? suiteCtx.history_runs : [];
+      const histSelect = hist.length ? `<select style="width:auto; padding:4px 8px; font-size:12px;" onchange="selectSuiteTab('${esc(suiteCtx.suite_key)}', this.value)">
+        ${hist.map((h, i) => `<option value="${esc(h.id)}" ${h.id === run.id ? 'selected' : ''}>${i === 0 ? '最新主记录 · ' : '历史记录 · '}${esc(h.tag)} (${h.summary.tasks}/${h.summary.planned_tasks || h.summary.tasks}, W ${pct(h.summary.pass_rate)})</option>`).join('')}
+      </select>` : '';
+
+      const q = (state.sampleQuery || '').trim().toLowerCase();
+      const filtered = allSamples.filter(sp => {
+        if (state.sampleFilter === 'fail' && sp.passed) return false;
+        if (state.sampleFilter === 'pass' && !sp.passed) return false;
+        if (state.sampleFilter === 'div' && !(((sp.metrics || {}).prefix || {}).effective_prefix_rewritten > 0)) return false;
+        if (q && !sp.id.toLowerCase().includes(q) && !(sp.input || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const sampleHtml = filtered.length ? filtered.map((sp, idx) => {
+        const hm = sp.metrics || {};
+        const pref = hm.prefix || {};
+        const lat = hm.latency || {};
+        const isOpen = state.expandedSamples.has(sp.id);
+        const divN = pref.effective_prefix_rewritten ?? "-";
+        const cnyStr = sp.estimated_cost_cny != null ? `¥${Number(sp.estimated_cost_cny).toFixed(3)}` : '-';
+        return `<div class="sample-row ${isOpen ? 'open' : ''}">
+          <div class="sample-summary" onclick="toggleSample('${esc(sp.id)}')">
+            <div class="sample-summary-left">
+              <span class="sample-chev">▶</span>
+              ${sp.passed ? '<span class="pill ok" style="padding:1px 7px;">PASS</span>' : '<span class="pill err" style="padding:1px 7px;">FAIL</span>'}
+              <span class="sample-title mono" title="${esc(sp.id)}">#${idx + 1} ${esc(sp.id)}</span>
+            </div>
+            <div class="sample-summary-right">
+              <span class="chip">Calls ${hm.model_calls ?? '-'}</span>
+              <span class="chip">Cache ${pct(hm.cache_hit_rate)}</span>
+              <span class="chip" style="${divN > 0 ? 'color:#fca5a5;border-color:rgba(239,68,68,0.4);' : ''}">改写 ${divN}</span>
+              ${sp.decode_tps != null ? `<span class="chip" style="color:#86efac;">${sp.decode_tps} tok/s</span>` : ''}
+              <span class="chip">${lat.wall_seconds != null ? lat.wall_seconds + 's' : '-'}</span>
+              <span class="chip">${cnyStr}</span>
+            </div>
+          </div>
+          ${isOpen ? renderSampleBody(sp) : ''}
+        </div>`;
+      }).join('') : '<div class="muted" style="padding:16px 4px;">当前筛选条件下暂无题目。</div>';
+
+      const planned = s.planned_tasks || s.tasks || 0;
+      const progPct = planned > 0 ? Math.min(100, (s.tasks / planned) * 100) : 0;
+      const runningBanner = run.status === 'started' ? `
+        <div style="margin-bottom:14px; padding:10px 12px; border-radius:9px; border:1px solid rgba(56,189,248,0.4); background:rgba(56,189,248,0.08);">
+          <div style="display:flex; justify-content:space-between; font-size:12px;">
+            <strong style="color:#7dd3fc;">⏳ 正在后台执行中（每 5 秒自动刷新进度）</strong>
+            <span class="mono">${s.tasks} / ${planned} 题 (${progPct.toFixed(0)}%)</span>
+          </div>
+          <div class="prog-bar"><div class="prog-fill" style="width:${progPct.toFixed(1)}%"></div></div>
+        </div>` : '';
+
+      el.innerHTML = `
+        <div class="card">
+          <h3>
+            <span>
+              ${esc(run.tag)} · <span class="muted">${esc(run.task)} (${esc(run.suite || 'default')})</span>
+            </span>
+            <span style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              ${histSelect}
+              ${s.model ? `<span class="pill info">🧠 ${esc(s.model)}</span>` : ''}
+              ${s.reasoning_effort ? `<span class="pill" style="color:#d8b4fe;border-color:rgba(168,85,247,0.4);">💭 effort: ${esc(s.reasoning_effort)}</span>` : ''}
+              ${run.can_resume && run.status !== 'started' ? `<button class="primary" onclick="resumeRun('${esc(run.id)}', '${esc(run.tag)}')">↻ 从断点续跑</button>` : ''}
+              <span class="pill ${run.target_env === 'device' ? 'ok' : 'info'}">${run.target_env === 'device' ? '📱 ' + esc(run.serial || 'device') : '💻 JVM'}</span>
+            </span>
+          </h3>
+          ${runningBanner}
+          <div class="kpi-grid">
+            <div class="kpi"><div class="label">Pass Rate (W)</div><div class="val">${pct(s.pass_rate)}</div><div class="hint">${s.passed}/${s.tasks}${planned > s.tasks ? ' (共' + planned + '题)' : ''} 通过 (${esc(run.status)})</div></div>
+            <div class="kpi"><div class="label">Prefix Cache Hit</div><div class="val" style="color:#86efac;">${pct(s.cache_hit_rate)}</div><div class="hint">${num(s.total_cache_read_tokens)} / ${num(s.total_input_tokens)} in</div></div>
+            <div class="kpi"><div class="label">有效前缀改写</div><div class="val" style="color:${s.effective_prefix_rewritten > 0 ? '#fca5a5' : '#86efac'};">${num(s.effective_prefix_rewritten)}</div><div class="hint">延迟工具扩展 ${num(s.deferred_tools_added)} 次</div></div>
+            <div class="kpi"><div class="label">Token 速度 (Decode)</div><div class="val" style="color:#7dd3fc;">${s.decode_tps != null ? s.decode_tps + ' tok/s' : '-'}</div><div class="hint">${s.model_e2e_tps != null ? '模型 E2E ' + s.model_e2e_tps + ' tok/s · ' : ''}TTFT P50 ${s.ttft_ms_p50 != null ? s.ttft_ms_p50 + 'ms' : '-'}</div></div>
+            <div class="kpi"><div class="label">预估花费 / τ</div><div class="val">¥${Number(s.estimated_cost_cny || 0).toFixed(3)}</div><div class="hint">τ=${num(s.total_weighted_cost_tau)} · η=${num(s.efficiency_eta_per_m_tau, 2)}</div></div>
+            <div class="kpi"><div class="label">结束采样 PSS 最大值</div><div class="val">${s.max_sampled_post_turn_pss_mb != null ? s.max_sampled_post_turn_pss_mb + ' MB' : (s.wall_seconds + 's')}</div><div class="hint">总耗时 ${s.wall_seconds}s · 均 ${s.avg_model_calls} calls</div></div>
+          </div>
+
+          ${observationChips(s)}
+          <div class="sample-toolbar">
+            <div class="filter-group">
+              <button class="filter-btn ${state.sampleFilter==='all'?'active':''}" onclick="setSampleFilter('all')">全部 (${allSamples.length})</button>
+              <button class="filter-btn ${state.sampleFilter==='fail'?'active':''}" onclick="setSampleFilter('fail')">仅失败 (${failCnt})</button>
+              <button class="filter-btn ${state.sampleFilter==='pass'?'active':''}" onclick="setSampleFilter('pass')">仅通过 (${passCnt})</button>
+              <button class="filter-btn ${state.sampleFilter==='div'?'active':''}" onclick="setSampleFilter('div')">前缀改写 (${divCnt})</button>
+            </div>
+            <div class="filter-group">
+              <input class="sample-search" type="text" placeholder="按题名搜索..." value="${esc(state.sampleQuery)}" oninput="setSampleQuery(this.value)" />
+              <button class="filter-btn" onclick="expandAllSamples(false)">全部折叠</button>
+              <button class="filter-btn" onclick="expandAllSamples(true)">全部展开</button>
+            </div>
+          </div>
+          <div id="sampleListContainer">${sampleHtml}</div>
+        </div>`;
+    }
+
+    function populateCompareSelects() {
+      const opts = state.runs.map(r => `<option value="${esc(r.id)}">${esc(r.tag)} · ${esc(r.task.replace('bothy_bench/',''))} (W ${pct(r.summary.pass_rate)}, τ ${num(r.summary.total_weighted_cost_tau)})</option>`).join('');
+      const b = document.getElementById('cmpBase');
+      const c = document.getElementById('cmpCand');
+      const prevB = b.value, prevC = c.value;
+      b.innerHTML = opts; c.innerHTML = opts;
+      if (prevB && state.runs.some(r => r.id === prevB)) b.value = prevB;
+      else if (state.runs.length >= 2) b.value = state.runs[1].id;
+      if (prevC && state.runs.some(r => r.id === prevC)) c.value = prevC;
+      else if (state.runs.length >= 1) c.value = state.runs[0].id;
+    }
+
+    async function runCompare() {
+      const base = document.getElementById('cmpBase').value;
+      const cand = document.getElementById('cmpCand').value;
+      if (!base || !cand) return;
+      const res = await fetch(`/api/compare?baseline=${encodeURIComponent(base)}&candidate=${encodeURIComponent(cand)}`).then(r => r.json());
+      const cmp = res.comparison, b = cmp.baseline, c = cmp.candidate, d = cmp.delta;
+      document.getElementById('compareResult').innerHTML = `
+        <div class="card">
+          <h3>
+            <span>对比裁决（共同配对样本: ${cmp.shared_tasks} 题，ε = ${cmp.epsilon}）</span>
+            <span class="verdict ${esc(cmp.verdict)}">${esc(cmp.verdict)}</span>
+          </h3>
+          <div class="chips" style="margin-bottom:14px;">
+            <span class="chip">ΔQuality 95% CI: [${(d.quality_ci95[0]*100).toFixed(1)}pt, ${(d.quality_ci95[1]*100).toFixed(1)}pt]</span>
+            <span class="chip">ΔCost 95% CI: [${(d.cost_ratio_ci95[0]*100).toFixed(1)}%, ${(d.cost_ratio_ci95[1]*100).toFixed(1)}%]</span>
+            <span class="chip">Non-inferiority: ${d.non_inferior ? 'PASS' : 'FAIL'}</span>
+          </div>
+          <table>
+            <thead><tr><th>核心指标</th><th class="num">Baseline (${esc(res.baseline_run.tag)})</th><th class="num">Candidate (${esc(res.candidate_run.tag)})</th><th class="num">Delta</th></tr></thead>
+            <tbody>
+              <tr><td>Pass Rate (W)</td><td class="num">${pct(b.pass_rate)} (${b.passed}/${b.tasks})</td><td class="num">${pct(c.pass_rate)} (${c.passed}/${c.tasks})</td><td class="num">${(d.quality*100 >= 0 ? '+' : '') + (d.quality*100).toFixed(1)} pt</td></tr>
+              <tr><td>Weighted Cost (τ)</td><td class="num">${num(b.total_weighted_cost_tau, 1)}</td><td class="num">${num(c.total_weighted_cost_tau, 1)}</td><td class="num">${(d.cost_ratio*100 >= 0 ? '+' : '') + (d.cost_ratio*100).toFixed(1)}%</td></tr>
+              <tr><td>Efficiency (η = W/Mτ)</td><td class="num">${num(b.efficiency_eta_per_m_tau, 3)}</td><td class="num">${num(c.efficiency_eta_per_m_tau, 3)}</td><td class="num">${num(c.efficiency_eta_per_m_tau - b.efficiency_eta_per_m_tau, 3)}</td></tr>
+              <tr><td>Prefix Cache Hit Rate</td><td class="num">${pct(b.cache_hit_rate)}</td><td class="num">${pct(c.cache_hit_rate)}</td><td class="num">${(d.cache_hit_rate*100 >= 0 ? '+' : '') + (d.cache_hit_rate*100).toFixed(1)} pt</td></tr>
+              ${[['effective_prefix_rewritten','有效前缀改写'],['deferred_tools_added','延迟工具扩展'],['uncached_input_per_success','每成功题未缓存输入'],['model_e2e_tps','模型 E2E TPS'],['agent_wall_tps','Agent 墙钟 TPS'],['task_wall_seconds_p95','任务耗时 P95 (s)']].map(([key, label]) =>
+                `<tr><td>${label}</td><td class="num">${num(b[key],1)}</td><td class="num">${num(c[key],1)}</td><td class="num">${b[key] != null && c[key] != null ? num(c[key]-b[key],1) : '-'}</td></tr>`).join('')}
+              <tr><td>Avg Model Calls / Task</td><td class="num">${num(b.avg_model_calls, 2)}</td><td class="num">${num(c.avg_model_calls, 2)}</td><td class="num">${num(c.avg_model_calls - b.avg_model_calls, 2)}</td></tr>
+              <tr><td>TTFT P50 (ms)</td><td class="num">${b.ttft_ms_p50 ?? '-'}</td><td class="num">${c.ttft_ms_p50 ?? '-'}</td><td class="num">-</td></tr>
+            </tbody>
+          </table>
+          <details style="margin-top:14px;"><summary class="muted" style="cursor:pointer;">展开 Markdown 报告（可直接粘贴到 PR）</summary>
+            <div class="answer-box mono">${esc(res.markdown)}</div>
+          </details>
+        </div>`;
+    }
+
+    function openRunModal() { document.getElementById('runModal').classList.add('open'); }
+    function closeRunModal() { document.getElementById('runModal').classList.remove('open'); }
+
+    async function submitJob() {
+      const budgetVal = document.getElementById('budgetInput').value.trim();
+      const ollamaVal = document.getElementById('ollamaPortInput').value.trim();
+      const datasetVal = document.getElementById('datasetPathInput').value.trim();
+      const payload = {
+        suite_key: document.getElementById('suiteSelect').value,
+        slice_id: document.getElementById('sliceSelect').value,
+        tag: document.getElementById('tagInput').value.trim() || 'device-run',
+        serial: document.getElementById('serialInput').value.trim() || null,
+        noise_tools: Number(document.getElementById('noiseInput').value || 80),
+        max_cost_cny: budgetVal ? Number(budgetVal) : null,
+        ollama_port: ollamaVal ? Number(ollamaVal) : null,
+        dataset_path: datasetVal || null,
+      };
+      closeRunModal();
+      switchTab('live');
+      const res = await fetch('/api/jobs/run', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+      }).then(r => r.json());
+      attachJobStream(res.job.id, payload.tag);
+      loadJobs();
+    }
+
+    async function resumeRun(runId, tag) {
+      switchTab('live');
+      const res = await fetch('/api/jobs/resume', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ run_id: runId }),
+      }).then(r => r.json());
+      attachJobStream(res.job.id, tag + ' (续跑)');
+      loadJobs();
+    }
+
+    function attachJobStream(jobId, tag) {
+      if (state.activeEventSource) state.activeEventSource.close();
+      state.activeJobId = jobId;
+      const term = document.getElementById('liveTerminal');
+      term.textContent = `[job ${jobId}] 正在启动 ${tag} ...\n`;
+      const st = document.getElementById('activeJobStatus');
+      st.className = 'pill info'; st.textContent = '运行中 · ' + tag;
+      document.getElementById('cancelJobBtn').classList.remove('hidden');
+      document.getElementById('liveBadge').textContent = '●';
+
+      const es = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/stream`);
+      state.activeEventSource = es;
+      es.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'log') {
+          term.textContent += msg.line + '\n';
+          term.scrollTop = term.scrollHeight;
+        } else if (msg.type === 'status') {
+          term.textContent += `[status] ${msg.status}${msg.command ? ' · ' + msg.command : ''}\n`;
+        } else if (msg.type === 'done') {
+          term.textContent += `\n[finished] status=${msg.status} rc=${msg.return_code ?? '-'}\n`;
+          st.className = msg.status === 'completed' ? 'pill ok' : 'pill err';
+          st.textContent = msg.status;
+          document.getElementById('cancelJobBtn').classList.add('hidden');
+          document.getElementById('liveBadge').textContent = '';
+          es.close();
+          loadJobs();
+          loadRuns(true);
+        }
+      };
+    }
+
+    async function cancelActiveJob() {
+      if (!state.activeJobId) return;
+      await fetch(`/api/jobs/${encodeURIComponent(state.activeJobId)}/cancel`, { method: 'POST' });
+    }
+
+    async function loadJobs() {
+      const res = await fetch('/api/jobs').then(r => r.json());
+      const jobs = res.jobs || [];
+      const el = document.getElementById('jobHistory');
+      if (!jobs.length) { el.innerHTML = '<div class="muted">暂无执行记录</div>'; return; }
+      el.innerHTML = `<table><thead><tr><th>Job ID</th><th>Tag</th><th>套件 / 切片</th><th>设备</th><th>状态</th></tr></thead><tbody>` +
+        jobs.map(j => `<tr><td class="mono">${esc(j.id)}</td><td>${esc(j.tag)}</td><td>${esc(j.suite_key)} / ${esc(j.slice_id)}</td><td class="mono">${esc(j.serial || 'JVM')}</td><td><span class="pill ${j.status==='completed'?'ok':j.status==='running'?'info':'err'}">${esc(j.status)}</span></td></tr>`).join('') +
+        '</tbody></table>';
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadDoctor(), loadSuites(), loadRuns(false)]);
+    }
+
+    async function silentRefreshRuns() {
+      try {
+        if (document.hidden) return;
+        const active = document.activeElement;
+        if (active && active.classList && active.classList.contains('sample-search')) return;
+        await loadRuns(false);
+      } catch (_) {}
+    }
+
+    function toggleAutoRefresh() {
+      state.autoRefresh = !state.autoRefresh;
+      const btn = document.getElementById('autoRefreshBtn');
+      if (state.autoRefresh) {
+        btn.className = 'pill ok';
+        btn.textContent = '● 自动刷新 5s';
+        startAutoRefresh();
+      } else {
+        btn.className = 'pill';
+        btn.textContent = '○ 自动刷新 关';
+        if (state.autoRefreshTimer) { clearInterval(state.autoRefreshTimer); state.autoRefreshTimer = null; }
+      }
+    }
+
+    function startAutoRefresh() {
+      if (state.autoRefreshTimer) clearInterval(state.autoRefreshTimer);
+      state.autoRefreshTimer = setInterval(silentRefreshRuns, 5000);
+    }
+
+    refreshAll();
+    startAutoRefresh();
+  </script>
+</body>
+</html>

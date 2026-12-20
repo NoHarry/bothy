@@ -26,6 +26,8 @@ LANGUAGE_BY_SUFFIX = {
     ".kt": "kotlin",
     ".kts": "kotlin",
     ".rs": "rust",
+    ".dart": "dart",
+    ".swift": "swift",
 }
 ALLOWED_BASELINE_MODES = {"off", "strict", "baseline", "drift_gate"}
 DEFAULT_EXCLUDE_GLOBS = [
@@ -367,6 +369,255 @@ def detect_python_functions(lines):
     return functions
 
 
+_DART_NON_FUNC_KEYWORDS = {
+    "if", "else", "for", "while", "do", "switch", "case", "default",
+    "try", "catch", "on", "finally", "return", "throw", "rethrow",
+    "await", "yield", "assert", "new", "const", "final", "var",
+    "class", "enum", "mixin", "extension", "typedef", "import", "export", "part",
+}
+
+
+def sanitize_c_style_code(text, suffix, keep_comment_markers=False):
+    """Replace string contents with spaces and comments with spaces or /* */, preserving newlines."""
+    out = []
+    i = 0
+    n = len(text)
+    is_dart = suffix == ".dart"
+    is_kotlin = suffix in {".kt", ".kts"}
+    nested_comments = suffix in {".kt", ".kts", ".swift", ".rs"}
+    interp_braces = []
+
+    def append_preserving_newlines(segment):
+        for ch in segment:
+            out.append("\n" if ch == "\n" else " ")
+
+    def scan_string(pos, delim):
+        """Continue after an opening delimiter or a Kotlin interpolation."""
+        while pos < n:
+            if text.startswith(delim, pos):
+                if is_kotlin and delim == '"""':
+                    # Only the last three quotes terminate a Kotlin raw string.
+                    while text.startswith('""""', pos):
+                        out.append(" ")
+                        pos += 1
+                out.append(delim)
+                return pos + len(delim)
+            if len(delim) == 1 and text[pos] == "\\" and pos + 1 < n:
+                append_preserving_newlines(text[pos : pos + 2])
+                pos += 2
+                continue
+            if is_kotlin and delim != "'" and text.startswith("${", pos):
+                interp_braces.append((delim, 0))
+                out.append("  ")
+                return pos + 2
+            out.append("\n" if text[pos] == "\n" else " ")
+            pos += 1
+        return pos
+
+    while i < n:
+        ch = text[i]
+        # Resume string after Kotlin ${...} interpolation closes
+        if interp_braces and ch == "{":
+            interp_braces[-1] = (interp_braces[-1][0], interp_braces[-1][1] + 1)
+            out.append(ch)
+            i += 1
+            continue
+        if interp_braces and ch == "}":
+            delim, depth = interp_braces[-1]
+            if depth > 0:
+                interp_braces[-1] = (delim, depth - 1)
+                out.append(ch)
+                i += 1
+                continue
+            interp_braces.pop()
+            out.append(" ")
+            i += 1
+            i = scan_string(i, delim)
+            continue
+
+        # Line comment
+        if text[i : i + 2] == "//":
+            end = text.find("\n", i)
+            if end == -1:
+                end = n
+            if keep_comment_markers:
+                out.append("/* */")
+            else:
+                out.append(" " * (end - i))
+            i = end
+            continue
+
+        # Block comment (nested for Kotlin/Swift/Rust)
+        if text[i : i + 2] == "/*":
+            start = i
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if nested_comments and text[i : i + 2] == "/*":
+                    depth += 1
+                    i += 2
+                elif text[i : i + 2] == "*/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            segment = text[start:i]
+            if keep_comment_markers:
+                out.append("/*")
+                for c in segment[2:-2]:
+                    out.append("\n" if c == "\n" else " ")
+                out.append("*/")
+            else:
+                append_preserving_newlines(segment)
+            continue
+
+        # Dart raw string r"..." / r'...' / r"""...""" / r'''...'''
+        if is_dart and ch == "r" and i + 1 < n and text[i + 1] in {'"', "'"}:
+            quote = text[i + 1]
+            delim = quote * 3 if text[i + 1 : i + 4] == quote * 3 else quote
+            out.append(" ")
+            out.append(delim)
+            i += 1 + len(delim)
+            end = text.find(delim, i)
+            if end == -1:
+                append_preserving_newlines(text[i:])
+                break
+            append_preserving_newlines(text[i:end])
+            out.append(delim)
+            i = end + len(delim)
+            continue
+
+        if ch in {'"', "'"}:
+            triple = (ch == '"' or is_dart) and text.startswith(ch * 3, i)
+            delim = ch * 3 if triple else ch
+            out.append(delim)
+            i = scan_string(i + len(delim), delim)
+            continue
+
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _find_brace_span(clean_lines, opening):
+    """Count from the actual opening brace, after any named-parameter braces."""
+    row, col = opening
+    depth = 0
+    for idx in range(row, len(clean_lines)):
+        line = clean_lines[idx][col:] if idx == row else clean_lines[idx]
+        for brace in re.finditer(r"[{}]", line):
+            depth += 1 if brace[0] == "{" else -1
+            if depth == 0:
+                return idx + 1
+    return len(clean_lines)
+
+
+def _scan_to_body_brace(clean_lines, start_idx, open_paren_col, kotlin=False):
+    """Return (line, column) for a body after the balanced parameter list."""
+    depth = 0
+    for idx in range(start_idx, len(clean_lines)):
+        line = clean_lines[idx]
+        for col in range(open_paren_col if idx == start_idx else 0, len(line)):
+            if line[col] == "(":
+                depth += 1
+            elif line[col] == ")":
+                depth -= 1
+                if depth == 0:
+                    return _body_after_parameters(clean_lines, idx, col + 1, kotlin)
+    return None
+
+
+def _body_after_parameters(lines, row, col, kotlin):
+    expression = False
+    depth = 0
+    for idx in range(row, min(row + 8, len(lines))):
+        start = col if idx == row else 0
+        segment = lines[idx][start:]
+        if kotlin and idx != row and not depth and re.match(r"\s*(?:\w+\s+)*(?:fun|class|val|var|interface)\s+", segment):
+            return None
+        for pos, ch in enumerate(segment, start):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "{" and depth == 0:
+                return idx, pos
+            elif ch == "=" and not depth:
+                if not kotlin or expression:
+                    return None
+                expression = True
+            elif ch in ";}" and not depth:
+                return None
+        # A complete single-line expression cannot own the next declaration's block.
+        if expression and not depth and segment.strip() and not segment.rstrip().endswith(("=", ".")):
+            return None
+    return None
+
+
+def detect_swift_functions(clean_lines):
+    functions = []
+    swift_re = re.compile(
+        r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+        r"(?:(?:public|private|fileprivate|internal|open|static|class|override|mutating|nonmutating|final|nonisolated|convenience|required)\s+)*"
+        r"(?:func\s+([A-Za-z_][A-Za-z0-9_]*)|(init))\s*(?:<[^>]*>)?\s*\("
+    )
+    for idx, line in enumerate(clean_lines):
+        match = swift_re.match(line)
+        if not match:
+            continue
+        name = match.group(1) or match.group(2)
+        paren_col = match.end() - 1
+        open_idx = _scan_to_body_brace(clean_lines, idx, paren_col)
+        if open_idx is None:
+            continue
+        functions.append((name, idx + 1, _find_brace_span(clean_lines, open_idx)))
+    return functions
+
+
+def detect_dart_functions(clean_lines):
+    functions = []
+    dart_re = re.compile(
+        r"^\s*(?:(?:external|static|factory|const|covariant)\s+)*"
+        r"(?:(?:[A-Za-z_][\w$.<>,?\s]*?)\s+)?"
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\("
+    )
+    brace_depth = 0
+    for idx, line in enumerate(clean_lines):
+        if brace_depth <= 1:
+            match = dart_re.match(line)
+            if match:
+                name = match.group(1)
+                if name not in _DART_NON_FUNC_KEYWORDS:
+                    paren_col = line.find("(", match.start(1))
+                    open_idx = _scan_to_body_brace(clean_lines, idx, paren_col)
+                    if open_idx is not None:
+                        functions.append(
+                            (name, idx + 1, _find_brace_span(clean_lines, open_idx))
+                        )
+        brace_depth = max(0, brace_depth + line.count("{") - line.count("}"))
+    return functions
+
+
+def detect_kotlin_functions(clean_lines):
+    functions = []
+    kotlin_re = re.compile(
+        r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+        r"(?:(?:public|private|internal|protected|override|inline|suspend|operator|infix|tailrec|open|final|actual|expect|external|synchronized)\s+)*"
+        r"fun\s+(?:<[^>]+>\s*)?(?:[\w.<>?]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\("
+    )
+    for idx, line in enumerate(clean_lines):
+        match = kotlin_re.match(line)
+        if not match:
+            continue
+        name = match.group(1)
+        paren_col = line.find("(", match.start(1))
+        open_idx = _scan_to_body_brace(clean_lines, idx, paren_col, kotlin=True)
+        if open_idx is None:
+            continue
+        functions.append((name, idx + 1, _find_brace_span(clean_lines, open_idx)))
+    return functions
+
+
 def detect_brace_functions(lines, suffix):
     patterns = []
     if suffix in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
@@ -390,15 +641,6 @@ def detect_brace_functions(lines, suffix):
     elif suffix == ".go":
         patterns = [
             re.compile(r"^\s*func\s+(?:\([^)]+\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\(")
-        ]
-    elif suffix in {".kt", ".kts"}:
-        patterns = [
-            re.compile(
-                r"^\s*(?:public|private|protected|internal|open|abstract|final|sealed|companion|\s)*fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\("
-            ),
-            re.compile(
-                r"^\s*(?:public|private|protected|internal|open|abstract|final|sealed|companion|\s)*[A-Za-z_][A-Za-z0-9_<>\[\],\s?]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*\{"
-            ),
         ]
     elif suffix == ".rs":
         patterns = [
@@ -433,7 +675,67 @@ def detect_functions(text, suffix):
     lines = text.splitlines()
     if suffix == ".py":
         return detect_python_functions(lines)
+    if suffix in {".kt", ".kts", ".dart", ".swift"}:
+        clean_lines = sanitize_c_style_code(text, suffix, keep_comment_markers=False).splitlines()
+        if suffix in {".kt", ".kts"}:
+            return detect_kotlin_functions(clean_lines)
+        if suffix == ".dart":
+            return detect_dart_functions(clean_lines)
+        return detect_swift_functions(clean_lines)
     return detect_brace_functions(lines, suffix)
+
+
+_SCOPE_TOKEN = re.compile(
+    r"\b(?:class|object|interface|enum|mixin|extension|struct|trait)\s+(\w+)|[{}()]"
+)
+
+
+def function_owners(text, suffix, functions):
+    """Qualify methods such as Widget.build and local functions without using source positions as IDs."""
+    owners = {}
+    starts = {start for _, start, _ in functions}
+    scopes = []
+    if suffix == ".py":
+        for number, line in enumerate(text.splitlines(), 1):
+            stripped = line.lstrip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(line) - len(stripped)
+            while scopes and scopes[-1][0] >= indent:
+                scopes.pop()
+            if number in starts:
+                owners[number] = ".".join(name for _, name in scopes)
+            declaration = re.match(r"(?:class|(?:async\s+)?def)\s+(\w+)", stripped)
+            if declaration:
+                scopes.append((indent, declaration[1]))
+        return owners
+
+    pending = ""
+    parens = 0
+    for number, line in enumerate(sanitize_c_style_code(text, suffix).splitlines(), 1):
+        if number in starts:
+            pending = ""
+            parents = [name for name, start, end in functions if start < number <= end]
+            if suffix in {".kt", ".kts"}:
+                receiver = re.search(r"\bfun\s+(?:<[^>]+>\s*)?([\w.<>?]+)\.\w+\s*\(", line)
+                if receiver:
+                    parents.append(receiver[1])
+            owners[number] = ".".join(filter(None, [*scopes, *parents]))
+        for token in _SCOPE_TOKEN.finditer(line):
+            if token[1]:
+                pending = token[1]
+                parens = 0
+            elif token[0] in "()":
+                if pending:
+                    parens += 1 if token[0] == "(" else -1
+            elif token[0] == "{":
+                # A constructor parameter can have a lambda or collection literal as its default.
+                scopes.append(pending if not parens else "")
+                if not parens:
+                    pending = ""
+            elif scopes:
+                scopes.pop()
+    return owners
 
 
 def pattern_applies(rule, language):
@@ -462,19 +764,11 @@ def load_baseline(baseline_path):
         return None, f"baseline.json is not valid JSON: {e}"
 
 
-def in_baseline(baseline_data, file_rel, line, rule):
-    """Check if a violation matches an entry in baseline (file exact, line ±3, rule exact)."""
-    if not baseline_data or "violations" not in baseline_data:
+def rule_excludes_path(rule, rel_str):
+    excludes = rule.get("exclude_paths")
+    if not isinstance(excludes, list):
         return False
-    for v in baseline_data["violations"]:
-        if v.get("file") != file_rel:
-            continue
-        if v.get("rule") != rule:
-            continue
-        baseline_line = v.get("line", 0)
-        if abs(baseline_line - line) <= 3:
-            return True
-    return False
+    return any(fnmatch.fnmatch(rel_str, str(pattern)) for pattern in excludes)
 
 
 def collect_violations(config, quality):
@@ -503,33 +797,46 @@ def collect_violations(config, quality):
                 }
             )
 
-        for name, start, end in detect_functions(text, suffix):
+        functions = detect_functions(text, suffix)
+        owners = None
+        for name, start, end in functions:
             span = end - start + 1
             if span > max_function_lines:
+                if owners is None:
+                    owners = function_owners(text, suffix, functions)
                 violations.append(
                     {
                         "file": rel_str,
                         "line": start,
                         "rule": "max_function_lines",
+                        "owner": owners[start],
+                        "function": name,
+                        "length": span,
                         "message": f"Function {name} spans {span} lines, above the limit of {max_function_lines}.",
                     }
                 )
 
         if isinstance(forbidden_patterns, list):
+            sanitized_text = (
+                sanitize_c_style_code(text, suffix, keep_comment_markers=True)
+                if suffix != ".py"
+                else text
+            )
             for rule in forbidden_patterns:
                 if (
                     not isinstance(rule, dict)
                     or "pattern" not in rule
                     or not pattern_applies(rule, language)
+                    or rule_excludes_path(rule, rel_str)
                 ):
                     continue
                 pattern = str(rule.get("pattern"))
                 message = str(rule.get("message") or f"Pattern {pattern} is forbidden.")
-                for match in re.finditer(pattern, text, flags=re.MULTILINE):
+                for match in re.finditer(pattern, sanitized_text, flags=re.MULTILINE):
                     violations.append(
                         {
                             "file": rel_str,
-                            "line": line_number(text, match.start()),
+                            "line": line_number(sanitized_text, match.start()),
                             "rule": "forbidden_pattern",
                             "message": message,
                         }
@@ -541,6 +848,7 @@ def collect_violations(config, quality):
                     not isinstance(rule, dict)
                     or "pattern" not in rule
                     or not pattern_applies(rule, language)
+                    or rule_excludes_path(rule, rel_str)
                 ):
                     continue
                 pattern = str(rule.get("pattern"))
@@ -602,10 +910,10 @@ def baseline_project_name(config):
 def run_baseline_init(config, quality, baseline_path):
     violations = collect_violations(config, quality)
     baseline_data = {
-        "version": "1.0",
+        "version": "1.1",
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "project": baseline_project_name(config),
-        "violations": violations,
+        "violations": sorted(violations, key=lambda item: (item["file"], item["line"], item["rule"])),
     }
     try:
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
@@ -691,12 +999,15 @@ def violation_guidance(rule):
 def should_emit_violation(violation, baseline_mode, baseline_data):
     if baseline_mode in {"off", "strict"}:
         return True
-    return not in_baseline(
-        baseline_data,
-        violation["file"],
-        int(violation.get("line", 1)),
-        violation["rule"],
-    )
+    drift = baseline_mode == "drift_gate"
+    for item in (baseline_data or {}).get("violations", []):
+        if not current_violation_matches(item, violation, drift):
+            continue
+        if not drift or violation["rule"] != "max_function_lines":
+            return False
+        if isinstance(item.get("length"), int) and violation["length"] <= item["length"]:
+            return False
+    return True
 
 
 def emit_quality_violation(severity, violation):
@@ -704,11 +1015,17 @@ def emit_quality_violation(severity, violation):
     emit_issue(severity, violation_location(violation), violation["message"], why, fix)
 
 
-def current_violation_matches(baseline_item, current_violation):
+def current_violation_matches(baseline_item, current_violation, drift=True):
     if baseline_item.get("file") != current_violation.get("file"):
         return False
     if baseline_item.get("rule") != current_violation.get("rule"):
         return False
+    if drift and current_violation["rule"] == "max_function_lines":
+        return (
+            bool(baseline_item.get("function"))
+            and baseline_item["function"] == current_violation.get("function")
+            and baseline_item.get("owner") == current_violation.get("owner")
+        )
     baseline_line = int(baseline_item.get("line", 1) or 1)
     current_line = int(current_violation.get("line", 1) or 1)
     return abs(baseline_line - current_line) <= 3

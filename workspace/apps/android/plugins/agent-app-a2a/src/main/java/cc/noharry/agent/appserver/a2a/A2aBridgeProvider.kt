@@ -13,16 +13,14 @@ import cc.noharry.agent.a2a.ExperimentalA2aClientApi
 import cc.noharry.agent.a2a.RemoteAgentRef
 import cc.noharry.agent.appserver.protocol.A2aProfile
 import cc.noharry.agent.appserver.protocol.DelegationStage
-import cc.noharry.agent.appserver.runtime.modelText
 import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
+import cc.noharry.agent.spi.RuntimeEffectKind
 import cc.noharry.agent.spi.ToolCallContext
 import cc.noharry.agent.spi.ToolCallResult
 import cc.noharry.agent.spi.ToolDescriptor
-import cc.noharry.agent.spi.ToolPrefetchProvider
-import cc.noharry.agent.spi.ToolPrefetchRequest
-import cc.noharry.agent.spi.ToolPrefetchTrace
-import cc.noharry.agent.spi.mcp.McpClientProvider
+import cc.noharry.agent.spi.ToolProvider
+import java.net.URI
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
@@ -55,14 +53,14 @@ class A2aBridgeProvider(
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val clientProvider: () -> A2aClient?,
-) : McpClientProvider, ToolPrefetchProvider {
-    override val serverId: String = SERVER_ID_PREFIX + serverIdComponent
+) : ToolProvider {
+    val serverId: String = SERVER_ID_PREFIX + serverIdComponent
+    override val providerId: String = serverId
     override val displayName: String = profile.label + DISPLAY_NAME_SUFFIX
     /** The name the user calls this agent by. */
     internal val agentLabel: String get() = profile.label
     @OptIn(ExperimentalAgentRuntimeApi::class)
     override val providerConcurrency: ProviderConcurrencyDeclaration =
-        // Conservative until both direct and official A2A adapters have reentrancy conformance.
         ProviderConcurrencyDeclaration.serialized()
 
     override suspend fun listTools(): List<ToolDescriptor> = listOf(
@@ -70,14 +68,9 @@ class A2aBridgeProvider(
             name = TOOL_NAME,
             description = toolDescription(),
             inputSchemaJson = TOOL_INPUT_SCHEMA_JSON,
+            effectKind = RuntimeEffectKind.MUTATING.name,
         ),
     )
-
-    override val remotePrefetchEnabled: Boolean = false
-
-    override fun localToolNames(request: ToolPrefetchRequest): List<String> = listOf(TOOL_NAME)
-
-    override suspend fun prefetchTools(request: ToolPrefetchRequest, trace: ToolPrefetchTrace): List<String> = emptyList()
 
     override suspend fun callTool(
         toolName: String,
@@ -164,7 +157,7 @@ class A2aBridgeProvider(
     }
 
     private fun endpointHost(): String =
-        profile.endpoint.host?.takeIf { it.isNotBlank() } ?: profile.endpoint.toString()
+        runCatching { URI(profile.endpoint).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: profile.endpoint
 
     private fun parseArguments(argumentsJson: String): A2aBridgeArguments? {
         val root = runCatching { Json.parseToJsonElement(argumentsJson).jsonObject }.getOrNull() ?: return null
@@ -277,7 +270,7 @@ class A2aBridgeProvider(
     }
 
     private fun A2aProfile.toRemoteAgentRef(): RemoteAgentRef =
-        RemoteAgentRef(id = id, endpoint = endpoint)
+        RemoteAgentRef(id = id, endpoint = URI(endpoint))
 
     private fun A2aMessage.textContent(): String =
         parts.filterIsInstance<A2aPart.Text>().joinToString(TEXT_PART_SEPARATOR) { it.text }

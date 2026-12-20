@@ -1,5 +1,6 @@
 package cc.noharry.bothy.app.model
 import cc.noharry.agent.appserver.protocol.ModelProvider
+import cc.noharry.agent.appserver.protocol.ModelSettingsView
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
 import cc.noharry.bothy.app.console.SettingsNavigationState
 import cc.noharry.bothy.app.console.SettingsPage
@@ -34,25 +35,75 @@ class ProviderFormStateTest {
         assertEquals("current", form.toDraft(initial).model)
     }
 
-    @Test fun fetchedModelsReplaceTheListAndARetiredSelectionIsUnselected() {
+    @Test fun confirmedModelsReplaceTheListAndTheFirstReplacesARetiredSelection() {
         // DeepSeek's official list on 2026-10-19: deepseek-flash and deepseek-v4-pro; deepseek-v4-flash is gone.
         val initial = ProviderDraft.new().copy(model = "deepseek-v4-flash", modelOptions = listOf("deepseek-v4-flash"))
         val form = ProviderFormState(initial)
         form.pendingModel = "manual"
         form.addPendingModel()
 
-        assertEquals("deepseek-v4-flash", form.useFetchedModels(listOf("deepseek-flash", "deepseek-v4-pro", "deepseek-flash", " ")))
+        form.offerFetchedModels(listOf("deepseek-flash", "deepseek-v4-pro", "deepseek-flash", " "))
+        assertEquals("deepseek-v4-flash", form.model)
+        assertEquals(setOf("deepseek-flash", "deepseek-v4-pro"), form.upstream?.checked)
+        form.confirmFetchedModels()
         assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), form.modelOptions)
-        assertEquals("", form.toDraft(initial).model)
+        assertEquals("deepseek-flash", form.toDraft(initial).model)
         assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), form.toDraft(initial).modelOptions)
         assertTrue(form.windowInputs.containsKey("deepseek-flash"))
 
         val listed = ProviderFormState(ProviderDraft.new().copy(model = "deepseek-v4-pro", modelOptions = listOf("old", "deepseek-v4-pro")))
-        assertNull(listed.useFetchedModels(listOf("deepseek-flash", "deepseek-v4-pro")))
+        listed.offerFetchedModels(listOf("deepseek-flash", "deepseek-v4-pro"))
+        assertEquals(setOf("deepseek-v4-pro"), listed.upstream?.checked)
+        listed.upstream!!.selectShown()
+        listed.confirmFetchedModels()
         assertEquals("deepseek-v4-pro", listed.model)
         // A service that lists nothing keeps the list it had.
-        assertNull(listed.useFetchedModels(emptyList()))
+        listed.offerFetchedModels(emptyList())
+        assertNull(listed.upstream)
         assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), listed.modelOptions)
+    }
+
+    @Test fun largeCatalogStartsUncheckedAndCanBeFilteredWithoutChangingTheDraft() {
+        val form = ProviderFormState(ProviderDraft.new().copy(model = "old"))
+        form.offerFetchedModels(List(250) { "vendor/model-$it" })
+        val picker = requireNotNull(form.upstream)
+        assertTrue(picker.checked.isEmpty())
+        picker.query = "MoDeL-24"
+        assertEquals(11, picker.shown.size)
+        picker.selectShown()
+        picker.query = "MODEL-179"
+        assertEquals(listOf("vendor/model-179"), picker.shown)
+        picker.toggle(picker.shown.single())
+        assertEquals(12, picker.checked.size)
+        form.dismissFetchedModels()
+        assertEquals(listOf("old"), form.modelOptions)
+    }
+
+    @Test fun curationKeepsEditsForRetainedModelsAndIgnoresLateSettingsAndCatalogUpdates() {
+        val initial = ProviderDraft.new().copy(model = "retired", modelOptions = listOf("retired", "kept"))
+        val form = ProviderFormState(initial)
+        form.applySettings(listOf(ModelSettingsView("kept"), ModelSettingsView("retired")))
+        form.windowInputs["kept"] = "64K"
+        form.outputInputs["kept"] = "4K"
+        form.imageInputs["kept"] = false
+        form.offerFetchedModels(listOf("kept", "new", "unchecked"))
+        form.upstream!!.toggle("new")
+        form.confirmFetchedModels()
+        form.applySettings(listOf(ModelSettingsView("retired")))
+        form.syncModelOptions(initial)
+        assertEquals(listOf("kept", "new"), form.modelOptions)
+        assertEquals(listOf("new"), form.modelsToLoad())
+        assertEquals("kept", form.model)
+        assertEquals(ModelSettingsView("kept", 64_000, imageInput = false, outputOverride = 4_000), form.modelSettings().first())
+        assertFalse("retired" in form.imageInputs)
+        assertFalse("retired" in form.windowInputs)
+        assertFalse("retired" in form.outputInputs)
+        form.removeModel("kept")
+        assertEquals("new", form.model)
+        form.removeModel("new")
+        form.prepareSave()
+        assertEquals("", form.model)
+        assertTrue(form.toDraft(initial).modelOptions.isEmpty())
     }
 
     @Test fun invalidCapacityInAnyRowPreventsSaveAndValuesStayIndependent() {

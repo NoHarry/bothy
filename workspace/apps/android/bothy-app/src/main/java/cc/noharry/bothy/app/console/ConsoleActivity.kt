@@ -12,19 +12,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
-import cc.noharry.agent.appserver.protocol.ClientCapabilities
-import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.SettingsRequests
 import cc.noharry.agent.appserver.protocol.TextParams
 import cc.noharry.agent.appserver.protocol.UriParams
-import cc.noharry.agent.appserver.protocol.client.ServerState
-import cc.noharry.agent.appserver.protocol.foldedByDefault
 import cc.noharry.bothy.app.OnboardingDraft
 import cc.noharry.bothy.app.OnboardingScreen
 import cc.noharry.bothy.app.a2a.A2aClientActions
@@ -35,6 +32,8 @@ import cc.noharry.bothy.app.frontend.LocalServer
 import cc.noharry.bothy.app.frontend.ServerAccess
 import cc.noharry.bothy.app.overlay.OverlayService
 import cc.noharry.bothy.app.phone.PhoneApp
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
 import cc.noharry.bothy.protocol.OnboardingRequests
 import cc.noharry.bothy.protocol.withSpeechLevel
 
@@ -42,7 +41,8 @@ class ConsoleActivity : ComponentActivity() {
     /** Whether this screen is a phone's, worked out once: a fold or a rotation recreates the activity. */
     private val phoneScreen by lazy { UiScale.phone(this) }
 
-    private var uiState by mutableStateOf<ServerState?>(null)
+    private var uiState by mutableStateOf<BothyState?>(null)
+    private var folds by mutableStateOf<Map<String, Map<Long, Boolean>>>(emptyMap())
     private var pendingInput by mutableStateOf("")
     /** The first launch without a model key shows the setup ([Onboarding]) instead of the console. */
     private var onboarding by mutableStateOf<Boolean?>(null)
@@ -78,11 +78,12 @@ class ConsoleActivity : ComponentActivity() {
         // Phones stay in the orientation the person is holding, portrait included. A portrait phone keeps the status bar.
         // The reply's loudness, 50 a second while 小博 speaks, is the overlay's light: left out, the console redraws only
         // when something it shows changes. What the person opened or folded outlives this activity ([ItemFolds]).
-        server = FrontEndClient(this, CLIENT_NAME, ClientCapabilities(trajectory = true)).also {
-            it.start { state -> uiState = ItemFolds.over(state).withSpeechLevel(null) }
+        server = FrontEndClient(this, CLIENT_NAME, setOf("trajectory")).also {
+            it.start { state -> uiState = state.withSpeechLevel(null) }
         }
         server?.send(OnboardingRequests.READ, Empty) { onboarding = it.needed }
         setContent {
+            LaunchedEffect(server) { server?.folds?.collect { folds = it } }
             // Left to the screen, a tablet held upright shows the phone's screens, at the platform's dp as a phone would.
             val configuration = LocalConfiguration.current
             val phone = FrontEnd.phone(phoneScreen, upright = FrontEnd.upright(this, configuration))
@@ -91,7 +92,7 @@ class ConsoleActivity : ComponentActivity() {
                     // The setup and the panes read the state and save through the server where they sit
                     // ([LocalServer]); the setup may show before the first state arrives.
                     val known = uiState
-                    val access = remember(known) { ServerAccess(known ?: ServerState(connected = false), server) }
+                    val access = remember(known) { ServerAccess(known ?: BothyState(connected = false), server) }
                     CompositionLocalProvider(LocalServer provides access) {
                         when (onboarding) {
                             // Until the server says whether the setup shows, neither shows.
@@ -116,7 +117,7 @@ class ConsoleActivity : ComponentActivity() {
      * side and a head unit the console ([FrontEnd]); switching in the settings swaps them at once.
      */
     @Composable
-    private fun FrontEndScreen(state: ServerState, phone: Boolean) {
+    private fun FrontEndScreen(state: BothyState, phone: Boolean) {
         if (phone) {
             PhoneApp(state, pendingInput, { pendingInput = "" }, actions(), state.a2aClient, a2aClientActions())
         } else {
@@ -148,7 +149,10 @@ class ConsoleActivity : ComponentActivity() {
     private fun actions(): ConsoleActions =
         consoleActions(requireNotNull(server), resources, ::isFolded, ::pickSafWorkspace, ::openOverlay)
 
-    private fun isFolded(item: ConversationItem): Boolean = uiState?.isFolded(item) ?: item.foldedByDefault
+    private fun isFolded(item: ConversationItem): Boolean {
+        val sid = uiState?.activeSessionId.orEmpty()
+        return ItemFolds.isFolded(sid, item, folds[sid].orEmpty())
+    }
 
     private fun pickSafWorkspace() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)

@@ -44,6 +44,8 @@ FORBIDDEN_PATH_PATTERNS = [
     (re.compile(r"(^|/)local\.properties$"), "local.properties carries machine-local keys"),
     (re.compile(r"\.(jks|keystore|p12|pfx)$"), "keystore/certificate bundle with private material"),
     (re.compile(r"(^|/)harness/\.local(/|$)"), "harness/.local is machine-local runtime state"),
+    (re.compile(r"(^|/)commit_log\.(csv|xlsx)$"), "commit_log spreadsheets are local artifacts and must not be committed"),
+    (re.compile(r"^(src|tests|app|lib)/"), "business code belongs under workspace/, never top-level src/, tests/, app/, or lib/"),
 ]
 
 
@@ -55,13 +57,15 @@ def run_git(*args: str) -> str:
 
 
 def staged_paths() -> list[str]:
-    output = run_git("diff", "--cached", "--name-only", "--diff-filter=ACMR")
-    return [line.strip() for line in output.splitlines() if line.strip()]
+    output = run_git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR")
+    return [path for path in output.split("\0") if path]
 
 
 def staged_added_lines() -> list[tuple[str, int, str]]:
     """Return (path, line_number, text) for every staged added line."""
-    output = run_git("diff", "--cached", "--unified=0", "--diff-filter=ACMR")
+    output = run_git(
+        "-c", "core.quotePath=false", "diff", "--cached", "--unified=0", "--diff-filter=ACMR"
+    )
     entries: list[tuple[str, int, str]] = []
     path = ""
     line_no = 0

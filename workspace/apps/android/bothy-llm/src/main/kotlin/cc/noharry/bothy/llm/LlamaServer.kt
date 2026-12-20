@@ -218,6 +218,7 @@ internal fun pumpLines(input: InputStream, onLine: (String) -> Unit) {
     try {
         input.bufferedReader().useLines { lines -> lines.forEach(onLine) }
     } catch (_: IOException) {
+        // Expected when stopping llama-server closes the stdout/stderr pipe.
     }
 }
 

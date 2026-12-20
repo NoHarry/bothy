@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -14,7 +15,7 @@ import cc.noharry.agent.appserver.protocol.ModelSettingsRequests
 import cc.noharry.agent.appserver.protocol.ProviderCreateParams
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
 import cc.noharry.agent.appserver.protocol.ServiceView
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.console.ConsoleTheme
 import cc.noharry.bothy.app.frontend.LocalServer
 import cc.noharry.bothy.app.frontend.ServerAccess
@@ -38,7 +39,7 @@ class ProviderDetailUiTest {
         val server = FakeModelServer(services)
         compose.setContent {
             ConsoleTheme {
-                CompositionLocalProvider(LocalServer provides ServerAccess(ServerState(connected = true), server)) {
+                CompositionLocalProvider(LocalServer provides ServerAccess(BothyState(connected = true), server)) {
                     ProviderDetail(draft, recorded.actions, isNew = draft.id == "new", onDone = {})
                 }
             }
@@ -67,6 +68,38 @@ class ProviderDetailUiTest {
         assertEquals("manual-created", editor.profileId)
         assertEquals(listOf("kimi-k3.1-pro", "kimi-k3.1-flash"), models)
         assertEquals(listOf("kimi-k3.1-pro", "kimi-k3.1-flash"), server.sentFor(ModelSettingsRequests.MODELS_SAVE).single().models.map { it.model })
+    }
+
+    @Test
+    fun fetchFiltersALargeCatalogAndSavesOnlyTheCheckedModelsStillInTheList() {
+        recorded.fetchedModels = List(250) { "vendor/model-$it" }
+        val saved = ProviderDraft.new().copy(
+            id = "relay", label = "Relay", baseUrl = "https://relay.test/v1", model = "vendor/model-0", service = "",
+        )
+        val server = show(emptyList(), saved)
+        compose.onNodeWithText("Fetch models from the service").performClick()
+        compose.onNodeWithText("1 selected").assertExists()
+        compose.onNodeWithText("Clear selection").performClick()
+        compose.onNodeWithText("0 selected").assertExists()
+        val search = compose.onNode(hasSetTextAction() and hasText("Search model IDs"))
+        search.performTextInput("MODEL-247")
+        compose.onNodeWithText("vendor/model-1").assertDoesNotExist()
+        compose.onNodeWithText("vendor/model-247").performClick()
+        search.performTextReplacement("model-198")
+        compose.onNodeWithText("Select all shown").performClick()
+        compose.onNodeWithText("2 selected").assertExists()
+        compose.onNodeWithText("Apply selection").performClick()
+        compose.onNodeWithText("Models · 2").assertExists()
+        compose.onNodeWithContentDescription("Remove vendor/model-198 from the model list").performClick()
+        compose.onNodeWithText("vendor/model-198").assertDoesNotExist()
+        compose.onNodeWithText("Save").performClick()
+
+        val (editor, kept) = recorded.savedModels.single()
+        assertEquals("vendor/model-247", editor.model)
+        assertEquals(listOf(editor.model), kept)
+        assertEquals(kept, server.sentFor(ModelSettingsRequests.MODELS_SAVE).single().models.map { it.model })
+        assertEquals(listOf(listOf("vendor/model-0"), listOf("vendor/model-198", "vendor/model-247")),
+            server.sentFor(ModelSettingsRequests.MODELS_READ).map { it.models })
     }
 
     @Test

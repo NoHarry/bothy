@@ -12,6 +12,7 @@ import android.os.IBinder
 import cc.noharry.bothy.playground.headunit.HeadUnitModes
 import cc.noharry.bothy.playground.link.Assistant
 import cc.noharry.bothy.playground.link.open
+import cc.noharry.bothy.playground.mcp.BenchControl
 import cc.noharry.bothy.playground.mcp.McpHttpServer
 import cc.noharry.bothy.playground.mcp.playgroundEndpoints
 import cc.noharry.bothy.playground.nav.AMapNavEngine
@@ -57,7 +58,8 @@ class PlaygroundService : Service() {
         Playground.engine = engine
         Playground.navigation = navigation
         if (HeadUnitModes.realNav) navigation.setSimulated(false)
-        server = McpHttpServer(McpHttpServer.DEFAULT_PORT, playgroundEndpoints(store, navigation)).also { mcp ->
+        val bench = if (BuildConfig.DEBUG) BenchControl(store) else null
+        server = McpHttpServer(McpHttpServer.DEFAULT_PORT, playgroundEndpoints(store, navigation), bench = bench).also { mcp ->
             try {
                 mcp.start()
                 store.setServer(ServerState(ServerStatus.RUNNING, "http://127.0.0.1:${mcp.boundPort}"))

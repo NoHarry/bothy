@@ -58,10 +58,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.ConfirmationStatus
-import cc.noharry.agent.appserver.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ConfirmationStatus
+import cc.noharry.bothy.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.SessionSummary
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
@@ -125,7 +125,7 @@ internal fun playgroundInstalled(context: Context): Boolean =
  */
 /** Sessions shown by [PhoneDrawer] for [state] and [query]: D3 shows the active 0-turn draft immediately even with zero items. */
 internal fun drawerSessionsForState(
-    state: ServerState,
+    state: BothyState,
     query: String = "",
     nowMillis: Long = System.currentTimeMillis(),
 ): List<Pair<SessionDay, List<SessionSummary>>> =
@@ -137,7 +137,7 @@ internal fun drawerSessionsForState(
     )
 
 @Composable
-internal fun PhoneDrawer(state: ServerState, open: Boolean, showA2a: Boolean, actions: ConsoleActions, onGo: (PhoneRoute) -> Unit) {
+internal fun PhoneDrawer(state: BothyState, open: Boolean, showA2a: Boolean, actions: ConsoleActions, onGo: (PhoneRoute) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     // D3: The active session (including a newly created 0-turn draft) appears immediately in the drawer.
     val grouped = remember(state.sessions, state.activeSessionId, query) { drawerSessionsForState(state, query) }
@@ -170,8 +170,8 @@ internal fun PhoneDrawer(state: ServerState, open: Boolean, showA2a: Boolean, ac
 
 /** The open session's dot in the drawer: working, or waiting for an approval; none when it is idle. */
 @Composable
-private fun drawerDot(state: ServerState): Color? = when {
-    state.items.any { it is ConversationItem.ConfirmationItem && it.status == ConfirmationStatus.PENDING } -> ConsoleColors.warning
+private fun drawerDot(state: BothyState): Color? = when {
+    state.items.any { it is ConversationItem.ApprovalItem && it.status == ConfirmationStatus.PENDING } -> ConsoleColors.warning
     state.isRunning -> ConsoleColors.activity
     else -> null
 }
@@ -190,7 +190,7 @@ private fun NewChatButton(onNewChat: () -> Unit) {
 
 /** Plans, A2A, the head unit (when the Playground is installed) and the settings, one row each. */
 @Composable
-private fun DrawerMenu(state: ServerState, showA2a: Boolean, onGo: (PhoneRoute) -> Unit) {
+private fun DrawerMenu(state: BothyState, showA2a: Boolean, onGo: (PhoneRoute) -> Unit) {
     val context = LocalContext.current
     val showPlayground = remember(context) { playgroundInstalled(context) }
     val going = state.plans.count { it.active }
@@ -289,7 +289,7 @@ private fun DrawerEmpty(modifier: Modifier) {
 
 /** Where Bothy runs and on what model, with a dot for how it is doing. */
 @Composable
-private fun DrawerFoot(state: ServerState) {
+private fun DrawerFoot(state: BothyState) {
     val colors = ConsoleColors
     val status = drawerDot(state)
     val model = state.providerLabel.ifBlank { state.configEditor.model }

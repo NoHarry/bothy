@@ -40,6 +40,26 @@
       "apiKey": "",
       "stream": true,
       "searchCapability": "none"
+    },
+    {
+      "id": "ollama-api",
+      "label": "ollama api",
+      "provider": "openai",
+      "baseUrl": "https://ollama.com/v1",
+      "model": "deepseek-v4.1-flash",
+      "apiKey": "",
+      "stream": true,
+      "searchCapability": "none"
+    },
+    {
+      "id": "ollama-anthropic",
+      "label": "ollama anthropic",
+      "provider": "anthropic",
+      "baseUrl": "https://ollama.com/v1",
+      "model": "deepseek-v4.1-flash",
+      "apiKey": "",
+      "stream": true,
+      "searchCapability": "none"
     }
   ]
 }

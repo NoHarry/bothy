@@ -8,15 +8,12 @@ import cc.noharry.agent.a2a.A2aTask
 import cc.noharry.agent.a2a.A2aValue
 import cc.noharry.agent.a2a.ExperimentalA2aClientApi
 import cc.noharry.agent.a2a.RemoteAgentRef
-import cc.noharry.agent.appserver.protocol.DELEGATION_TURN_LABEL
 import cc.noharry.agent.appserver.protocol.DelegationStage
 import cc.noharry.agent.appserver.protocol.DelegationStep
 import cc.noharry.agent.appserver.protocol.DelegationView
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FindingCode
-import cc.noharry.agent.appserver.protocol.USER_TURN_LABEL
 import cc.noharry.agent.appserver.protocol.finding
-import cc.noharry.agent.appserver.runtime.modelText
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +39,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
 /** A task handed to someone's own agent that answered "working": the device follows it until it settles. */
@@ -100,12 +98,14 @@ interface A2aDelegationSink {
  */
 internal object A2aDelegations : A2aDelegationSink {
     @OptIn(ExperimentalA2aClientApi::class)
-    private class Host(val ctx: cc.noharry.agent.appserver.server.PluginContext) {
-        val context = ctx.app
-        val scope = CoroutineScope(SupervisorJob(ctx.scope.coroutineContext[Job]) + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+    private class Host(
+        val context: Context,
+        val sink: A2aDelegationDeliverySink,
+    ) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
             Log.w(TAG, "A2A background work failed (${error.javaClass.simpleName}).")
         })
-        val journal = A2aJournal(ctx.facts)
+        val journal = A2aJournal()
         val lifecycle = Mutex()
         val presentation = Mutex()
         val updates = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
@@ -113,18 +113,21 @@ internal object A2aDelegations : A2aDelegationSink {
         val jobs = ConcurrentHashMap<String, Job>()
         val followers = ConcurrentHashMap<String, Pair<A2aClient, RemoteAgentRef>>()
         private val clients = LinkedHashSet<A2aClient>()
-        @Volatile var following: AutoCloseable? = null
         @Volatile var state = A2aLogState()
-        init { scope.coroutineContext[Job]!!.invokeOnCompletion {
-            updates.close()
-            following?.close()
-            val closing = synchronized(clients) { clients.toList().also { clients.clear() } }
-            closing.forEach { runCatching { it.close() } }
-        }; scope.launch { for (signal in updates) {
-            try { A2aDelegations.refreshView(this@Host) }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (failure: Exception) { Log.w(TAG, "A2A view will retry (${failure.javaClass.simpleName})."); delay(1_000); updates.trySend(Unit) }
-        } } }
+        init {
+            scope.coroutineContext[Job]!!.invokeOnCompletion {
+                updates.close()
+                val closing = synchronized(clients) { clients.toList().also { clients.clear() } }
+                closing.forEach { runCatching { it.close() } }
+            }
+            scope.launch {
+                for (signal in updates) {
+                    try { A2aDelegations.refreshView(this@Host) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (failure: Exception) { Log.w(TAG, "A2A view will retry (${failure.javaClass.simpleName})."); delay(1_000); updates.trySend(Unit) }
+                }
+            }
+        }
         fun own(client: A2aClient): Boolean = synchronized(clients) {
             if (!scope.isActive) return@synchronized false
             clients += client
@@ -137,42 +140,39 @@ internal object A2aDelegations : A2aDelegationSink {
     private val mutableViews = MutableStateFlow<List<DelegationView>>(emptyList())
     val views: StateFlow<List<DelegationView>> = mutableViews
     @Volatile private var host: Host? = null
-    @Volatile private var activeContext: cc.noharry.agent.appserver.server.PluginContext? = null
+    @Volatile private var activeApp: Context? = null
+    @Volatile private var activeSink: A2aDelegationDeliverySink = A2aDelegationDeliverySink.NOOP
 
     @Synchronized
-    fun start(ctx: cc.noharry.agent.appserver.server.PluginContext) {
+    fun start(context: Context, sink: A2aDelegationDeliverySink = A2aDelegationDeliverySink.NOOP) {
         stop()
-        activeContext = ctx
-        val owned = Host(ctx)
+        val app = context.applicationContext ?: context
+        activeApp = app
+        activeSink = sink
+        val owned = Host(app, sink)
         host = owned
         owned.scope.launch { initialize(owned) }
     }
 
     private suspend fun initialize(owned: Host) {
-        while (owned.scope.isActive && host === owned) {
-            try {
-                // The journal is on the host stream alone: no conversation is read for it.
-                if (owned.following == null) owned.following = owned.journal.view.followHost { owned.updates.trySend(Unit) }
-                refreshView(owned)
-                owned.ready.complete(Unit)
-                resume(owned)
-                return
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                owned.ready.cancel(cancelled)
-                throw cancelled
-            } catch (failure: Exception) {
-                Log.w(TAG, "A2A journal initialization will retry (${failure.javaClass.simpleName}).")
-                delay(1_000)
-            }
+        try {
+            refreshView(owned)
+            owned.ready.complete(Unit)
+            resume(owned)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            owned.ready.cancel(cancelled)
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w(TAG, "A2A journal initialization failed (${failure.javaClass.simpleName}).")
+            owned.ready.complete(Unit)
         }
     }
 
-    /** Stop releases every task/closure; facts and P12 retain any report not yet delivered. */
     @Synchronized
     fun stop() {
         val previous = host
         host = null
-        activeContext = null
+        activeApp = null
         previous?.scope?.coroutineContext?.get(Job)?.cancel()
         mutableViews.value = emptyList()
     }
@@ -194,7 +194,7 @@ internal object A2aDelegations : A2aDelegationSink {
     @OptIn(ExperimentalA2aClientApi::class)
     override suspend fun track(delegation: A2aDelegation, client: A2aClient, remote: RemoteAgentRef) {
         val owned = synchronized(this) {
-            host ?: run { start(checkNotNull(activeContext) { "The A2A plugin is stopped." }); checkNotNull(host) }
+            host ?: run { start(checkNotNull(activeApp) { "The A2A plugin is stopped." }, activeSink); checkNotNull(host) }
         }
         inLifetime(owned) {
         awaitDelegationStartup(owned.ready)
@@ -267,10 +267,12 @@ internal object A2aDelegations : A2aDelegationSink {
         }
     }
 
-    /** P12's done record, rather than a process callback, owns the final stage after a restart too. */
     fun markDelivered(taskId: String) {
         val owned = host ?: return
-        owned.updates.trySend(Unit)
+        owned.scope.launch {
+            owned.journal.markDelivered(taskId)
+            owned.updates.trySend(Unit)
+        }
     }
 
     @OptIn(ExperimentalA2aClientApi::class)
@@ -312,8 +314,7 @@ internal object A2aDelegations : A2aDelegationSink {
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         if (host !== owned) return
         val parts = followed.task?.let(::reportParts)
-        val pictures = if (remote == null) emptyList() else fetchReportPictures(owned.context, remote,
-            parts?.pictures.orEmpty(), facts = owned.ctx.facts)
+        val pictures = if (remote == null) emptyList() else fetchReportPictures(owned.context, remote, parts?.pictures.orEmpty())
         val report = delegationReport(delegation, followed, pictures)
         val entry = owned.journal.read().entries[delegation.taskId] ?: return
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -326,7 +327,11 @@ internal object A2aDelegations : A2aDelegationSink {
             steps = if (stage == DelegationStage.DONE) entry.view.steps.map { it.copy(status = "done") } else entry.view.steps)
         val logged = owned.journal.report(delegation.taskId, kind, report, view, stage, parts?.text.orEmpty(), pictures.mapNotNull { it.sha256 })
         refreshView(owned)
-        if (host === owned && owned.scope.isActive) owned.ctx.deliver(logged.report.toDelivery(owned.context))
+        if (host === owned && owned.scope.isActive) {
+            owned.sink.deliver(logged.report)
+            owned.journal.markDelivered(delegation.taskId)
+            refreshView(owned)
+        }
     }
 
     @OptIn(ExperimentalA2aClientApi::class)
@@ -355,7 +360,12 @@ internal object A2aDelegations : A2aDelegationSink {
     @OptIn(ExperimentalA2aClientApi::class)
     private suspend fun resume(owned: Host) {
         val state = owned.journal.read()
-        state.reports.values.forEach { if (host === owned) owned.ctx.deliver(it.report.toDelivery(owned.context)) }
+        state.reports.values.filter { it.deliveryKey !in state.deliveredKeys }.forEach {
+            if (host === owned) {
+                owned.sink.deliver(it.report)
+                owned.journal.markDelivered(it.taskId)
+            }
+        }
         val config = A2aModuleConfig.load(owned.context)
         state.entries.values.filter { it.open }.forEach { saved -> owned.lifecycle.withLock {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -367,7 +377,7 @@ internal object A2aDelegations : A2aDelegationSink {
             val client = profile?.let { runCatching { config.createClient(it.id) }.getOrNull() }
             if (profile == null || client == null) {
                 settle(owned, d, A2aFollowed(null, "The agent's settings are gone.", finding(FindingCode.A2A_LOST_SETTINGS, d.agentLabel)), null)
-            } else if (owned.own(client)) launchFollower(owned, d, client, RemoteAgentRef(id = profile.id, endpoint = profile.endpoint))
+            } else if (owned.own(client)) launchFollower(owned, d, client, RemoteAgentRef(id = profile.id, endpoint = URI(profile.endpoint)))
             else client.close()
         } }
     }

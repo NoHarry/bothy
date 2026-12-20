@@ -1,9 +1,9 @@
 package cc.noharry.bothy.server.voice.realtime
 import android.content.Context
 import androidx.annotation.StringRes
-import cc.noharry.agent.appserver.http.appServerHttpClient
 import cc.noharry.agent.appserver.memory.memoryProfileText
-import cc.noharry.agent.appserver.model.ProviderConfig
+import cc.noharry.bothy.server.model.BothyHttpSupport
+import cc.noharry.bothy.server.model.ProviderConfig
 import cc.noharry.agent.appserver.protocol.UserMemory
 import cc.noharry.bothy.protocol.CUSTOM_REALTIME_PERSONA
 import cc.noharry.bothy.server.R
@@ -391,7 +391,7 @@ internal suspend fun probeDoubaoRealtime(
  * between turns), pings to keep it open.
  */
 internal fun doubaoRealtimeClient(context: Context): OkHttpClient = realtimeClient ?: synchronized(RealtimeConfig::class) {
-    realtimeClient ?: appServerHttpClient(context)
+    realtimeClient ?: BothyHttpSupport.okHttpClientBuilder(context)
         .connectTimeout(REALTIME_CONNECT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
         .pingInterval(REALTIME_PING_SECONDS, TimeUnit.SECONDS)

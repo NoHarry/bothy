@@ -1,20 +1,27 @@
-public final class cc/noharry/agent/appserver/a2a/A2aBridgeProvider : cc/noharry/agent/spi/ToolPrefetchProvider, cc/noharry/agent/spi/mcp/McpClientProvider {
+public abstract interface class cc/noharry/agent/appserver/a2a/A2aAnnouncer {
+	public fun announceFirst (Ljava/lang/String;)Z
+	public fun speakWireSpeech (Ljava/lang/String;Ljava/lang/String;Z)V
+	public fun stop ()V
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aAnnouncer$DefaultImpls {
+	public static fun announceFirst (Lcc/noharry/agent/appserver/a2a/A2aAnnouncer;Ljava/lang/String;)Z
+	public static fun speakWireSpeech (Lcc/noharry/agent/appserver/a2a/A2aAnnouncer;Ljava/lang/String;Ljava/lang/String;Z)V
+	public static fun stop (Lcc/noharry/agent/appserver/a2a/A2aAnnouncer;)V
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aBridgeProvider : cc/noharry/agent/spi/ToolProvider {
 	public fun <init> (Lcc/noharry/agent/appserver/protocol/A2aProfile;Ljava/lang/String;Lcc/noharry/agent/appserver/a2a/A2aDelegationSink;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 	public synthetic fun <init> (Lcc/noharry/agent/appserver/protocol/A2aProfile;Ljava/lang/String;Lcc/noharry/agent/appserver/a2a/A2aDelegationSink;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun callTool (Ljava/lang/String;Ljava/lang/String;Lcc/noharry/agent/spi/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getDisplayName ()Ljava/lang/String;
-	public fun getPrefetchOnSearch ()Z
-	public fun getPrefetchTimeoutMillis ()J
 	public fun getProviderConcurrency ()Lcc/noharry/agent/spi/ProviderConcurrencyDeclaration;
 	public fun getProviderId ()Ljava/lang/String;
-	public fun getRemotePrefetchEnabled ()Z
-	public fun getServerId ()Ljava/lang/String;
+	public final fun getServerId ()Ljava/lang/String;
 	public fun initialize (Lcc/noharry/agent/spi/ToolInitializeContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun listPrompts (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun listResources (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun listTools (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun localToolNames (Lcc/noharry/agent/spi/ToolPrefetchRequest;)Ljava/util/List;
-	public fun prefetchTools (Lcc/noharry/agent/spi/ToolPrefetchRequest;Lcc/noharry/agent/spi/ToolPrefetchTrace;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class cc/noharry/agent/appserver/a2a/A2aClientConsole {
@@ -63,6 +70,19 @@ public final class cc/noharry/agent/appserver/a2a/A2aDelegation {
 	public final fun getThreadId ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class cc/noharry/agent/appserver/a2a/A2aDelegationDeliverySink {
+	public static final field Companion Lcc/noharry/agent/appserver/a2a/A2aDelegationDeliverySink$Companion;
+	public fun deliver (Lcc/noharry/agent/appserver/a2a/A2aReport;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aDelegationDeliverySink$Companion {
+	public final fun getNOOP ()Lcc/noharry/agent/appserver/a2a/A2aDelegationDeliverySink;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aDelegationDeliverySink$DefaultImpls {
+	public static fun deliver (Lcc/noharry/agent/appserver/a2a/A2aDelegationDeliverySink;Lcc/noharry/agent/appserver/a2a/A2aReport;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class cc/noharry/agent/appserver/a2a/A2aDelegationSink {
@@ -128,6 +148,23 @@ public final class cc/noharry/agent/appserver/a2a/A2aModuleConfigKt {
 	public static final fun loadA2aProfiles (Landroid/content/Context;)Ljava/util/List;
 }
 
+public abstract interface class cc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner {
+	public static final field Companion Lcc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner$Companion;
+	public fun cancel (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun follow (Ljava/lang/String;)Lcc/noharry/agent/appserver/a2a/A2aTurnSubscription;
+	public fun input (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun run (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner$Companion {
+	public final fun getNOOP ()Lcc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner$DefaultImpls {
+	public static fun cancel (Lcc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun input (Lcc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class cc/noharry/agent/appserver/a2a/A2aPendingQuestion {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
 	public final fun component1 ()Ljava/lang/String;
@@ -145,20 +182,20 @@ public final class cc/noharry/agent/appserver/a2a/A2aPendingQuestion {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class cc/noharry/agent/appserver/a2a/A2aPlugin : cc/noharry/agent/appserver/server/AppServerPlugin {
-	public fun <init> ()V
-	public fun <init> (Lcc/noharry/agent/appserver/a2a/A2aHost;)V
-	public synthetic fun <init> (Lcc/noharry/agent/appserver/a2a/A2aHost;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun apply (Lcc/noharry/agent/appserver/server/PluginContext;)V
-	public fun clearWhileOff (Landroid/app/Application;Lcc/noharry/agent/appserver/server/DataClearing;)Z
-	public fun getId ()Ljava/lang/String;
-	public fun getNeeds ()Ljava/util/Set;
-	public fun getPreserveHostDataOnClear ()Z
-	public fun getRequired ()Z
+public final class cc/noharry/agent/appserver/a2a/A2aPlugin : cc/noharry/agent/appserver/plugin/AppServerPlugin {
+	public static final field A2A_READ_METHOD Ljava/lang/String;
+	public static final field Companion Lcc/noharry/agent/appserver/a2a/A2aPlugin$Companion;
+	public static final field FEATURE_A2A Ljava/lang/String;
+	public fun <init> (Landroid/content/Context;Lcc/noharry/agent/appserver/a2a/A2aHost;Lcc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner;Lcc/noharry/agent/appserver/a2a/A2aDelegationDeliverySink;)V
+	public synthetic fun <init> (Landroid/content/Context;Lcc/noharry/agent/appserver/a2a/A2aHost;Lcc/noharry/agent/appserver/a2a/A2aOutsideTurnRunner;Lcc/noharry/agent/appserver/a2a/A2aDelegationDeliverySink;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getPluginId ()Ljava/lang/String;
+	public fun getTrustedPublisher ()Ljava/lang/String;
+	public fun isSigned ()Z
+	public fun onShutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun register (Lcc/noharry/agent/appserver/plugin/PluginRegistrar;Lcc/noharry/agent/appserver/plugin/PluginRuntimeBridge;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
-public final class cc/noharry/agent/appserver/a2a/A2aPluginKt {
-	public static final field A2A_SKILL_SECTION Ljava/lang/String;
+public final class cc/noharry/agent/appserver/a2a/A2aPlugin$Companion {
 }
 
 public final class cc/noharry/agent/appserver/a2a/A2aProfileBroadcastReceiver : android/content/BroadcastReceiver {
@@ -173,6 +210,39 @@ public final class cc/noharry/agent/appserver/a2a/A2aProfiles {
 	public final fun save (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;
 	public static synthetic fun save$default (Lcc/noharry/agent/appserver/a2a/A2aProfiles;Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Ljava/lang/String;
 	public final fun setEnabled (Landroid/content/Context;Ljava/lang/String;Z)V
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aReadResult {
+	public static final field Companion Lcc/noharry/agent/appserver/a2a/A2aReadResult$Companion;
+	public fun <init> ()V
+	public fun <init> (Lcc/noharry/agent/appserver/protocol/A2aModuleState;Lcc/noharry/agent/appserver/protocol/A2aClientState;Ljava/util/List;)V
+	public synthetic fun <init> (Lcc/noharry/agent/appserver/protocol/A2aModuleState;Lcc/noharry/agent/appserver/protocol/A2aClientState;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcc/noharry/agent/appserver/protocol/A2aModuleState;
+	public final fun component2 ()Lcc/noharry/agent/appserver/protocol/A2aClientState;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Lcc/noharry/agent/appserver/protocol/A2aModuleState;Lcc/noharry/agent/appserver/protocol/A2aClientState;Ljava/util/List;)Lcc/noharry/agent/appserver/a2a/A2aReadResult;
+	public static synthetic fun copy$default (Lcc/noharry/agent/appserver/a2a/A2aReadResult;Lcc/noharry/agent/appserver/protocol/A2aModuleState;Lcc/noharry/agent/appserver/protocol/A2aClientState;Ljava/util/List;ILjava/lang/Object;)Lcc/noharry/agent/appserver/a2a/A2aReadResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getA2aClient ()Lcc/noharry/agent/appserver/protocol/A2aClientState;
+	public final fun getA2aClients ()Lcc/noharry/agent/appserver/protocol/A2aModuleState;
+	public final fun getDelegations ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class cc/noharry/agent/appserver/a2a/A2aReadResult$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lcc/noharry/agent/appserver/a2a/A2aReadResult$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lcc/noharry/agent/appserver/a2a/A2aReadResult;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lcc/noharry/agent/appserver/a2a/A2aReadResult;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aReadResult$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class cc/noharry/agent/appserver/a2a/A2aReport {
@@ -212,16 +282,104 @@ public final class cc/noharry/agent/appserver/a2a/A2aReportParts {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class cc/noharry/agent/appserver/a2a/A2aRoutesKt {
-	public static final fun a2aRoutes (Landroid/content/Context;Z)Lcc/noharry/agent/appserver/server/RouteModule;
-}
-
 public final class cc/noharry/agent/appserver/a2a/A2aTokens {
 	public static final field INSTANCE Lcc/noharry/agent/appserver/a2a/A2aTokens;
 	public final fun clear (Landroid/content/Context;Ljava/lang/String;)V
 	public final fun has (Landroid/content/Context;Ljava/lang/String;)Z
 	public final fun read (Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;
 	public final fun save (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public abstract interface class cc/noharry/agent/appserver/a2a/A2aTurnMessage {
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aTurnMessage$Ended : cc/noharry/agent/appserver/a2a/A2aTurnMessage {
+	public static final field INSTANCE Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Ended;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aTurnMessage$Failure : cc/noharry/agent/appserver/a2a/A2aTurnMessage {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Failure;
+	public static synthetic fun copy$default (Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Failure;Ljava/lang/String;ILjava/lang/Object;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Failure;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aTurnMessage$ObserverIssue : cc/noharry/agent/appserver/a2a/A2aTurnMessage {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$ObserverIssue;
+	public static synthetic fun copy$default (Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$ObserverIssue;Ljava/lang/String;ILjava/lang/Object;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$ObserverIssue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aTurnMessage$Runtime : cc/noharry/agent/appserver/a2a/A2aTurnMessage {
+	public fun <init> (Lcc/noharry/agent/session/TurnEvent;)V
+	public final fun component1 ()Lcc/noharry/agent/session/TurnEvent;
+	public final fun copy (Lcc/noharry/agent/session/TurnEvent;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Runtime;
+	public static synthetic fun copy$default (Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Runtime;Lcc/noharry/agent/session/TurnEvent;ILjava/lang/Object;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Runtime;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEvent ()Lcc/noharry/agent/session/TurnEvent;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aTurnMessage$Speech : cc/noharry/agent/appserver/a2a/A2aTurnMessage {
+	public fun <init> (Ljava/lang/String;Z)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/String;Z)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Speech;
+	public static synthetic fun copy$default (Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Speech;Ljava/lang/String;ZILjava/lang/Object;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Speech;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFinal ()Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aTurnMessage$Stopped : cc/noharry/agent/appserver/a2a/A2aTurnMessage {
+	public static final field INSTANCE Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$Stopped;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aTurnMessage$ToolStatus : cc/noharry/agent/appserver/a2a/A2aTurnMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$ToolStatus;
+	public static synthetic fun copy$default (Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$ToolStatus;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcc/noharry/agent/appserver/a2a/A2aTurnMessage$ToolStatus;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallId ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPhase ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class cc/noharry/agent/appserver/a2a/A2aTurnSubscription : java/lang/AutoCloseable {
+	public abstract fun getEvents ()Lkotlinx/coroutines/channels/ReceiveChannel;
+}
+
+public abstract interface class cc/noharry/agent/appserver/a2a/A2aVoiceBridge {
+	public fun createAnnouncer (Landroid/content/Context;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function1;)Lcc/noharry/agent/appserver/a2a/A2aAnnouncer;
+	public fun ready (Landroid/content/Context;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class cc/noharry/agent/appserver/a2a/A2aVoiceBridge$DefaultImpls {
+	public static fun createAnnouncer (Lcc/noharry/agent/appserver/a2a/A2aVoiceBridge;Landroid/content/Context;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function1;)Lcc/noharry/agent/appserver/a2a/A2aAnnouncer;
+	public static fun ready (Lcc/noharry/agent/appserver/a2a/A2aVoiceBridge;Landroid/content/Context;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class cc/noharry/agent/appserver/a2a/RelayProgress {

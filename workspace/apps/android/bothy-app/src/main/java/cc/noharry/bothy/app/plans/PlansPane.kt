@@ -42,7 +42,8 @@ import cc.noharry.agent.appserver.protocol.PlanEnd
 import cc.noharry.agent.appserver.protocol.PlanFiring
 import cc.noharry.agent.appserver.protocol.PlanTrigger
 import cc.noharry.agent.appserver.protocol.SubscriptionState
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.agent.appserver.protocol.UtcOffset
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.nextDueMillis
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.BothyAlertDialog
@@ -67,7 +68,7 @@ import kotlinx.coroutines.delay
  * to pause or resume it, deletion, and what came due lately. Plans are made by talking to 小博 (`plan_manage`).
  */
 @Composable
-internal fun PlansLayout(state: ServerState, actions: ConsoleActions, tabs: (@Composable () -> Unit)?, modifier: Modifier) {
+internal fun PlansLayout(state: BothyState, actions: ConsoleActions, tabs: (@Composable () -> Unit)?, modifier: Modifier) {
     val context = LocalContext.current
     val plans = state.plans
     val history = state.planHistory
@@ -89,7 +90,7 @@ internal fun PlansLayout(state: ServerState, actions: ConsoleActions, tabs: (@Co
         if (plans.isEmpty()) PlansEmpty()
         val (ended, rest) = plans.partition { it.end != null }
         val (going, paused) = rest.partition { it.enabled }
-        PlanSection(stringResource(R.string.plans_active), going.sortedBy { it.nextDueMillis(now, ZoneId.systemDefault()) ?: Long.MAX_VALUE }, now, feeds, onSwitch = { plan, on -> actions.setPlanEnabled(plan.id, on) }, onDelete = { deleting = it })
+        PlanSection(stringResource(R.string.plans_active), going.sortedBy { it.nextDueMillis(now, ZoneId.systemDefault().utcOffsetAt(now)) ?: Long.MAX_VALUE }, now, feeds, onSwitch = { plan, on -> actions.setPlanEnabled(plan.id, on) }, onDelete = { deleting = it })
         PlanSection(stringResource(R.string.plans_paused), paused, now, feeds, onSwitch = { plan, on -> actions.setPlanEnabled(plan.id, on) }, onDelete = { deleting = it })
         PlanSection(stringResource(R.string.plans_ended), ended.sortedByDescending { it.lastFiredAtMillis ?: it.lastDueAtMillis ?: it.createdAtMillis }, now, feeds, onSwitch = { plan, on -> actions.setPlanEnabled(plan.id, on) }, onDelete = { deleting = it })
         PlanHistory(history)
@@ -118,7 +119,7 @@ internal fun PlansLayout(state: ServerState, actions: ConsoleActions, tabs: (@Co
 private fun PlansHeader(plans: List<Plan>, now: Long) {
     val context = LocalContext.current
     val going = plans.filter { it.active }
-    val next = going.mapNotNull { plan -> plan.nextDueMillis(now, ZoneId.systemDefault())?.let { plan to it } }.minByOrNull { it.second }
+    val next = going.mapNotNull { plan -> plan.nextDueMillis(now, ZoneId.systemDefault().utcOffsetAt(now))?.let { plan to it } }.minByOrNull { it.second }
     val watching = going.count { it.trigger is PlanTrigger.Watch }
     val summary = listOfNotNull(
         if (going.isEmpty()) {
@@ -278,7 +279,7 @@ internal fun planStateLine(context: Context, plan: Plan, now: Long, feed: Subscr
             val count = res.getQuantityString(R.plurals.plans_state_fired, plan.firedCount, plan.firedCount)
             listOfNotNull(watch.server, how, count, fired).joinToString(" · ")
         }
-        else -> plan.nextDueMillis(now, zone)
+        else -> plan.nextDueMillis(now, zone.utcOffsetAt(now))
             ?.let { next ->
                 val moment = describeMomentOnScreen(context, next, now, zone)
                 context.getString(R.string.plans_state_next, moment, untilText(context, next - now))
@@ -286,6 +287,9 @@ internal fun planStateLine(context: Context, plan: Plan, now: Long, feed: Subscr
             ?: context.getString(R.string.plans_active)
     }
 }
+
+internal fun ZoneId.utcOffsetAt(epochMillis: Long): UtcOffset =
+    UtcOffset(rules.getOffset(Instant.ofEpochMilli(epochMillis)).totalSeconds)
 
 /** 「3 分钟后」「1 小时 20 分钟后」「2 天后」; 「马上」 under a minute. */
 internal fun untilText(context: Context, millis: Long): String {

@@ -4,6 +4,7 @@
 import argparse
 import json
 import subprocess
+import sys
 import time as time_module
 from datetime import date
 from pathlib import Path
@@ -379,6 +380,20 @@ def run_per_platform_step(display_name, config_name, platforms, args, config_pat
     for platform_name, platform_cfg in platforms.items():
         if not isinstance(platform_cfg, dict):
             continue
+        only_os = platform_cfg.get("only_os")
+        if only_os:
+            allowed_oses = (
+                {str(item).strip().lower() for item in only_os if str(item).strip()}
+                if isinstance(only_os, list)
+                else {str(only_os).strip().lower()}
+            )
+            current_os = sys.platform.lower()
+            if allowed_oses and current_os not in allowed_oses:
+                print(
+                    f"[SKIP] {display_name} [{platform_name}] — requires "
+                    f"{'/'.join(sorted(allowed_oses))} (current: {current_os})"
+                )
+                continue
         command = str(platform_cfg.get(config_name, "")).strip()
         cwd = str(platform_cfg.get("path", ".")).strip() or "."
         if not command:

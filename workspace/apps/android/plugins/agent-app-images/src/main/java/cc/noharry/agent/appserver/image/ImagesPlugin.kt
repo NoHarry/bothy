@@ -1,45 +1,90 @@
 package cc.noharry.agent.appserver.image
 
+import android.content.Context
+import cc.noharry.agent.appserver.plugin.AppServerPlugin
+import cc.noharry.agent.appserver.plugin.HostTurnLifecycleHook
+import cc.noharry.agent.appserver.plugin.PluginRegistrar
+import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
 import cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi
-import cc.noharry.agent.appserver.server.AppServerPlugin
-import cc.noharry.agent.appserver.server.PluginContext
+import cc.noharry.agent.session.SessionId
 
 /**
- * Pictures the model draws with an image model the person sets up, for a host that lists it among its plugins: the
- * image model's settings (`imageModel/read`, `save`, `models`, `try`; the key in no-backup storage), the
- * `image_generate` tool in every run while the model is set up and switched on, its pictures in the conversation's
- * log blobs (older file pictures stay readable), and which picture each run is drawing for the screens (the offers section's
- * pictures, by request id, which a screen that sees only another agent's task also finds). [shownOn] is where the
- * host's screens show a picture, in the persona's language, which the tool's words name; null names nowhere. Stopped,
- * the requests and the tool are gone, the board of pictures is emptied and the host's debug receiver does nothing;
- * pictures already drawn stay in the store, which the server clears with the conversation or the runtime data.
+ * Android [ImagesPlugin] actual preserving the existing `(Context, shownOn, embeddedValues)` constructor
+ * alongside the pure-KMP `(ImagePluginBackend, shownOn)` constructor.
  */
 @ExperimentalAppServerApi
-class ImagesPlugin(private val shownOn: String? = null) : AppServerPlugin {
-    override val id: String = "images"
+actual class ImagesPlugin : AppServerPlugin {
+    private val appContext: Context?
+    private val backend: ImagePluginBackend?
+    private val shownOn: String?
+    private val embeddedValues: () -> Map<String, String>
 
-    override fun apply(ctx: PluginContext) {
-        ctx.redact { listOf(loadImageModelKey(ctx.app)) }
-        running = true
-        ctx.onStop {
-            running = false
-            PictureBoard.clear()
-        }
-        ctx.routes(imageModelRoutes(ctx.app))
-        ctx.ownToolServer(IMAGE_TOOL_SERVER_ID)
-        // The image model is set up in its own settings entry; its switch, not the MCP list, mounts the tool.
-        ctx.tools { context, _ ->
-            if (loadImageModelConfig(context).ready) listOf(ImageToolProvider(context, shownOn, { running }, ctx.facts)) else emptyList()
-        }
-        ctx.publish {
-            follow(PictureBoard.all) { copy(offerPictures = it) }
-            // Turned off, the pictures leave the screens' offers with it.
-            ctx.onStop { update { copy(offerPictures = emptyMap()) } }
-        }
+    actual constructor(
+        backend: ImagePluginBackend,
+        shownOn: String?,
+    ) {
+        this.appContext = null
+        this.backend = backend
+        this.shownOn = shownOn
+        this.embeddedValues = { emptyMap() }
     }
 
-    companion object {
-        /** Whether it runs: only then do its tools put pictures on the board and does the debug receiver act. */
+    constructor(
+        context: Context,
+        shownOn: String? = null,
+        embeddedValues: () -> Map<String, String> = { emptyMap() },
+    ) {
+        this.appContext = context.applicationContext ?: context
+        this.backend = null
+        this.shownOn = shownOn
+        this.embeddedValues = embeddedValues
+    }
+
+    actual override val pluginId: String = PLUGIN_ID
+
+    actual override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
+        val ctx = appContext
+        if (ctx == null) {
+            running = true
+            registerKmpImagesPlugin(
+                pluginId = pluginId,
+                backend = checkNotNull(backend),
+                shownOn = shownOn,
+                isRunning = { running },
+                registrar = registrar,
+                runtimeBridge = runtimeBridge,
+            )
+            return
+        }
+        seedEmbeddedImageModel(ctx, embeddedValues)
+        running = true
+        registrar.addFeatureFlag(PLUGIN_ID)
+        registrar.addToolProvider(
+            ImageToolProvider(
+                context = ctx,
+                shownOn = shownOn,
+                board = { running },
+                bridge = runtimeBridge,
+            ),
+        )
+        registrar.addTurnLifecycleHook(
+            object : HostTurnLifecycleHook {
+                override suspend fun beforeSessionDelete(sessionId: SessionId) {
+                    deleteSessionPictures(ctx, sessionId.value)
+                }
+            },
+        )
+        imageModelExtensionRoutes(ctx, pluginId).forEach(registrar::addExtensionRoute)
+    }
+
+    actual override suspend fun onShutdown() {
+        running = false
+        PictureBoard.clear()
+    }
+
+    actual companion object {
+        actual const val PLUGIN_ID: String = IMAGES_PLUGIN_ID
+
         @Volatile
         internal var running: Boolean = false
             private set

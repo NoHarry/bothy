@@ -1,7 +1,5 @@
 package cc.noharry.agent.appserver.plans
-import cc.noharry.agent.appserver.mcp.McpResource
 import cc.noharry.agent.appserver.protocol.PlanAction
-import cc.noharry.agent.appserver.runtime.modelText
 import cc.noharry.agent.spi.ToolDescriptor
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -68,7 +66,7 @@ internal suspend fun planActionsOf(
 }
 
 /** `signals`: what the loaded servers offer to watch, narrowed by [query] (words in the name, description or URI). */
-internal fun planSignalsJson(resources: List<McpResource>, query: String?): JsonObject {
+internal fun planSignalsJson(resources: List<PlanMcpResource>, query: String?): JsonObject {
     val words = query?.split(' ', '，', ',')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
     val found = resources.filter { resource -> words.isEmpty() || words.any { it in resource.name || it in resource.description || it in resource.uri } }
     return buildJsonObject {

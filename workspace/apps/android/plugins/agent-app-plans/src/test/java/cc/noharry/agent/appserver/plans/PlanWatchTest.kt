@@ -3,7 +3,6 @@ package cc.noharry.agent.appserver.plans
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import cc.noharry.agent.appserver.mcp.McpResource
 import cc.noharry.agent.appserver.protocol.FindingCode
 import cc.noharry.agent.appserver.protocol.Plan
 import cc.noharry.agent.appserver.protocol.PlanAction
@@ -11,14 +10,9 @@ import cc.noharry.agent.appserver.protocol.PlanTrigger
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.text
 import cc.noharry.agent.appserver.protocol.view.valueText
-import cc.noharry.agent.appserver.runtime.Persona
-import cc.noharry.agent.appserver.server.AppServerConfig
-import cc.noharry.agent.appserver.server.AppServerTesting
 import cc.noharry.agent.spi.ExperimentalAgentRuntimeApi
 import cc.noharry.agent.spi.ToolCallContext
 import cc.noharry.agent.spi.ToolDescriptor
-import cc.noharry.agent.mcp.McpRpcResponse
-import cc.noharry.agent.mcp.McpStatus
 import java.io.File
 import java.nio.file.Files
 import java.time.ZoneId
@@ -47,10 +41,10 @@ import org.robolectric.annotation.Config
 class PlanWatchTest {
     // These read the plans' words as a Chinese persona has them; PlanTextTest has the English.
     @Before
-    fun chinese() = AppServerTesting.install(AppServerConfig(name = "test", persona = Persona("助手", "", language = "zh-CN")))
+    fun chinese() { planModelLanguageOverride = "zh-CN" }
 
     @After
-    fun generic() = AppServerTesting.reset()
+    fun generic() { planModelLanguageOverride = null }
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     // The policy this plugin ships.
@@ -203,11 +197,11 @@ class PlanWatchTest {
 
     @Test
     fun aToolCallsOutcomeIsReadFromItsAnswer() {
-        fun outcome(body: String) = planActionProblem(McpRpcResponse(McpStatus.OK, "", data(body), null))
+        fun outcome(body: String) = planActionProblem(ok = true, errorMessage = null, data = data(body))
         assertNull(outcome("""{"result":{"isError":false,"structuredContent":{"status":{"code":0,"message":"OK"}}}}"""))
         assertEquals(text("参数无效"), outcome("""{"result":{"isError":true,"structuredContent":{"status":{"code":1001,"message":"参数无效"}}}}"""))
         assertEquals(text("resource_unavailable"), outcome("""{"error":{"code":-32006,"message":"resource_unavailable"}}"""))
-        assertEquals(text("连不上"), planActionProblem(McpRpcResponse(McpStatus.CONNECT_ERROR, "", null, "连不上")))
+        assertEquals(text("连不上"), planActionProblem(ok = false, errorMessage = "连不上", data = null))
         assertEquals(finding(FindingCode.PLANS_PROBLEM_REFUSED), outcome("""{"result":{"isError":true}}"""))
     }
 
@@ -215,7 +209,7 @@ class PlanWatchTest {
     private fun watchHost(book: PlanBook) = object : PlanHost(null) {
         override suspend fun <T> write(change: (PlanBook) -> T): T = change(book)
         override suspend fun plans(): List<Plan> = book.plans()
-        override suspend fun resources(): List<McpResource> =
+        override suspend fun resources(): List<PlanMcpResource> =
             listOf(resource(WEATHER_URI, "深圳实时天气"), resource(AIR_URI, "深圳空气质量"), resource("hf://trending", "热门模型", server = "huggingface"))
         override suspend fun readings(server: String, uri: String): List<JsonObject>? = when (uri) {
             WEATHER_URI -> listOf(data("""{"condition":"多云","temperature":27}"""))

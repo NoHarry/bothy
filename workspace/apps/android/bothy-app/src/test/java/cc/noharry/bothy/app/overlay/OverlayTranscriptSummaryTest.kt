@@ -1,6 +1,6 @@
 package cc.noharry.bothy.app.overlay
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
 import cc.noharry.bothy.app.console.status
 import cc.noharry.bothy.app.console.ui.prettyToolPayload
 import org.junit.Assert.assertEquals

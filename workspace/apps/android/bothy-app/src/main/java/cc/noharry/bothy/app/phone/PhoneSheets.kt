@@ -26,6 +26,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,13 +37,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.variantChoices
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.console.ConsoleType
 import cc.noharry.bothy.app.console.Dimens
+import cc.noharry.bothy.app.console.composerModelGroups
 import cc.noharry.bothy.app.console.labelRes
 import cc.noharry.bothy.app.console.menuHint
 import cc.noharry.bothy.app.console.ui.StatusDot
@@ -70,16 +72,19 @@ internal fun PhoneSheet(onDismiss: () -> Unit, title: String?, content: @Composa
 /** The model, its variant and approval, which the tablet keeps as chips by its composer. Picking a model closes it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PhoneModelSheet(state: ServerState, actions: ConsoleActions, onDismiss: () -> Unit) {
+internal fun PhoneModelSheet(state: BothyState, actions: ConsoleActions, onDismiss: () -> Unit) {
     val editor = state.configEditor
     PhoneSheet(onDismiss, stringResource(R.string.console_choose_model)) {
-        SheetLabel(stringResource(R.string.console_model))
-        val models = editor.modelOptions.ifEmpty { listOf(editor.model).filter { it.isNotBlank() } }
-        if (models.isEmpty()) Text(stringResource(R.string.console_no_models), style = ConsoleType.body, color = ConsoleColors.muted)
-        models.forEach { model ->
-            SheetRow(model, hint = null, selected = model == editor.model) {
-                actions.selectModel(model)
-                onDismiss()
+        val groups = remember(editor) { composerModelGroups(editor) }
+        if (groups.size <= 1) SheetLabel(stringResource(R.string.console_model))
+        if (groups.isEmpty()) Text(stringResource(R.string.console_no_models), style = ConsoleType.body, color = ConsoleColors.muted)
+        groups.forEach { group ->
+            if (groups.size > 1) SheetLabel(group.label)
+            group.models.forEach { model ->
+                SheetRow(model, hint = null, selected = group.isSelected(editor, model)) {
+                    actions.selectModel(group.profileId, model)
+                    onDismiss()
+                }
             }
         }
         if (editor.variantOptions.isNotEmpty()) {

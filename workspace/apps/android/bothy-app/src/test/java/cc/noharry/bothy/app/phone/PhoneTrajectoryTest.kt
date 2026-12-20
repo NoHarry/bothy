@@ -1,8 +1,8 @@
 package cc.noharry.bothy.app.phone
 
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -25,10 +25,10 @@ class PhoneTrajectoryTest {
         val items = listOf(
             ConversationItem.TurnHeader(1, "You", "去世界之窗", "去世界之窗"),
             ConversationItem.MessageItem(2, TranscriptRole.THINKING, "先查路线"),
-            ConversationItem.ToolCallItem(3, toolName = "navigation_route", status = ToolCallStatus.DONE, startedAt = 0L),
+            ConversationItem.ToolCallItem(3, toolName = "navigation_route", argumentsJson = null, resultJson = null, status = ToolCallStatus.DONE, startedAt = 0L),
             ConversationItem.MessageItem(4, TranscriptRole.ASSISTANT, "42 分钟", final = true),
             ConversationItem.TurnHeader(5, "You", "开空调", "开空调"),
-            ConversationItem.ToolCallItem(6, toolName = "car_climate", status = ToolCallStatus.DONE, startedAt = 0L),
+            ConversationItem.ToolCallItem(6, toolName = "car_climate", argumentsJson = null, resultJson = null, status = ToolCallStatus.DONE, startedAt = 0L),
         )
         assertEquals(listOf(2L, 3L), turnSteps(items, turn = 1).map { it.id })
         assertEquals(listOf(6L), turnSteps(items, turn = null).map { it.id })

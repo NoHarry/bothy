@@ -1,8 +1,8 @@
 package cc.noharry.bothy.server.evidence
 
 import android.content.Context
-import cc.noharry.agent.appserver.model.ProviderConfig
-import cc.noharry.agent.appserver.model.ProviderProfile
+import cc.noharry.bothy.server.model.ProviderConfig
+import cc.noharry.bothy.server.model.ProviderProfile
 import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.ProviderFetchParams
@@ -59,7 +59,9 @@ internal suspend fun checkSelectedModel(config: ProviderConfig, server: ModelLis
     val name = parts(text(profile.displayLabel), text(profile.model))
     if (!config.isReady(profile)) return fail(parts(name, config.missingFinding(profile)), CheckFix.MODELS)
     val serviceId = config.editState(profile).service
-    val service = serviceId.takeIf { it.isNotBlank() }?.let { id -> server.services().firstOrNull { it.id == id } }
+    val services = server.services()
+    val service = serviceId.takeIf { it.isNotBlank() }?.let { id -> services.firstOrNull { it.id == id } }
+        ?: services.firstOrNull { svc -> svc.endpoints.any { it.baseUrl.trimEnd('/') == profile.baseUrl.trimEnd('/') } }
     if (service != null && !service.listsModels) return askForOneToken(config, name, service.models)
     return try {
         chatModelListed(name, profile.model, server.models(profile))

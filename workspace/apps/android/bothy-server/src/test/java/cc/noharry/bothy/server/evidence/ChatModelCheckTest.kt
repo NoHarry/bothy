@@ -2,24 +2,26 @@ package cc.noharry.bothy.server.evidence
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import cc.noharry.agent.appserver.model.ModelService
-import cc.noharry.agent.appserver.model.ProviderAdapter
-import cc.noharry.agent.appserver.model.ProviderConfig
-import cc.noharry.agent.appserver.model.ProviderProfile
-import cc.noharry.agent.appserver.model.ServiceEndpoint
-import cc.noharry.agent.appserver.model.ServiceModel
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.ModelProvider
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
+import cc.noharry.agent.appserver.protocol.ServiceEndpointView
 import cc.noharry.agent.appserver.protocol.ServiceView
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.parts
 import cc.noharry.agent.appserver.protocol.text
-import cc.noharry.agent.appserver.server.AppServerTesting
-import cc.noharry.agent.appserver.server.PluginAdditions
+import cc.noharry.agent.transport.HttpRequest
 import cc.noharry.bothy.protocol.BothyFindingCode
+import cc.noharry.bothy.server.model.BothyHttpSupport
+import cc.noharry.bothy.server.model.ProviderConfig
+import cc.noharry.bothy.server.model.ProviderProfile
+import cc.noharry.bothy.server.server.BothyServer
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -33,12 +35,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * The selected model's check (设置 → 检查, 保存并检查) reads a service's model list as the server lists it, and on a
- * service with no model list still tells a good key from a wrong one, against a server on this machine that answers as
- * the service would: a list whose ids carry a prefix (Gemini's `models/`), no list at all (Zhipu, Model Studio: `/models`
- * is not there), and a plain OpenAI-compatible relay.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ChatModelCheckTest {
@@ -49,7 +45,7 @@ class ChatModelCheckTest {
 
     @Before
     fun start() {
-        AppServerTesting.reset()
+        BothyServer.resetForTests()
         server.dispatcher = answers
         server.start()
         base = server.url("/v1").toString().trimEnd('/')
@@ -58,14 +54,14 @@ class ChatModelCheckTest {
     @After
     fun stop() {
         server.shutdown()
-        AppServerTesting.reset()
+        BothyServer.resetForTests()
     }
 
     @Test
     fun aServiceWhoseListPrefixesItsIdsListsTheSelectedModel() = runBlocking {
-        val gemini = service(listedIdPrefix = "models/")
+        val gemini = serviceView(listsModels = true)
 
-        val result = check(gemini, profile(model = "flash", key = GOOD_KEY))
+        val result = check(gemini, profile(model = "flash", key = GOOD_KEY), listedIdPrefix = "models/")
 
         assertEquals(result.finding.toString(), CheckState.OK, result.state)
         assertEquals(Finding(BothyFindingCode.CHECKS_SERVICE_AVAILABLE, more = listOf(name("flash"))), result.finding)
@@ -74,7 +70,7 @@ class ChatModelCheckTest {
 
     @Test
     fun aServiceWithNoListAndAGoodKeyIsAvailableAfterOneToken() = runBlocking {
-        val zhipu = service(listsModels = false)
+        val zhipu = serviceView(listsModels = false)
 
         val result = check(zhipu, profile(model = "flash", key = GOOD_KEY))
 
@@ -89,7 +85,7 @@ class ChatModelCheckTest {
 
     @Test
     fun aServiceWithNoListAndAWrongKeyIsAWrongKey() = runBlocking {
-        val zhipu = service(listsModels = false)
+        val zhipu = serviceView(listsModels = false)
 
         val result = check(zhipu, profile(model = "flash", key = "sk-wrong"))
 
@@ -100,7 +96,7 @@ class ChatModelCheckTest {
 
     @Test
     fun aServiceWithNoListThatDoesNotOfferTheModelSaysWhatItOffers() = runBlocking {
-        val zhipu = service(listsModels = false)
+        val zhipu = serviceView(listsModels = false)
 
         val result = check(zhipu, profile(model = "retired", key = GOOD_KEY))
 
@@ -121,27 +117,35 @@ class ChatModelCheckTest {
         assertEquals(parts(name("relay-chat"), finding(BothyFindingCode.CHECKS_HTTP_KEY, 401)), wrongKey.finding)
     }
 
-    /** [profile] selected, on [service] when one is given (its adapter running), checked against the server's list. */
-    private suspend fun check(service: ModelService?, profile: ProviderProfile): CheckResult {
-        val adapters = listOfNotNull(service).map { known -> object : ProviderAdapter { override val services = listOf(known) } }
+    private suspend fun check(service: ServiceView?, profile: ProviderProfile, listedIdPrefix: String = ""): CheckResult {
         answers.hasList = service?.listsModels != false
-        AppServerTesting.running(PluginAdditions(providerAdapters = adapters))
-        val config = ProviderConfig.load(context).let { it.copy(profiles = it.profiles + profile, activeProfileId = profile.id) }
+        val loaded = ProviderConfig.load(context)
+        val config = loaded.copy(profiles = loaded.profiles + profile, activeProfile = profile, streamEnabled = false)
+        val transport = BothyHttpSupport.httpTransport(context)
         val lists = object : ModelListServer {
-            override suspend fun services(): List<ServiceView> = listOfNotNull(service?.view())
+            override suspend fun services(): List<ServiceView> = listOfNotNull(service)
 
-            override suspend fun models(profile: ProviderProfile): List<String> = AppServerTesting.models(context, profile, profile.apiKey)
+            override suspend fun models(profile: ProviderProfile): List<String> {
+                val resp = transport.execute(
+                    HttpRequest("GET", "${profile.baseUrl.trimEnd('/')}/models", mapOf("Authorization" to "Bearer ${profile.apiKey}")),
+                )
+                if (resp.statusCode !in 200..299) throw IllegalStateException("HTTP ${resp.statusCode}")
+                val obj = Json.parseToJsonElement(resp.body.decodeToString()).jsonObject
+                return obj["data"]?.jsonArray.orEmpty().mapNotNull { entry ->
+                    val id = entry.jsonObject["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    if (listedIdPrefix.isNotEmpty()) id.removePrefix(listedIdPrefix) else id
+                }
+            }
         }
         return checkSelectedModel(config, lists)
     }
 
-    private fun service(listsModels: Boolean = true, listedIdPrefix: String = "") = ModelService(
+    private fun serviceView(listsModels: Boolean = true) = ServiceView(
         id = "service",
         label = "Service",
-        endpoints = listOf(ServiceEndpoint(ProviderEndpoint.CHAT_COMPLETIONS, base)),
-        models = listOf(ServiceModel("flash"), ServiceModel("pro")),
+        endpoints = listOf(ServiceEndpointView(ProviderEndpoint.CHAT_COMPLETIONS, base)),
+        models = listOf("flash", "pro"),
         listsModels = listsModels,
-        listedIdPrefix = listedIdPrefix,
     )
 
     private fun profile(model: String, key: String) =
@@ -149,11 +153,6 @@ class ChatModelCheckTest {
 
     private fun name(model: String) = parts(text("Checked"), text(model))
 
-    /**
-     * A service on this machine: its list at `/v1/models`, two ids with Gemini's `models/` prefix and a relay's plain
-     * one, or, without a list ([hasList] false, as Zhipu and Model Studio), no such address whatever the key; 401 for
-     * any key but [GOOD_KEY]; one token of chat for the model `flash`, and an unknown model for any other.
-     */
     private class ServiceOnThisMachine : Dispatcher() {
         @Volatile
         var hasList = true

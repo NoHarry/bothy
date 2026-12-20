@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,7 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConsoleColors
@@ -55,8 +57,8 @@ import cc.noharry.bothy.protocol.voice
 import kotlinx.coroutines.delay
 
 /**
- * A phone's composer, as the design draws it: one white pill with the model on the left ([ModelChip], which brings up
- * the run's choices), the message, the mic held to talk, and send. While a run goes on, what is typed steers it and
+ * The message, hold-to-talk mic and send button share one pill, with [ModelChip] below it.
+ * While a run goes on, what is typed steers it and
  * send stops the run when nothing is typed. While the mic is held, the hold's panel covers it ([PhoneHold]).
  */
 @Composable
@@ -64,7 +66,7 @@ internal fun PhoneComposer(
     text: String,
     onTextChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
 ) {
     val colors = ConsoleColors
@@ -83,7 +85,6 @@ internal fun PhoneComposer(
                 Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ModelChip(state, actions)
                 PillField(text, onTextChange, state.isRunning, Modifier.weight(1f))
                 // While held, the mic is under the hold's panel ([PhoneHold]), still taking the finger.
                 VoiceMicButton(MIC_SIZE, MIC_ICON_SIZE, holdToTalk = true, plain = true)
@@ -95,30 +96,39 @@ internal fun PhoneComposer(
                 }
             }
         }
+        ModelChip(state, actions)
     }
 }
 
 /**
- * The model the next turn runs on, as the profile's name ("DeepSeek", "本机模型"); it brings up the run's choices from
- * the bottom ([PhoneModelSheet]): the model, its variant and approval. A warning approval turns its dot amber.
+ * The next turn's model opens [PhoneModelSheet] with the provider groups, variant and approval.
+ * A warning approval turns its dot amber.
  */
 @Composable
-private fun ModelChip(state: ServerState, actions: ConsoleActions) {
+private fun ModelChip(state: BothyState, actions: ConsoleActions) {
     val colors = ConsoleColors
     var open by remember { mutableStateOf(false) }
-    val label = state.providerLabel.ifBlank { state.configEditor.model }.ifBlank { stringResource(R.string.console_choose_model) }
+    val editor = state.configEditor
+    val label = editor.model.ifBlank { stringResource(R.string.console_choose_model) }
     Row(
         Modifier
-            .widthIn(max = CHIP_MAX_WIDTH)
+            .padding(top = 8.dp)
             .clip(CircleShape)
             .background(colors.panel)
             .clickable(role = Role.Button) { open = true }
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StatusDot(color = if (state.confirmationMode.warning) colors.warning else colors.accent, modifier = Modifier.size(6.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, style = PhoneType.small, color = colors.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, Modifier.weight(1f, fill = false), style = PhoneType.label, color = colors.text, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (editor.profileLabel.isNotBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Text(editor.profileLabel, Modifier.widthIn(max = PROVIDER_MAX_WIDTH), style = PhoneType.small, color = colors.muted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = colors.muted, modifier = Modifier.size(18.dp))
     }
     if (open) PhoneModelSheet(state, actions) { open = false }
 }
@@ -228,7 +238,7 @@ private val SEND_SIZE = 40.dp
 private val SEND_ICON_SIZE = 20.dp
 private val MIC_SIZE = 36.dp
 private val MIC_ICON_SIZE = 20.dp
-private val CHIP_MAX_WIDTH = 120.dp
+private val PROVIDER_MAX_WIDTH = 120.dp
 private val STOP_SQUARE = 13.dp
 private const val IDLE_SEND_ALPHA = 0.35f
 private const val NOTICE_MILLIS = 5_000L

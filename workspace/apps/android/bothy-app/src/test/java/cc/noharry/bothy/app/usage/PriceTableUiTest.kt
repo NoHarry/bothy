@@ -28,7 +28,7 @@ import cc.noharry.agent.appserver.protocol.ModelPrice
 import cc.noharry.agent.appserver.protocol.ModelUsage
 import cc.noharry.agent.appserver.protocol.PriceBook
 import cc.noharry.agent.appserver.protocol.USD
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.console.ConsoleTheme
 import cc.noharry.bothy.app.console.Dimens
@@ -72,7 +72,7 @@ class PriceTableUiTest {
     private fun show() {
         compose.setContent {
             ConsoleTheme {
-                CompositionLocalProvider(LocalServer provides ServerAccess(ServerState(connected = true), FakeModelServer(emptyList()))) {
+                CompositionLocalProvider(LocalServer provides ServerAccess(BothyState(connected = true), FakeModelServer(emptyList()))) {
                     Column(
                         Modifier.testTag("prices").background(ConsoleColors.bg).verticalScroll(rememberScrollState()).padding(Dimens.spaceMd),
                         verticalArrangement = Arrangement.spacedBy(Dimens.spaceLg),

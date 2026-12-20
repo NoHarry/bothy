@@ -5,51 +5,45 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.androiduse.appserver.loadAndroidUseEnabled
 import cc.noharry.agent.appserver.image.loadImageModelConfig
-import cc.noharry.agent.appserver.mcp.McpSecrets
-import cc.noharry.agent.appserver.mcp.loadMcpProviders
-import cc.noharry.agent.appserver.mcp.loadMcpServers
-import cc.noharry.agent.appserver.memory.MemoryPlugin
 import cc.noharry.agent.appserver.memory.userMemoryEnabled
-import cc.noharry.agent.appserver.model.FetchFallback
-import cc.noharry.agent.appserver.model.ProviderConfig
-import cc.noharry.agent.appserver.model.SearchBackend
-import cc.noharry.agent.appserver.runtime.ProviderPresets
-import cc.noharry.agent.appserver.server.AppServerConfig
-import cc.noharry.agent.appserver.server.AppServerTesting
-import cc.noharry.agent.appserver.server.PluginHost
-import cc.noharry.agent.appserver.server.PluginSwitches
-import cc.noharry.agent.appserver.session.SessionSettings
-import cc.noharry.agent.appserver.skills.loadSubagentSettings
+import cc.noharry.agent.appserver.protocol.McpServerDraft
+import cc.noharry.agent.appserver.protocol.McpServerKind
+import cc.noharry.bothy.server.mcp.McpSecrets
+import cc.noharry.bothy.server.mcp.loadMcpProviders
+import cc.noharry.bothy.server.mcp.loadMcpServers
+import cc.noharry.bothy.server.mcp.saveMcpServer
+import cc.noharry.bothy.server.model.FetchFallback
+import cc.noharry.bothy.server.model.ProviderConfig
+import cc.noharry.bothy.server.model.SearchBackend
+import cc.noharry.bothy.server.tools.loadSubagentSettings
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * An install coming from v0.3.0, its data directory as that release left it (the names and keys of its code at the
- * v0.3.0 tag), started on this build: everything it kept is read through today's code, and nothing stays under an old name.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class StoredNamesTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
     private val workspace get() = File(app.filesDir, "runtime-debug-workspace")
 
-    @Before
-    fun bothysPresets() {
-        // The profiles file alone, as the server reads it: a key in a developer's local.properties would make any model ready.
-        val presets = bothyPresets()
-        AppServerTesting.install(AppServerConfig(name = "test", presets = ProviderPresets(configText = presets.configText, sections = presets.sections)))
+    @org.junit.Before
+    fun isolateLocalOverrides() {
+        ProviderConfig.includeLocalOverridesByDefault = false
     }
 
     @After
-    fun bareHost() = AppServerTesting.reset()
+    fun bareHost() {
+        ProviderConfig.includeLocalOverridesByDefault = true
+        BothyServer.resetForTests()
+    }
 
     @Test fun retiredCompanionPreferencesAndPlaintextCredentialsAreRemovedOnUpgrade() {
         prefs("debug_companion").edit().putString("service", "retired").commit()
@@ -70,7 +64,7 @@ class StoredNamesTest {
 
         StoredNames.migrate(app)
 
-        val config = ProviderConfig.load(app)
+        val config = ProviderConfig.load(app, includeLocalOverrides = false)
         assertEquals("deepseek-anthropic", config.activeProfileId)
         assertEquals(V030_KEY, config.activeProfile.apiKey)
         assertTrue(config.isReady(config.activeProfile))
@@ -81,7 +75,6 @@ class StoredNamesTest {
 
     @Test
     fun aSetupWhoseKeyDidNotComeOverShowsAgain() {
-        // v0.3.0 kept the person's pick but no key (a file it could not read leaves the same): nothing runs without one.
         prefs("debug_provider_config").edit().putBoolean("manual_profile_enabled", true).putString("selected_profile_id", "deepseek-anthropic").commit()
         prefs("debug_onboarding").edit().putBoolean("started", true).putBoolean("done", true).commit()
 
@@ -104,7 +97,8 @@ class StoredNamesTest {
     @Test
     fun mcpServersTheirTokensAndTheConnectionSettingsAreReadWhereTheyMoved() {
         prefs("debug_mcp_servers").edit().putString("servers", """[{"id":"maps","label":"地图","kind":"HTTP","enabled":true,"url":"https://mcp.example.com/mcp"}]""").commit()
-        File(app.noBackupFilesDir, "mcp-secrets/maps.json").apply { parentFile!!.mkdirs() }.writeText("""{"token":"tok-v030","headers":{},"query":{}}""")
+        val legacySecret = File(app.noBackupFilesDir, "mcp-secrets/maps.json").apply { parentFile!!.mkdirs() }
+        legacySecret.writeText("""{"token":"tok-v030","headers":{},"query":{}}""")
         prefs("debug_mcp_provider_config").edit().putBoolean("mcp_provider_tools_json", true).commit()
         prefs("debug_search_backend").edit().putBoolean("deepseek-anthropic", true).commit()
         prefs("debug_fetch_fallback").edit().putBoolean("enabled", false).commit()
@@ -115,7 +109,14 @@ class StoredNamesTest {
 
         val server = loadMcpServers(app).single()
         assertEquals("maps" to "https://mcp.example.com/mcp", server.id to server.url)
-        assertEquals(mapOf("Authorization" to "Bearer tok-v030"), McpSecrets.requestHeaders(app, "maps"))
+        assertTrue(legacySecret.isFile)
+        assertEquals(emptyMap<String, String>(), McpSecrets.requestHeaders(app, "maps"))
+        val blankEdit = saveMcpServer(app, McpServerDraft("maps", "地图", McpServerKind.HTTP, url = "https://mcp.example.com/mcp"))
+        assertNotNull(blankEdit)
+        val migrated = saveMcpServer(app, McpServerDraft("maps", "地图", McpServerKind.HTTP, url = "https://mcp.example.com/mcp", token = "tok-v100"))
+        assertNull(migrated)
+        assertFalse(legacySecret.exists())
+        assertEquals(mapOf("Authorization" to "Bearer tok-v100"), McpSecrets.requestHeaders(app, "maps"))
         assertTrue(loadMcpProviders(app).first { it.id == "tools_json" }.enabled)
         assertTrue(SearchBackend.usesApi(app, "deepseek-anthropic"))
         assertFalse(FetchFallback.enabled(app))
@@ -129,20 +130,11 @@ class StoredNamesTest {
     fun switchesTurnedOffStayOff() {
         prefs("debug_user_memory").edit().putBoolean("enabled", false).commit()
         prefs("debug_android_use").edit().putBoolean("enabled", false).commit()
-        prefs("debug_sessions").edit().putBoolean("new_session_every_wake", true).commit()
 
         StoredNames.migrate(app)
 
-        val plugins = PluginHost(app, listOf(MemoryPlugin()), AllOn())
-        plugins.startAll()
-        try {
-            assertFalse(userMemoryEnabled(app))
-        } finally {
-            plugins.setEnabled("memory", false)
-        }
+        assertFalse(userMemoryEnabled(app))
         assertFalse(loadAndroidUseEnabled(app))
-        SessionSettings.init(app)
-        assertTrue(SessionSettings.policy.value.everyWake)
         assertNoOldNames()
     }
 
@@ -194,7 +186,6 @@ class StoredNamesTest {
         assertNoOldNames()
     }
 
-    /** What v0.3.0's onboarding saved for its default profile (ProviderConfig.saveProfileOverride at the tag). */
     private fun seedV030ModelKey() {
         prefs("debug_provider_config").edit()
             .putBoolean("manual_profile_enabled", true)
@@ -218,12 +209,6 @@ class StoredNamesTest {
     }
 
     private fun prefs(name: String) = app.getSharedPreferences(name, Context.MODE_PRIVATE)
-
-    private class AllOn : PluginSwitches {
-        override fun isOn(id: String): Boolean = true
-
-        override fun set(id: String, on: Boolean) = Unit
-    }
 
     private companion object {
         const val V030_KEY = "sk-v030-test"

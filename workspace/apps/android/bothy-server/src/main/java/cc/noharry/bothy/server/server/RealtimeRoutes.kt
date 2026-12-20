@@ -1,8 +1,6 @@
 package cc.noharry.bothy.server.server
 
 import android.content.Context
-import cc.noharry.agent.appserver.server.RouteModule
-import cc.noharry.agent.appserver.server.RouteTable
 import cc.noharry.bothy.protocol.CheckLine
 import cc.noharry.bothy.protocol.RealtimeRequests
 import cc.noharry.bothy.protocol.RealtimeSettings
@@ -20,8 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** 设置 → 端到端语音: its settings with the voices and personas to pick from, and a connection test. */
-internal class RealtimeRoutes(private val app: Context) : RouteModule {
-    override fun RouteTable.install() {
+internal class RealtimeRoutes(private val app: Context) : BothyRouteModule {
+    override fun BothyRouteTable.install() {
         on(RealtimeRequests.READ) { withContext(Dispatchers.IO) { view() } }
         on(RealtimeRequests.SAVE) { settings ->
             withContext(Dispatchers.IO) {

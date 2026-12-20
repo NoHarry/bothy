@@ -1,8 +1,10 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
 package cc.noharry.bothy.server.voice.tts
-import cc.noharry.agent.appserver.runtime.RuntimeRunScope
-import cc.noharry.agent.*
+import cc.noharry.agent.session.ItemId
+import cc.noharry.agent.session.SessionItem
+import cc.noharry.agent.session.TurnEvent
+import cc.noharry.agent.session.TurnId
 import cc.noharry.bothy.server.runtime.*
 import cc.noharry.agent.spi.reliability.*
 import kotlinx.coroutines.runBlocking
@@ -165,7 +167,7 @@ class TtsFollowUpTest {
         val output = mutableListOf<Pair<String, Boolean>>()
         val announcer = TtsAnnouncer(this, textOutput = { text, final -> output += text to final })
         val question = "找到了两个同名地点。一个在广州，一个在深圳。请告诉我选择哪一个。"
-        val blocked = ThreadEvent.ItemCompleted(Question("question", "r", question, async = false))
+        val blocked = TurnEvent.ItemCompleted(SessionItem.Question(ItemId("question"), TurnId("r"), question, async = false))
         val waiting = testTurnCompleted(RuntimeResult("r", RuntimeRunStatus.WAITING_USER_INPUT, question))
         for (event in listOf(blocked, blocked, waiting)) announcer.observe(scope, event, TtsConfig()) { true }
         assertEquals(listOf(question to true), output)

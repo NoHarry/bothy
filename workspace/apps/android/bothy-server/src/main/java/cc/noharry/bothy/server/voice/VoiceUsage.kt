@@ -6,7 +6,7 @@ import cc.noharry.bothy.voice.VoiceTurnJudge
 
 /**
  * Tracks Jev voice-turn judge token usage in Bothy's peripheral [VoiceUsageStore] (D11 / B5).
- * Never touches core `log.db`, conversation threads, or `ServerLink.recordUsage`.
+ * Never touches the core `.flog` session store, conversation sessions, or `ServerLink.recordUsage`.
  */
 internal fun usageTrackedJudge(
     context: Context,

@@ -59,18 +59,13 @@ internal fun OnDeviceModelDetail(
         HorizontalDivider(color = ConsoleColors.borderSubtle)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Dimens.spaceMd)) {
             items(onDevice.models, key = { it.id }) { model ->
-                val use = { selectOnDeviceModel(actions, model, profileActive) }
+                val use = { actions.selectModel(ON_DEVICE_PROFILE_ID, model.id) }
                 OnDeviceModelRow(model, inUse = profileActive && model.id == chosen?.id, onUse = use)
             }
         }
         HorizontalDivider(color = ConsoleColors.borderSubtle)
         if (chosen != null) OnDeviceModelServer(onDevice.server, chosen, onDevice.models)
     }
-}
-
-private fun selectOnDeviceModel(actions: ConsoleActions, model: OnDeviceModelView, profileActive: Boolean) {
-    if (!profileActive) actions.selectProfile(ON_DEVICE_PROFILE_ID)
-    actions.selectModel(model.id)
 }
 
 @Composable

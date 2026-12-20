@@ -1,25 +1,33 @@
 package cc.noharry.agent.appserver.image
 
-import android.graphics.BitmapFactory
-import cc.noharry.agent.appserver.protocol.GeneratedImageResult
+import android.content.Context
+import android.util.Base64
+import cc.noharry.agent.appserver.protocol.PictureReadResult
 import cc.noharry.agent.appserver.protocol.view.GENERATED_IMAGES_DIR
-import cc.noharry.agent.appserver.runtime.encodeSessionId
-import cc.noharry.agent.appserver.runtime.imageExtension
-import cc.noharry.agent.appserver.server.PluginFacts
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import cc.noharry.agent.appserver.protocol.view.SAVED_PICTURE
+import java.io.File
 
-/** Production generations belong to the thread log; settings/debug generations keep their existing small file cache. */
-internal suspend fun saveLoggedImage(facts: PluginFacts, id: String, prompt: String, bytes: ByteArray): GeneratedImageResult {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    require(bounds.outWidth > 0 && bounds.outHeight > 0) { "the image could not be decoded" }
-    val extension = imageExtension(bytes)
-    val mediaType = if (extension == "jpg") "image/jpeg" else "image/$extension"
-    val hash = facts.putBlob(id, bytes, mediaType)
-    facts.append(id, "generated", buildJsonObject {
-        put("sha256", hash); put("mediaType", mediaType); put("width", bounds.outWidth); put("height", bounds.outHeight); put("prompt", prompt)
-    })
-    return GeneratedImageResult("$GENERATED_IMAGES_DIR/${encodeSessionId(id)}/$hash.$extension", bounds.outWidth, bounds.outHeight,
-        bytes.size.toLong(), elapsedMillis = 0L, revisedPrompt = null)
+internal fun readStoredPicture(context: Context, reference: String): PictureReadResult {
+    if (!SAVED_PICTURE.matches(reference)) return PictureReadResult()
+    val app = context.applicationContext ?: context
+    val root = File(app.filesDir, GENERATED_IMAGES_DIR).canonicalFile
+    val file = File(app.filesDir, reference).canonicalFile
+    if (file.parentFile?.parentFile != root || !file.isFile) return PictureReadResult()
+    val bytes = runCatching { file.readBytes() }.getOrNull() ?: return PictureReadResult()
+    return PictureReadResult(
+        base64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+        mediaType = imageMimeType(bytes),
+    )
+}
+
+internal fun deleteSessionPictures(context: Context, sessionId: String?): Boolean {
+    val app = context.applicationContext ?: context
+    val target = if (sessionId == null) File(app.filesDir, GENERATED_IMAGES_DIR) else sessionPicturesDir(app, sessionId)
+    return !target.exists() || runCatching { target.deleteRecursively() }.getOrDefault(false)
+}
+
+internal fun sessionPicturesDir(context: Context, sessionId: String): File {
+    val app = context.applicationContext ?: context
+    val encoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(sessionId.ifBlank { "unknown-session" }.toByteArray(Charsets.UTF_8))
+    return File(File(app.filesDir, GENERATED_IMAGES_DIR), encoded)
 }

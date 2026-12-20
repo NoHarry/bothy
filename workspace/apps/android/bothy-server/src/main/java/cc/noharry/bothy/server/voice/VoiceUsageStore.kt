@@ -12,7 +12,7 @@ import kotlinx.serialization.json.Json
 /**
  * Bothy-owned peripheral daily usage counters for voice-layer model calls (`voice.judge`, `voice.realtime`, `voice.ack`).
  *
- * Per D11 / B5: voice usage is Bothy's own peripheral concern — it is NEVER written to core `log.db`, NEVER passes
+ * Per D11 / B5: voice usage is Bothy's own peripheral concern — it is NEVER written to the core `.flog` session store, NEVER passes
  * through `AgentRuntime` / `PluginUsage`, and core turn finalization never waits for it. Bothy's usage UI sums these
  * daily totals with core `usage/read` totals on display.
  */

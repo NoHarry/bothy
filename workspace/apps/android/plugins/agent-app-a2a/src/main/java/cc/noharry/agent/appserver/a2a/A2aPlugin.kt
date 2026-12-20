@@ -1,111 +1,91 @@
-@file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
-
 package cc.noharry.agent.appserver.a2a
 
 import android.content.Context
-import android.app.Application
-import cc.noharry.agent.appserver.protocol.A2aClientState
-import cc.noharry.agent.appserver.protocol.A2aModuleState
-import cc.noharry.agent.appserver.protocol.DELEGATION_TURN_LABEL
+import cc.noharry.agent.appserver.plugin.AppServerPlugin
+import cc.noharry.agent.appserver.plugin.PluginRegistrar
+import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
 import cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi
-import cc.noharry.agent.appserver.runtime.RunFacts
-import cc.noharry.agent.appserver.server.AppServerPlugin
-import cc.noharry.agent.appserver.server.Delivery
-import cc.noharry.agent.appserver.server.DataClearing
-import cc.noharry.agent.appserver.server.PluginContext
+import cc.noharry.agent.session.ContextContribution
+import cc.noharry.agent.session.ContextContributionRequest
+import cc.noharry.agent.session.ContextContributor
+import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
+import cc.noharry.agent.spi.ToolCallContext
+import cc.noharry.agent.spi.ToolCallResult
+import cc.noharry.agent.spi.ToolDescriptor
+import cc.noharry.agent.spi.ToolProvider
 
 /**
- * The person's own agents over A2A, for a host that lists it among its plugins: their profiles (`a2a/profile/…`, the
- * `a2a` section), a bridge tool per enabled profile (`a2a_message_send`, the main agent's alone, given to the app's own
- * runs and never to a subagent's or an editor's) that goes out only when the person named the agent, where their tasks
- * stand in each run's context, the tasks it handed over followed until they settle and reported back into the
- * conversation ([PluginContext.deliver], the `delegations` section), the skills' `a2a` sections while one is connected,
- * and the labels of the turns those reports open. With [host]'s `localServer` it also runs the local endpoint
- * (`127.0.0.1:8766/a2a`) other A2A clients on the device hand tasks to, answered as turns of their own
- * ([PluginContext.outsideTurns], the person's approval mode answering a call that acts), the endpoint's token
- * (`a2a/server/token`), and client mode (`a2aClient/…`, the `a2aClient` section), which talks to that endpoint.
- *
- * Turned off: the endpoint closes and an inbound task still running is stopped (its caller's connection ends); client
- * mode stops, its running task cancelled; the profiles' clients close; delegations are no longer followed, those still
- * open kept on the device and followed again from where they are when it runs again, as after a restart; a report
- * already handed to the conversation is still delivered; its sections empty.
+ * KMP 1.0 A2A plugin: manages user remote-agent profiles (`a2a/profile/...`), exposes bridge tools
+ * for enabled profiles, follows asynchronous delegations, and optionally runs the local loopback
+ * A2A endpoint (`127.0.0.1:8766/a2a`) and client mode (`a2aClient/...`).
  */
 @ExperimentalAppServerApi
-class A2aPlugin(private val host: A2aHost = A2aHost.NONE) : AppServerPlugin {
-    override val id: String = "a2a"
+class A2aPlugin(
+    context: Context,
+    private val host: A2aHost = A2aHost.NONE,
+    private val turnRunner: A2aOutsideTurnRunner = A2aOutsideTurnRunner.NOOP,
+    private val reportSink: A2aDelegationDeliverySink = A2aDelegationDeliverySink.NOOP,
+) : AppServerPlugin {
+    private val appContext: Context = context.applicationContext ?: context
 
-    override fun apply(ctx: PluginContext) {
-        val app = ctx.app
-        A2aRuntime.start(ctx, host)
-        ctx.onStop(A2aRuntime::stop)
-        A2aProfiles.start(app)
-        ctx.onStop(A2aProfiles::close)
+    override val pluginId: String = "a2a"
+
+    override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
+        A2aRuntime.start(host)
+        A2aProfiles.start(appContext)
         if (host.localServer) {
-            A2aServerManager.start(app, host, ctx.outsideTurns)
-            ctx.onStop(A2aServerManager::stop)
+            A2aServerManager.start(appContext, host, turnRunner)
         }
-        A2aDelegations.start(ctx)
-        ctx.onStop(A2aDelegations::stop)
-        ctx.onClearData { clearing ->
-            if (clearing.sessionId != null) true else {
-                A2aDelegations.clear()
-                clearA2aLegacyFiles(app)
-            }
-        }
-        ctx.onStop(A2aClientConsole::stop)
-        ctx.routes(a2aRoutes(app, host.localServer))
-        ctx.ownToolServer("$A2A_SERVER_PREFIX*", mainAgentOnly = true)
-        ctx.runTools { facts -> if (delegates(facts)) A2aProfiles.bridgeProviders(facts.context) else emptyList() }
-        ctx.runHooks { facts -> namingGate(facts) }
-        ctx.contextLines { facts -> if (delegates(facts)) A2aProfiles.bridgeProviders(facts.context).map { it.runNote() }.filter(String::isNotBlank) else emptyList() }
-        ctx.skillSections { context -> if (A2aModuleConfig.hasEnabledProfiles(context)) setOf(A2A_SKILL_SECTION) else emptySet() }
-        ctx.turnLabel { text -> DELEGATION_TURN_LABEL.takeIf { text.isDelegationReport() } }
-        // A run started on the device takes the focus back from another client's task.
-        ctx.onLocalTurn(InboundFocus::localRun)
-        // Off, no other client's task holds the focus.
-        ctx.onStop(InboundFocus::localRun)
-        ctx.publish {
-            follow(A2aProfiles.state) { copy(a2aClients = it) }
-            follow(A2aDelegations.views) { copy(delegations = it) }
-            val detach = A2aClientConsole.attach(app) { state -> update { copy(a2aClient = state.copy(inboundFocus = InboundFocus.external.value)) } }
-            follow(InboundFocus.external) { copy(a2aClient = a2aClient.copy(inboundFocus = it)) }
-            // Turned off, the profiles, client mode and delegations leave the screens with it.
-            ctx.onStop {
-                detach()
-                update { copy(a2aClients = A2aModuleState(), a2aClient = A2aClientState(), delegations = emptyList()) }
-            }
-        }
+        A2aDelegations.start(appContext, reportSink)
+        registrar.addFeatureFlag(FEATURE_A2A)
+        registrar.addToolProvider(DynamicA2aToolProvider(appContext))
+        registrar.addContextContributor(A2aContextContributor(appContext))
+        buildA2aRoutes(appContext, pluginId, host.localServer).forEach(registrar::addExtensionRoute)
     }
 
-    override fun clearWhileOff(app: Application, clearing: DataClearing): Boolean =
-        clearing.sessionId != null || clearA2aLegacyFiles(app)
+    override suspend fun onShutdown() {
+        InboundFocus.localRun()
+        A2aClientConsole.stop()
+        A2aDelegations.stop()
+        A2aServerManager.stop()
+        A2aProfiles.close()
+        A2aRuntime.stop()
+    }
 
-    /** A hand-off goes out only when the person named the agent (or answers its question), in a run that has it. */
-    private fun namingGate(facts: RunFacts): List<cc.noharry.agent.spi.RuntimeHook> {
-        if (!delegates(facts)) return emptyList()
-        val agents = A2aProfiles.bridgeProviders(facts.context).map { it.agentLabel }
-        if (agents.isEmpty()) return emptyList()
-        return listOf(A2aNamingGate(facts.userInput, agents, host.nicknames, previousQuestion = facts.previousQuestion))
+    companion object {
+        const val FEATURE_A2A: String = "a2a"
+        const val A2A_READ_METHOD: String = "a2a/read"
     }
 }
 
-/** The app's own runs hand tasks to the person's agents; a subagent's and an editor's (over ACP) never did. */
-private fun delegates(facts: RunFacts): Boolean = !facts.child && !facts.editor
+private class DynamicA2aToolProvider(private val context: Context) : ToolProvider {
+    override val providerId: String = "a2a"
+    override val providerConcurrency: ProviderConcurrencyDeclaration = ProviderConcurrencyDeclaration.serialized()
 
-/** A settled delegation as the conversation takes it: a turn the agent runs, marked delivered once it got there. */
-internal fun A2aReport.toDelivery(context: Context): Delivery = Delivery(
-    shown = display,
-    title = context.getString(R.string.a2a_delegation_report_title),
-    forModel = model,
-    key = deliveryKey.takeIf(String::isNotBlank),
-    threadId = threadId,
-    delivered = { A2aDelegations.markDelivered(taskId) },
-)
+    override suspend fun listTools(): List<ToolDescriptor> =
+        A2aProfiles.bridgeProviders(context).flatMap { provider ->
+            provider.listTools().map { desc ->
+                desc.copy(name = "${provider.providerId}__${desc.name}")
+            }
+        }
 
-/**
- * The running A2A plugin's host ([A2aHost]) and context; while it is off nothing of it runs and client mode is off.
- * Any thread.
- */
+    override suspend fun callTool(toolName: String, argumentsJson: String, context: ToolCallContext): ToolCallResult {
+        val providers = A2aProfiles.bridgeProviders(this.context)
+        val matched = providers.firstOrNull { toolName.startsWith("${it.providerId}__") }
+            ?: providers.singleOrNull()
+            ?: return ToolCallResult(false, """{"ok":false,"code":"UNKNOWN_AGENT","message":"Unknown A2A agent tool '$toolName'."}""")
+        val innerName = toolName.removePrefix("${matched.providerId}__")
+        return matched.callTool(innerName, argumentsJson, context)
+    }
+}
+
+private class A2aContextContributor(private val context: Context) : ContextContributor {
+    override suspend fun contribute(request: ContextContributionRequest): ContextContribution {
+        val notes = A2aProfiles.bridgeProviders(context).map { it.runNote() }.filter(String::isNotBlank)
+        return ContextContribution(namespace = "a2a", systemBlocks = notes)
+    }
+}
+
 internal object A2aRuntime {
     @Volatile
     var host: A2aHost = A2aHost.NONE
@@ -115,30 +95,20 @@ internal object A2aRuntime {
     var running: Boolean = false
         private set
 
-    fun start(ctx: PluginContext, host: A2aHost) {
+    @Volatile
+    var voice: () -> A2aVoiceBridge? = { null }
+
+    fun start(host: A2aHost) {
         this.host = host
         running = true
-        voice = { ctx.voice }
+    }
+
+    fun useHost(host: A2aHost) {
+        this.host = host
     }
 
     fun stop() {
         running = false
-        voice = { null }
+        host = A2aHost.NONE
     }
-
-    /** The host's settings alone, as a test gives them, the plugin not running. */
-    internal fun useHost(host: A2aHost) {
-        this.host = host
-    }
-
-    /** The host's voice, which says the remote agent's speech in client mode; null while the plugin is off. */
-    @Volatile
-    var voice: () -> cc.noharry.agent.appserver.runtime.VoicePort? = { null }
-        private set
 }
-
-/** The key of the skills' conditional sections that hold while the person's own agent is connected (an enabled profile). */
-const val A2A_SKILL_SECTION = "a2a"
-
-/** The tool servers that hand a task to one of the person's agents, one per enabled profile. */
-internal const val A2A_SERVER_PREFIX = "experimental_a2a"

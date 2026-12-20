@@ -1,13 +1,9 @@
 package cc.noharry.bothy.protocol.view
 
-import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.GeneratedPicture
 import cc.noharry.agent.appserver.protocol.RunActivity
 import cc.noharry.agent.appserver.protocol.RunOutcome
 import cc.noharry.agent.appserver.protocol.TokenUsageState
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.view.CardLayout
 import cc.noharry.agent.appserver.protocol.view.Control
 import cc.noharry.agent.appserver.protocol.view.DisplayChoice
@@ -15,6 +11,10 @@ import cc.noharry.agent.appserver.protocol.view.WidgetCard
 import cc.noharry.agent.appserver.protocol.view.formatWorkedDuration
 import cc.noharry.agent.appserver.protocol.view.headerWords
 import cc.noharry.agent.appserver.protocol.view.label
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 
 data class OverlayHud(
     val phase: OverlayPhase,
@@ -79,7 +79,7 @@ private const val COMPACT_TEXT_CHARS = 48
  * What the card shows of the local run. Without [showThinking] (设置 → 通用 → 显示思考过程 off) it keeps to what 小博
  * says to the user: no plan, no to-do text as the step, and while working only the spoken progress lines.
  */
-fun ServerState.overlayHud(nowEpochMillis: Long = System.currentTimeMillis(), showThinking: Boolean = true): OverlayHud {
+fun BothyState.overlayHud(nowEpochMillis: Long = System.currentTimeMillis(), showThinking: Boolean = true): OverlayHud {
     val phase = overlayPhase()
     val todos = contextPanel.todo
     val done = todos.count { it.status.toOverlayPlanStatus() == OverlayPlanStatus.DONE }
@@ -156,7 +156,7 @@ fun ServerState.overlayHud(nowEpochMillis: Long = System.currentTimeMillis(), sh
 }
 
 /** Board sections derived from HUD (tests + legacy). */
-fun ServerState.overlayBoardSections(): List<OverlayBoardSection> {
+fun BothyState.overlayBoardSections(): List<OverlayBoardSection> {
     val hud = overlayHud()
     return buildList {
         add(
@@ -180,7 +180,7 @@ fun ServerState.overlayBoardSections(): List<OverlayBoardSection> {
     }
 }
 
-internal fun ServerState.overlayPhase(): OverlayPhase {
+internal fun BothyState.overlayPhase(): OverlayPhase {
     val last = lastRun
     return when {
         isRunning -> OverlayPhase.LIVE
@@ -207,7 +207,7 @@ private fun OverlayPhase.wireLabel(): String =
         OverlayPhase.IDLE -> "READY"
     }
 
-private fun ServerState.overlayElapsedLabel(nowEpochMillis: Long): String {
+private fun BothyState.overlayElapsedLabel(nowEpochMillis: Long): String {
     val started = runStartedAtEpochMillis
     if (started != null && isRunning) {
         return formatWorkedDuration((nowEpochMillis - started).coerceAtLeast(0L))
@@ -216,7 +216,7 @@ private fun ServerState.overlayElapsedLabel(nowEpochMillis: Long): String {
     return if (isRunning) "0s" else "—"
 }
 
-private fun ServerState.overlayResultText(showThinking: Boolean = true): String {
+private fun BothyState.overlayResultText(showThinking: Boolean = true): String {
     if (isRunning) {
         // Only this turn: an earlier answer shown under "processing" reads as the result of the new request.
         // What the run says before its tools is what the device just said, so it captions the stage.
@@ -250,7 +250,7 @@ private fun ServerState.overlayResultText(showThinking: Boolean = true): String 
  * A finished run's card with 显示思考过程 off: the run's answer, else its error, else what it said aloud. A run stopped
  * or failed before answering left only the text streamed while it worked, which is the thinking the switch hides.
  */
-private fun ServerState.finishedWithoutThinking(): String? {
+private fun BothyState.finishedWithoutThinking(): String? {
     val turn = items.currentTurnItems().filterIsInstance<ConversationItem.MessageItem>()
     turn.lastOrNull { it.role == TranscriptRole.ASSISTANT && it.final && it.content.isNotBlank() }
         ?.let { return it.content.overlayHudMultiline(HUD_RESULT_MAX) }

@@ -1,17 +1,17 @@
 package cc.noharry.bothy.server.voice
 
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.USER_STEERING_LABEL
-import cc.noharry.agent.appserver.protocol.USER_TURN_LABEL
-import cc.noharry.agent.appserver.session.UiState
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.USER_STEERING_LABEL
+import cc.noharry.bothy.protocol.USER_TURN_LABEL
 import cc.noharry.bothy.server.voice.realtime.latestLocalReply
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SteeringVoiceContextTest {
     @Test fun additionalUserWordsStayWithTheOriginalRequestAndItsReply() {
-        val state = UiState(items = listOf(
+        val state = BothyState(items = listOf(
             ConversationItem.TurnHeader(1, USER_TURN_LABEL, "Find a route", "Find a route"),
             ConversationItem.MessageItem(2, TranscriptRole.ASSISTANT, "Looking up routes"),
             ConversationItem.TurnHeader(3, USER_STEERING_LABEL, "Avoid highways", "Avoid highways"),

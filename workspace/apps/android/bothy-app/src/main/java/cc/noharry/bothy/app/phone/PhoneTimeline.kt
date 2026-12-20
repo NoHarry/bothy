@@ -1,6 +1,6 @@
 package cc.noharry.bothy.app.phone
 
-import cc.noharry.agent.appserver.protocol.isTurnStart
+import cc.noharry.bothy.protocol.isTurnStart
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,12 +13,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.ConfirmationStatus
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.client.ServerState
-import cc.noharry.agent.appserver.protocol.view.shownPage
-import cc.noharry.agent.appserver.protocol.view.toHtmlArtifactPreview
+import cc.noharry.bothy.protocol.ConfirmationStatus
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.shownPage
+import cc.noharry.bothy.protocol.toHtmlArtifactPreview
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.ConversationRenderItem
 import cc.noharry.bothy.app.console.TranscriptHistory
@@ -43,7 +43,7 @@ internal sealed interface PhoneRow {
         val steps: List<ConversationItem>,
         val live: Boolean,
         val failed: Boolean,
-        val waiting: ConversationItem.ConfirmationItem? = null,
+        val waiting: ConversationItem.ApprovalItem? = null,
     ) : PhoneRow {
         override val key = "steps-$turn"
     }
@@ -54,7 +54,7 @@ internal sealed interface PhoneRow {
     }
 
     /** An approval, with the tool call that asked for it ([tool], when it is in the turn). */
-    data class Approval(val item: ConversationItem.ConfirmationItem, val tool: ConversationItem.ToolCallItem?) : PhoneRow {
+    data class Approval(val item: ConversationItem.ApprovalItem, val tool: ConversationItem.ToolCallItem?) : PhoneRow {
         override val key = "approval-${item.id}"
     }
 
@@ -116,13 +116,13 @@ private fun turnRows(turn: List<ConversationItem>, live: Boolean): List<PhoneRow
         rows += pages
         rows += PhoneRow.Shown(reply)
     } else {
-        val waiting = body.lastOrNull { it is ConversationItem.ConfirmationItem && it.status == ConfirmationStatus.PENDING } as? ConversationItem.ConfirmationItem
+        val waiting = body.lastOrNull { it is ConversationItem.ApprovalItem && it.status == ConfirmationStatus.PENDING } as? ConversationItem.ApprovalItem
         if (steps.isNotEmpty() || live) rows += PhoneRow.Steps(id, steps, live, failed, waiting)
         rows += pages
         body.forEachIndexed { index, item ->
             when {
                 item is ConversationItem.TurnHeader -> rows += PhoneRow.Asked(item)
-                item is ConversationItem.ConfirmationItem -> {
+                item is ConversationItem.ApprovalItem -> {
                     val asking = body.subList(0, index).lastOrNull { it is ConversationItem.ToolCallItem } as? ConversationItem.ToolCallItem
                     rows += PhoneRow.Approval(item, asking)
                 }
@@ -163,7 +163,7 @@ private fun ConversationItem.isInterim(reply: ConversationItem): Boolean =
 
 /** The conversation, newest at the bottom over the composer; it follows a run as it grows. */
 @Composable
-internal fun PhoneTimeline(state: ServerState, actions: ConsoleActions, links: PhoneLinks, modifier: Modifier) {
+internal fun PhoneTimeline(state: BothyState, actions: ConsoleActions, links: PhoneLinks, modifier: Modifier) {
     val rows = remember(state.items, state.isRunning) { phoneRows(state.items, state.isRunning) }
     val keys = remember(rows) { rows.map { it.key }.uniqueKeys() }
     val bottomFirst = remember(rows) { rows.asReversed() }

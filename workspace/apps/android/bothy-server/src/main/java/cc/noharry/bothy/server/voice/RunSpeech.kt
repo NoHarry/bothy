@@ -1,8 +1,8 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
 package cc.noharry.bothy.server.voice
-import cc.noharry.agent.ThreadEvent
-import cc.noharry.bothy.server.voice.VoiceController
+
+import cc.noharry.agent.session.TurnEvent
 import cc.noharry.bothy.server.voice.realtime.RealtimeWaits
 import cc.noharry.bothy.server.voice.realtime.realtimeToolResult
 
@@ -14,7 +14,6 @@ import cc.noharry.bothy.server.voice.realtime.realtimeToolResult
 internal object RunSpeech {
     private val silenced = ArrayDeque<String>()
 
-    /** The card's X: run [requestId] goes on, silently. Request ids never repeat, so only the latest few are kept. */
     @Synchronized
     fun silence(requestId: String) {
         silenced.addLast(requestId)
@@ -24,11 +23,17 @@ internal object RunSpeech {
     @Synchronized
     private fun isSilenced(requestId: String): Boolean = requestId in silenced
 
-    /** [event] of run [requestId], said by [say] (the run's TTS) or told to 豆包; [owns] whether the run is on screen. */
-    fun speak(event: ThreadEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) {
+    fun speak(event: TurnEvent, requestId: String, owns: () -> Boolean, say: () -> Unit) {
         if (isSilenced(requestId)) return
-        routeRunSpeech(event, owns, VoiceController.realtimeSpeaks, RealtimeWaits.waiting, { reply -> RealtimeWaits.hold(requestId, reply) },
-            { text, speak -> VoiceController.tellRealtime(text, speak) }, say)
+        routeRunSpeech(
+            event = event,
+            owns = owns,
+            realtimeSpeaks = VoiceController.realtimeSpeaks,
+            waiting = RealtimeWaits.waiting,
+            hold = { reply -> RealtimeWaits.hold(requestId, reply) },
+            tell = { text, speak -> VoiceController.tellRealtime(text, speak) },
+            say = say,
+        )
     }
 
     private const val MAX_SILENCED = 8
@@ -36,7 +41,7 @@ internal object RunSpeech {
 
 /** The same terminal reply reaches either an outstanding realtime call or the live voice conversation. */
 internal fun routeRunSpeech(
-    event: ThreadEvent,
+    event: TurnEvent,
     owns: () -> Boolean,
     realtimeSpeaks: Boolean,
     waiting: Boolean,
@@ -47,8 +52,8 @@ internal fun routeRunSpeech(
     if (!realtimeSpeaks) return say()
     if (!owns()) return
     val reply = when (event) {
-        is ThreadEvent.TurnCompleted -> event.result.finalResponse.trim()
-        is ThreadEvent.TurnFailed -> runtimeFailureFeedback()
+        is TurnEvent.TurnCompleted -> event.result.finalResponse.trim()
+        is TurnEvent.TurnFailed -> runtimeFailureFeedback()
         else -> return
     }.takeIf(String::isNotBlank) ?: return
     if (waiting) hold(reply) else if (!tell(realtimeToolResult(reply), say)) say()

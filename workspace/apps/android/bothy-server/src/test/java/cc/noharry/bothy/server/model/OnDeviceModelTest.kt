@@ -5,12 +5,8 @@ package cc.noharry.bothy.server.model
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import cc.noharry.agent.appserver.model.ProviderConfig
-import cc.noharry.agent.appserver.model.ProviderProfile
 import cc.noharry.agent.appserver.protocol.ModelProvider
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
-import cc.noharry.agent.appserver.server.AppServerConfig
-import cc.noharry.agent.appserver.server.AppServerTesting
 import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
 import cc.noharry.agent.spi.model.ModelClient
 import cc.noharry.agent.spi.model.ModelClientException
@@ -27,12 +23,10 @@ import cc.noharry.bothy.server.R
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -41,13 +35,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], qualifiers = "zh", application = Application::class)
 class OnDeviceModelTest {
-    /** The on-device model is Bothy's own ([BothyModels]), installed as the app installs it at start. */
-    @Before
-    fun bothysModels() = AppServerTesting.install(AppServerConfig(name = "test", models = BothyModels))
-
-    @After
-    fun noHostModels() = AppServerTesting.reset()
-
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val label: String get() = context.getString(R.string.model_on_device)
 
@@ -66,8 +53,6 @@ class OnDeviceModelTest {
 
     @Test
     fun aSavedOverrideOfTheOnDeviceProfileKeepsOnlyItsModel() {
-        // Choosing a model saves a whole override under `profile.on_device.*`, which comes back as a profile `on_device`
-        // (the server's ProviderConfigTest has that part).
         val saved = ProviderProfile(
             ON_DEVICE_PROFILE_ID, "old label", ModelProvider.OPENAI, "k", QWEN3_4B_2507.id, "http://127.0.0.1/v1",
             endpoint = ProviderEndpoint.CHAT_COMPLETIONS, serverSideSearch = true,
@@ -101,7 +86,6 @@ class OnDeviceModelTest {
 
     @Test
     fun eachOnDeviceWindowIsItsServersWindow() {
-        // The server takes a host model's window from it (ContextWindowConfigTest).
         OnDeviceModel.models.forEach { spec ->
             assertEquals(spec.contextTokens.toLong(), BothyModels.contextTokens(spec.id))
         }
@@ -176,13 +160,10 @@ class OnDeviceModelTest {
     }
 
     private fun config(profile: ProviderProfile) = ProviderConfig(
-        values = emptyMap(),
-        sourcePath = null,
-        expectedPaths = emptyList(),
+        context = context,
         profiles = listOf(profile),
-        defaultProfileId = profile.id,
-        activeProfileId = profile.id,
-        manualProfileEnabled = false,
+        activeProfile = profile,
+        values = emptyMap(),
     )
 
     private fun fixed(vararg events: ModelEvent) = object : ModelClient {

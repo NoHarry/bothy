@@ -3,7 +3,10 @@
 plugins {
     id("com.android.application") version "9.4.1" apply false
     id("com.android.library") version "9.4.1" apply false
+    id("com.android.kotlin.multiplatform.library") version "9.4.1" apply false
     id("org.jetbrains.kotlin.jvm") version "2.4.21" apply false
+    id("org.jetbrains.kotlin.multiplatform") version "2.4.21" apply false
+    id("org.jetbrains.compose") version "1.13.0" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
     id("org.jetbrains.kotlin.plugin.serialization") version "2.4.21" apply false
     // Its task types dump and check the plugins' public API (registerApiChecks, below).
@@ -61,11 +64,12 @@ subprojects {
         }
     }
     plugins.withId("com.android.library") { registerApiChecks("compileReleaseKotlin", "compileReleaseJavaWithJavac") }
+    plugins.withId("com.android.kotlin.multiplatform.library") { registerApiChecks("compileAndroidMain", null) }
     plugins.withId("org.jetbrains.kotlin.jvm") { registerApiChecks("compileKotlin", "compileJava") }
 }
 
 /** apiCheck and apiDump of the module's api/<module>.api, from the classes the two compile tasks write. */
-fun Project.registerApiChecks(kotlinCompile: String, javaCompile: String) {
+fun Project.registerApiChecks(kotlinCompile: String, javaCompile: String? = null) {
     val apiReader = configurations.create("apiReader") {
         isCanBeConsumed = false
     }
@@ -80,8 +84,12 @@ fun Project.registerApiChecks(kotlinCompile: String, javaCompile: String) {
         // Looked up when the task is configured, after AGP has made the release tasks.
         inputClassesDirs.from(
             tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>(kotlinCompile).flatMap { it.destinationDirectory },
-            tasks.named<JavaCompile>(javaCompile).flatMap { it.destinationDirectory },
         )
+        if (javaCompile != null) {
+            inputClassesDirs.from(
+                tasks.named<JavaCompile>(javaCompile).flatMap { it.destinationDirectory },
+            )
+        }
         runtimeClasspath.from(apiReader)
         outputApiFile.set(layout.buildDirectory.file("api/$dumpName"))
     }
@@ -111,15 +119,129 @@ val checkNoConversationFiles by tasks.registering(Exec::class) {
     dependsOn(testConversationFileRules)
     commandLine("python3", rootProject.file("tools/check_conversation_files.py"))
 }
+fun resolvedBoundaryIds(classpath: Configuration): List<String> =
+    classpath.incoming.resolutionResult.allComponents.mapNotNull { component ->
+        when (val id = component.id) {
+            is ProjectComponentIdentifier ->
+                if (id.buildTreePath == id.projectPath) id.projectPath else "cc.noharry:${id.projectName}"
+            is ModuleComponentIdentifier -> "${id.group}:${id.module}"
+            else -> null
+        }
+    }
+
+// AGP supplies production variants here, including any flavors, without test components.
+val appClasspaths = mutableListOf<Pair<Configuration, Configuration>>()
+project(":bothy-app") {
+    plugins.withId("com.android.application") {
+        extensions.getByType<com.android.build.api.variant.ApplicationAndroidComponentsExtension>().onVariants {
+            appClasspaths += it.compileConfiguration to it.runtimeConfiguration
+        }
+    }
+}
+
+fun collectClientUiBoundaryViolations(): List<String> {
+    val forbiddenProjects = setOf(
+        ":bothy-mobile-core", ":bothy-mobile-server", ":bothy-server", ":bothy-app",
+        ":bothy-voice", ":bothy-llm", ":bothy-playground", ":bothy-protocol", ":bothy-ios-framework",
+        ":agent-app-cards", ":agent-app-pages", ":agent-app-memory",
+        ":agent-app-images", ":agent-app-plans", ":agent-app-a2a", ":agent-device-capabilities",
+    )
+    val forbiddenArtifacts = setOf(
+        "cc.noharry:agent-runtime", "cc.noharry:agent-runtime-jvm", "cc.noharry:agent-runtime-android",
+        "cc.noharry:agent-app-server", "cc.noharry:agent-app-server-jvm", "cc.noharry:agent-app-server-android",
+        "cc.noharry:agent-models", "cc.noharry:agent-models-jvm", "cc.noharry:agent-models-android",
+        "cc.noharry:agent-store", "cc.noharry:agent-store-jvm", "cc.noharry:agent-store-android",
+        "cc.noharry:agent-kit", "cc.noharry:agent-kit-jvm", "cc.noharry:agent-kit-android",
+    )
+    val violations = mutableListOf<String>()
+    listOf(":bothy-client", ":bothy-ui").forEach { clientPath ->
+        project(clientPath).configurations.filter {
+            it.isCanBeResolved && (
+                it.name.endsWith("CompileClasspath") ||
+                    it.name.endsWith("RuntimeClasspath") ||
+                    it.name.endsWith("CompileKlibraries")
+                )
+        }.forEach { cfg ->
+            resolvedBoundaryIds(cfg).filter { it in forbiddenProjects || it in forbiddenArtifacts }
+                .distinct().forEach { violations += "$clientPath (${cfg.name}) -> $it" }
+        }
+    }
+    return violations
+}
+
+fun collectBoundaryViolations(): List<String> {
+    val violations = mutableListOf<String>()
+    val standaloneModules = listOf(":bothy-playground", ":bothy-voice", ":bothy-llm")
+    standaloneModules.forEach { path ->
+        val proj = project(path)
+        proj.configurations.filter {
+            it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath"))
+        }.forEach { cfg ->
+            resolvedBoundaryIds(cfg).filter { id ->
+                (id.startsWith(":") && id != path) || id.startsWith("cc.noharry:agent-")
+            }.distinct().forEach { violations += "$path (${cfg.name}) -> $it" }
+        }
+    }
+
+    val mobileForbiddenProjects = setOf(
+        ":bothy-voice", ":bothy-llm", ":bothy-playground", ":bothy-protocol", ":bothy-server",
+        ":agent-app-plans", ":agent-app-images", ":agent-app-a2a",
+    )
+    val mobileForbiddenArtifacts = setOf(
+        "cc.noharry:agent-app-plans", "cc.noharry:agent-app-images", "cc.noharry:agent-app-a2a",
+    )
+    listOf(":bothy-mobile-core", ":bothy-mobile-server").forEach { mobilePath ->
+        project(mobilePath).configurations.filter {
+            it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath") || it.name.endsWith("CompileKlibraries"))
+        }.forEach { cfg ->
+            resolvedBoundaryIds(cfg).filter { it in mobileForbiddenProjects || it in mobileForbiddenArtifacts }
+                .distinct().forEach { violations += "$mobilePath (${cfg.name}) -> $it" }
+        }
+    }
+
+    violations += collectClientUiBoundaryViolations()
+
+    val appAllowedProjects = setOf(":bothy-app", ":bothy-server", ":bothy-protocol")
+    val appMainCompileForbidden = setOf(
+        "cc.noharry:agent-runtime", "cc.noharry:agent-app-server", "cc.noharry:agent-models",
+        "cc.noharry:agent-store", "cc.noharry:agent-kit",
+    )
+    appClasspaths.forEach { (compile, runtime) ->
+        resolvedBoundaryIds(compile).filter { id ->
+            (id.startsWith(":") && id !in appAllowedProjects) || id in appMainCompileForbidden
+        }.distinct().forEach { violations += ":bothy-app (${compile.name}) -> $it" }
+        // Include inherited declarations (implementation, runtimeOnly, etc.) without traversing the server's graph.
+        runtime.allDependencies.withType(ProjectDependency::class.java)
+            .map { it.path }.filterNot { it in appAllowedProjects }
+            .forEach { violations += ":bothy-app (${runtime.name}) -> $it" }
+    }
+    return violations.distinct()
+}
+
+val checkModuleBoundaries = tasks.register("checkModuleBoundaries") {
+    group = "verification"
+    description = "Verify standalone modules, mobile server exclusions and app compile and direct runtime dependencies."
+    val boundaryViolations = provider { collectBoundaryViolations() }
+    inputs.property("boundaryViolations", boundaryViolations)
+    doLast {
+        val found = boundaryViolations.get()
+        check(found.isEmpty()) { "Module boundary violations detected:\n${found.joinToString("\n")}" }
+    }
+}
+
 val checkPluginsStandAlone by tasks.registering {
     group = "verification"
     description = "The plugins' classpaths reach no Bothy module."
-    dependsOn(checkNoConversationFiles)
+    dependsOn(checkNoConversationFiles, checkModuleBoundaries)
     val allowed = pluginProjects.map { it.path }.toSet()
     val reached = pluginProjects.map { plugin ->
         plugin.provider {
             val classpaths = plugin.configurations.filter {
-                it.isCanBeResolved && (it.name.endsWith("CompileClasspath") || it.name.endsWith("RuntimeClasspath"))
+                it.isCanBeResolved && (
+                    it.name.endsWith("CompileClasspath") ||
+                        it.name.endsWith("RuntimeClasspath") ||
+                        it.name.endsWith("CompileKlibraries")
+                    )
             }
             classpaths.flatMap { classpath ->
                 // This build's projects, not the runtime's when it is built from source.

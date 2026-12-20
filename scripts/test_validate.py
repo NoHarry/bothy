@@ -50,6 +50,27 @@ class ValidatePipelineTests(TestCase):
         repo_step.assert_not_called()
         platform_step.assert_called_once()
 
+    def test_only_os_platform_skips_on_non_matching_os_and_runs_on_matching_os(self):
+        args = SimpleNamespace(step="build", dry_run=False)
+        platforms = {
+            "ios": {
+                "path": "workspace/apps/ios",
+                "only_os": "darwin",
+                "build": "./scripts/verify_ios.sh --build",
+            }
+        }
+        with patch("validate.sys.platform", "linux"), patch("validate.subprocess.run") as run_mock:
+            result = validate.run_per_platform_step("build", "build", platforms, args, Path("harness.yaml"))
+        self.assertEqual(result, 0)
+        run_mock.assert_not_called()
+
+        with patch("validate.sys.platform", "darwin"), patch(
+            "validate.subprocess.run", return_value=SimpleNamespace(returncode=0)
+        ) as run_mock:
+            result = validate.run_per_platform_step("build", "build", platforms, args, Path("harness.yaml"))
+        self.assertEqual(result, 0)
+        run_mock.assert_called_once()
+
 
 if __name__ == "__main__":
     main()

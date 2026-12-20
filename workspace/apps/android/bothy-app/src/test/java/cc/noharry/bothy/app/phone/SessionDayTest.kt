@@ -2,7 +2,7 @@ package cc.noharry.bothy.app.phone
 
 import cc.noharry.agent.appserver.protocol.NEW_SESSION_TITLE
 import cc.noharry.agent.appserver.protocol.SessionSummary
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.session.visibleSidebarSessions
 import org.junit.Assert.assertEquals
@@ -38,7 +38,7 @@ class SessionDayTest {
             summary("stale-empty", NEW_SESSION_TITLE, now - 5_000L, turns = 0),
         )
         // Server state immediately after clicking New Conversation: 0 turns, 0 items, activeSessionId = "draft".
-        val draftState = ServerState(activeSessionId = "draft", sessions = sessions, items = emptyList())
+        val draftState = BothyState(activeSessionId = "draft", sessions = sessions, items = emptyList())
 
         // Tablet sidebar (SessionPane): shows the newly created 0-turn draft + non-empty chats, hides stale empty.
         assertEquals(listOf("draft", "a"), visibleSidebarSessions(draftState.sessions, draftState.activeSessionId).map { it.sessionId })

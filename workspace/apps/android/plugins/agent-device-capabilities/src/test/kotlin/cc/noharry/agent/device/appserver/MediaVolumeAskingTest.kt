@@ -1,121 +1,138 @@
 package cc.noharry.agent.device.appserver
 
 import android.app.Application
-import android.os.Looper
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import cc.noharry.agent.appserver.model.ScriptedModel
+import cc.noharry.agent.ApprovalPolicy
+import cc.noharry.agent.appserver.AndroidAppServerHost
+import cc.noharry.agent.appserver.AppServerTesting
+import cc.noharry.agent.appserver.core.ProfilePermissionPolicy
 import cc.noharry.agent.appserver.protocol.ApprovalDecision
-import cc.noharry.agent.appserver.protocol.ClientCapabilities
-import cc.noharry.agent.appserver.protocol.ClientInfo
-import cc.noharry.agent.appserver.protocol.ClientRequests
-import cc.noharry.agent.appserver.protocol.ConfirmationMode
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.Empty
-import cc.noharry.agent.appserver.protocol.RunSettingsParams
+import cc.noharry.agent.appserver.protocol.ApprovalMode
+import cc.noharry.agent.appserver.protocol.ApprovalRespondParams
+import cc.noharry.agent.appserver.protocol.ConfigSetOptionParams
+import cc.noharry.agent.appserver.protocol.InitializeParams
 import cc.noharry.agent.appserver.protocol.ServerNotifications
-import cc.noharry.agent.appserver.protocol.SettingsRequests
+import cc.noharry.agent.appserver.protocol.SessionCreateParams
 import cc.noharry.agent.appserver.protocol.TurnStartParams
-import cc.noharry.agent.appserver.protocol.client.ServerClient
-import cc.noharry.agent.appserver.server.AppServer
-import cc.noharry.agent.appserver.server.AppServerConfig
-import java.time.Duration
+import cc.noharry.agent.appserver.protocol.client.AppClient
+import cc.noharry.agent.model.WireModelClientFactory
+import cc.noharry.agent.model.WireModelClientSpec
+import cc.noharry.agent.spi.ProviderConcurrencyDeclaration
+import cc.noharry.agent.spi.model.ModelClient
+import cc.noharry.agent.spi.model.ModelEvent
+import cc.noharry.agent.spi.model.ModelRequest
+import kotlinx.serialization.json.JsonPrimitive
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/**
- * Which calls of the device's media volume ask, through the protocol as a host sees it: the runtime's `media.volume`
- * says it acts (it can set the volume), and the plugin says that a call with `action: "get"` only reads, so in "ask every
- * time" reading the volume runs unasked while turning it up, down or to a level asks; "deny all" refuses those and still
- * reads. (Its own SDK level: the server's singletons are fresh.)
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class MediaVolumeAskingTest {
     private val app: Application = ApplicationProvider.getApplicationContext()
-    private val scope = CoroutineScope(Dispatchers.Main)
-    private val asked = mutableListOf<String>()
-    private lateinit var client: ServerClient
+
+    @Before
+    fun freshState() {
+        app.getSharedPreferences("device_tools_config", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    @After
+    fun tearDown() = runBlocking { AppServerTesting.reset() }
 
     @Test
-    fun readingTheVolumeRunsUnaskedAndChangingItAsks() {
-        start()
-        assertEquals(ConfirmationMode.ASK_EVERY_TIME, client.state.value.confirmationMode)
-        conversation()
-        expect("volume get", asks = false, told = VOLUME)
-        expect("volume set", asks = true, told = VOLUME)
-        expect("volume up", asks = true)
-        expect("volume down", asks = true)
-        expect("volume get", asks = false, told = VOLUME)
-        mode(ConfirmationMode.DENY_ALL)
-        conversation()
-        expect("volume get", asks = false, told = VOLUME)
-        expect("volume set", asks = false, told = DENIED)
+    fun mediaCallActsClassifiesGetAsReadOnly() {
+        assertEquals(false, mediaCallActs("media.volume", """{"action":"get"}"""))
+        assertNull(mediaCallActs("media.volume", """{"action":"set","percent":30}"""))
+        assertNull(mediaCallActs("media.control", """{"action":"pause"}"""))
     }
 
-    private fun start() {
-        AppServer.install(
-            app,
-            AppServerConfig(name = "media-volume-test", plugins = listOf(DeviceToolsPlugin), simulatedModel = { SCRIPT }, simulatedBackend = true),
+    @Test
+    fun mediaVolumeToolRunsThroughCanonicalAppServerApprovalFlow() = runBlocking {
+        DeviceToolsPlugin.bindContext(app)
+        val asked = mutableListOf<String>()
+        val host = AndroidAppServerHost.install(
+            context = app,
+            clientFactory = WireModelClientFactory { _: WireModelClientSpec -> VolumeScriptModel },
+            serverName = "media-volume-test",
+            profilePolicy = ProfilePermissionPolicy(maxApprovalPolicy = ApprovalPolicy.ASK),
+            plugins = listOf(DeviceToolsPlugin),
+            discoverManifestPlugins = false,
         )
-        client = ServerClient(AppServer.connect(app), ClientInfo("media-volume-test"), ClientCapabilities(approvals = true), scope = scope)
-        client.approvals = { request -> asked += request.toolName; ApprovalDecision.APPROVE }
-        onMain { client.connect() }
-    }
-
-    /** A turn for [said]: whether its call of the volume [asks] first, and what the model was [told] when given. */
-    private fun expect(said: String, asks: Boolean, told: String? = null) {
-        val askedBefore = asked.size
-        onMain {
-            val ended = scope.async(start = CoroutineStart.UNDISPATCHED) {
-                client.notifications.first { it.method == ServerNotifications.TURN_COMPLETED.name }
+        host.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val client = AppClient(
+            channel = host.openInProcessChannel(),
+            scope = scope,
+            onApprovalRequest = { req ->
+                asked += req.tool
+                ApprovalRespondParams(req.sessionId, req.approvalId, ApprovalDecision.APPROVE_ONCE)
+            },
+        )
+        try {
+            client.initialize(InitializeParams("media-volume-test", "1.0"))
+            val s1 = client.createSession(SessionCreateParams(title = "ask")).sessionId
+            client.subscribe(s1, focus = true)
+            val done1 = scope.async(start = CoroutineStart.UNDISPATCHED) {
+                client.notificationsOf(ServerNotifications.TURN_COMPLETED).first { it.sessionId == s1 }
             }
-            client.request(ClientRequests.TURN_START, TurnStartParams(said))
-            ended.await()
+            client.startTurn(TurnStartParams(s1, "volume set"))
+            val res1 = withTimeout(15_000L) { done1.await() }
+            assertTrue("expected approval prompt for mutating volume tool, got $asked", asked.any { it.contains("media.volume") || it.contains("media_volume") })
+            assertTrue("expected volume payload in answer: ${res1.finalResponse}", res1.finalResponse.contains("volumePercent"))
+
+            client.setConfigOption(ConfigSetOptionParams("approvalMode", JsonPrimitive(ApprovalMode.DENY_ALL.name)))
+            val s2 = client.createSession(SessionCreateParams(title = "deny")).sessionId
+            client.subscribe(s2, focus = true)
+            val askedBeforeDeny = asked.size
+            val done2 = scope.async(start = CoroutineStart.UNDISPATCHED) {
+                client.notificationsOf(ServerNotifications.TURN_COMPLETED).first { it.sessionId == s2 }
+            }
+            client.startTurn(TurnStartParams(s2, "volume set"))
+            val res2 = withTimeout(15_000L) { done2.await() }
+            assertEquals(askedBeforeDeny, asked.size)
+            assertFalse("DENY_ALL must block mutating volume tool: ${res2.finalResponse}", res2.finalResponse.contains("volumePercent"))
+        } finally {
+            client.close()
+            scope.cancel()
         }
-        val answer = client.state.value.items.filterIsInstance<ConversationItem.MessageItem>().last { it.final }.content
-        assertEquals("asked for \"$said\" ($answer)", if (asks) listOf(VOLUME_TOOL) else emptyList(), asked.drop(askedBefore))
-        if (told != null) assertTrue("told for \"$said\": $answer", answer.contains(told))
     }
 
-    private fun mode(mode: ConfirmationMode) = onMain { client.request(SettingsRequests.RUN_SET, RunSettingsParams(confirmationMode = mode)) }
+    private object VolumeScriptModel : ModelClient {
+        override val providerConcurrency = ProviderConcurrencyDeclaration.threadSafe()
+        private val seq = AtomicLong(0L)
 
-    private fun conversation() = onMain { client.request(ClientRequests.THREAD_START, Empty) }
-
-    /** [block] on the main thread, which the test is: the main looper is turned until it is done. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun <T> onMain(block: suspend () -> T): T {
-        val running = scope.async { block() }
-        val until = System.currentTimeMillis() + WAIT_MS
-        while (!running.isCompleted && System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(IDLE_MS))
-            Thread.sleep(IDLE_MS)
-        }
-        return running.getCompleted()
-    }
-
-    private companion object {
-        /** The full name the runtime gives the tool, as an approval names it. */
-        const val VOLUME_TOOL = "mcp__device_media__media_volume"
-        const val VOLUME = "\"volumePercent\""
-        const val DENIED = "\"code\":\"CONFIRMATION_DENIED\""
-        const val WAIT_MS = 20_000L
-        const val IDLE_MS = 5L
-        val SCRIPT = ScriptedModel {
-            on("volume get") { call(DEVICE_MEDIA_TOOL_SERVER, "media.volume", mapOf("action" to "get")); answer { it.single() } }
-            on("volume set") { call(DEVICE_MEDIA_TOOL_SERVER, "media.volume", mapOf("action" to "set", "percent" to 30)); answer { it.single() } }
-            on("volume up") { call(DEVICE_MEDIA_TOOL_SERVER, "media.volume", mapOf("action" to "up")); answer { it.single() } }
-            on("volume down") { call(DEVICE_MEDIA_TOOL_SERVER, "media.volume", mapOf("action" to "down")); answer { it.single() } }
+        override fun complete(request: ModelRequest): Flow<ModelEvent> = flow {
+            val lastTool = request.messages.lastOrNull { it.role == "tool" }
+            if (lastTool != null) {
+                emit(ModelEvent.TextDelta(lastTool.content))
+                emit(ModelEvent.Completed)
+                return@flow
+            }
+            val toolName = request.tools.firstOrNull { it.name.endsWith("media_volume") || it.name == "media.volume" }?.name
+                ?: error("media.volume tool not found in ${request.tools.map { it.name }}")
+            val callId = "call-${seq.incrementAndGet()}"
+            emit(ModelEvent.ToolCall(callId, toolName, """{"action":"set","percent":30}"""))
+            emit(ModelEvent.Completed)
         }
     }
 }

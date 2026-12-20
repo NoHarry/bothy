@@ -44,7 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.assist.assistOffered
 import cc.noharry.bothy.app.assist.isAssistant
@@ -78,7 +78,7 @@ private sealed interface SettingsPlace {
  * tablet's own settings for it ([SettingsSectionContent]).
  */
 @Composable
-internal fun PhoneSettings(state: ServerState, actions: ConsoleActions, onBack: () -> Unit, startAt: SettingsSection? = null) {
+internal fun PhoneSettings(state: BothyState, actions: ConsoleActions, onBack: () -> Unit, startAt: SettingsSection? = null) {
     var placeName by rememberSaveable { mutableStateOf(startAt?.name ?: "home") }
     val place = settingsPlace(placeName)
     val open = { next: SettingsSection -> placeName = next.name }
@@ -119,7 +119,7 @@ private fun settingsPlace(name: String): SettingsPlace = when (name) {
 }
 
 @Composable
-private fun SettingsHome(state: ServerState, modifier: Modifier, onOpen: (String) -> Unit) {
+private fun SettingsHome(state: BothyState, modifier: Modifier, onOpen: (String) -> Unit) {
     Column(modifier) {
         CommonGroup(state, onOpen)
         Group(stringResource(R.string.phone_settings_bothy))
@@ -158,7 +158,7 @@ private class SettingsRowSpec(val icon: Painter, val title: String, val value: S
 
 /** Model, voice, the power key (where Bothy can be the assistant), appearance and language. */
 @Composable
-private fun CommonGroup(state: ServerState, onOpen: (String) -> Unit) {
+private fun CommonGroup(state: BothyState, onOpen: (String) -> Unit) {
     val context = LocalContext.current
     val voice = state.voice
     // Picked in the system's settings: read again each time the page comes back from there.

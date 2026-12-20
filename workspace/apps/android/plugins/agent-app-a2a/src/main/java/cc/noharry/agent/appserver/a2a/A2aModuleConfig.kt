@@ -10,7 +10,6 @@ import cc.noharry.agent.a2a.direct.DirectA2aClientModule
 import cc.noharry.agent.a2a.official.OfficialA2aClientModule
 import cc.noharry.agent.appserver.protocol.A2aModuleState
 import cc.noharry.agent.appserver.protocol.A2aProfile
-import cc.noharry.agent.appserver.skills.withSections
 import java.net.URI
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -173,7 +172,7 @@ data class A2aModuleConfig(
                 id = replaced?.id ?: generateUserProfileId(trimmedLabel, takenIds),
                 label = trimmedLabel,
                 moduleId = moduleId,
-                endpoint = URI(trimmedEndpoint),
+                endpoint = trimmedEndpoint,
                 enabled = false,
                 allowLoopbackHttpForDebug = allowLoopbackHttpForDebug,
                 userDefined = true,
@@ -375,7 +374,7 @@ private fun parseProfile(value: JsonObject): A2aProfile {
         id = id,
         label = value.string("label") ?: id,
         moduleId = moduleId,
-        endpoint = endpoint,
+        endpoint = endpoint.toString(),
         enabled = value.boolean("enabled") ?: false,
         allowLoopbackHttpForDebug = allowLoopback,
         description = value.string("description").orEmpty(),

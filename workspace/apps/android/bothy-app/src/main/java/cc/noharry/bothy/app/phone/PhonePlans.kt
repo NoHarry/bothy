@@ -64,7 +64,7 @@ import cc.noharry.agent.appserver.protocol.FeatureRequests
 import cc.noharry.agent.appserver.protocol.Plan
 import cc.noharry.agent.appserver.protocol.PlanDraft
 import cc.noharry.agent.appserver.protocol.PlanTrigger
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.nextDueMillis
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.BothyAlertDialog
@@ -73,6 +73,7 @@ import cc.noharry.bothy.app.console.ConsoleColors
 import cc.noharry.bothy.app.console.switchColors
 import cc.noharry.bothy.app.frontend.LocalServer
 import cc.noharry.bothy.app.plans.describeOnScreen
+import cc.noharry.bothy.app.plans.utcOffsetAt
 import cc.noharry.bothy.app.words
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
@@ -87,7 +88,7 @@ import java.time.format.TextStyle
  * due; ended ones last.
  */
 @Composable
-internal fun PhonePlans(state: ServerState, actions: ConsoleActions, onBack: () -> Unit) {
+internal fun PhonePlans(state: BothyState, actions: ConsoleActions, onBack: () -> Unit) {
     val context = LocalContext.current
     val plans = state.plans
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -99,7 +100,7 @@ internal fun PhonePlans(state: ServerState, actions: ConsoleActions, onBack: () 
             delay(CLOCK_TICK_MS)
         }
     }
-    val ordered = remember(plans, now) { plans.sortedWith(compareBy<Plan>({ it.end != null }, { !it.enabled }, { it.nextDueMillis(now, ZoneId.systemDefault()) ?: Long.MAX_VALUE })) }
+    val ordered = remember(plans, now) { plans.sortedWith(compareBy<Plan>({ it.end != null }, { !it.enabled }, { it.nextDueMillis(now, ZoneId.systemDefault().utcOffsetAt(now)) ?: Long.MAX_VALUE })) }
     PhonePage(stringResource(R.string.plans_title), onBack, action = { RoundButton(Icons.Filled.Add, stringResource(R.string.phone_plan_new)) { making = true } }) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(key = "intro") {

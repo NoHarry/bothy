@@ -1,7 +1,6 @@
 @file:OptIn(cc.noharry.agent.spi.ExperimentalAgentRuntimeApi::class)
 
 package cc.noharry.bothy.server.voice.realtime
-import cc.noharry.agent.appserver.protocol.isTurnStart
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -9,12 +8,13 @@ import android.os.SystemClock
 import android.util.Log
 import cc.noharry.agent.appserver.memory.UserMemoryStore
 import cc.noharry.agent.appserver.memory.userMemoryEnabled
-import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.ModelUsage
-import cc.noharry.agent.appserver.protocol.TranscriptRole
 import cc.noharry.agent.appserver.protocol.view.label
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.isTurnStart
 import cc.noharry.bothy.server.server.ServerLink
-import cc.noharry.agent.appserver.session.UiState
 import cc.noharry.bothy.server.R
 import cc.noharry.bothy.server.voice.VoiceLog
 import cc.noharry.bothy.server.voice.VoiceUsageStore
@@ -97,6 +97,8 @@ internal class RealtimeVoice(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
         VoiceLog.w(TAG, "realtime worker failed: ${error.javaClass.simpleName}")
     })
+    /** Single-lane FIFO dispatcher so simultaneous ask_xiaobo items enter [agent.run] in tool-call order. */
+    private val toolDispatch = Dispatchers.Default.limitedParallelism(1)
     private val actions = Channel<() -> Unit>(Channel.UNLIMITED)
     /** Events of a connection that has been replaced are dropped. */
     @Volatile private var generation = 0
@@ -455,7 +457,7 @@ internal class RealtimeVoice(
     }
 
     /**
-     * Doubao-only small talk: per D5 / D9 / D13 (R8), never written to log.db, never cached for ask_xiaobo,
+     * Doubao-only small talk: per D5 / D9 / D13 (R8), never written to `.flog` session store, never cached for ask_xiaobo,
      * and recognized user speech is cleared on sentence end — never retained, broadcast, or shown afterward.
      */
     private fun replied(text: String) {
@@ -614,7 +616,7 @@ internal class RealtimeVoice(
         // After words of its own ("好，我来规划") the service's voice waits for this result and gives up near 30 s
         // (AudioTTSIdleTimeoutError, bench 2026-10-20: a 34 s plan was lost with the connection); answered sooner.
         val within = if (spokeThisResponse) SPOKEN_CALL_REPLY_MILLIS else AGENT_REPLY_MILLIS
-        scope.launch {
+        scope.launch(toolDispatch) {
             val reply = runCatching {
                 agent.run(request, within, targetThread)
             }.getOrElse { error ->

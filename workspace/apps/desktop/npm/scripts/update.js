@@ -1,0 +1,362 @@
+'use strict';
+const crypto = require('crypto');
+const fs = require('fs');
+const https = require('https');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+const { spawnSync } = require('child_process');
+const { ensureBothyHome, readBuildMeta, readUpdateConfig, writeUpdateConfig } = require('./init-home');
+
+function printHelp() {
+  console.log(`Usage:
+  bothy update <path/to/bothy-latest.tgz>   Update directly from a downloaded .tgz archive (remembers path)
+  bothy update                              Update again from the remembered archive path (or BOTHY_UPDATE_SOURCE)
+  bothy update --from <source>              Same as positional <source>; supports .tgz, directory, https://, or npm:<pkg>
+  bothy update --set-source <source>        Save default update path into ~/.bothy/update.json without installing
+  bothy update --check                      Compare current version with the archive without installing
+  bothy update --force                      Reinstall even if the archive version matches current version
+  bothy update --no-save                    Do not overwrite ~/.bothy/update.json
+`);
+}
+
+function readPackageVersionFromTgz(tgzPath) {
+  try {
+    const tar = zlib.gunzipSync(fs.readFileSync(tgzPath));
+    let offset = 0;
+    while (offset + 512 <= tar.length) {
+      const header = tar.subarray(offset, offset + 512);
+      if (header.every((b) => b === 0)) break;
+      const name = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+      const prefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+      const fullName = prefix ? `${prefix}/${name}` : name;
+      const sizeOctal = header.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
+      const size = sizeOctal ? parseInt(sizeOctal, 8) : 0;
+      const dataStart = offset + 512;
+      if (fullName === 'package/package.json' || fullName === './package/package.json') {
+        const pkg = JSON.parse(tar.subarray(dataStart, dataStart + size).toString('utf8'));
+        return typeof pkg.version === 'string' ? pkg.version.trim() : null;
+      }
+      offset = dataStart + Math.ceil(size / 512) * 512;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+function assertSafeBasename(name, field) {
+  if (typeof name !== 'string' || !name.trim() || name.includes('/') || name.includes('\\') || name.includes('..')) {
+    throw new Error(`Invalid manifest ${field}: ${String(name)}`);
+  }
+  return name.trim();
+}
+
+function detectInstallPrefix() {
+  const pkgRoot = path.resolve(__dirname, '..');
+  const parent = path.dirname(pkgRoot);
+  if (path.basename(parent) !== 'node_modules') return null;
+  const grandParent = path.dirname(parent);
+  if (process.platform !== 'win32' && path.basename(grandParent) === 'lib') {
+    return path.dirname(grandParent);
+  }
+  return grandParent;
+}
+
+function resolveNpmCliJs() {
+  if (process.env.npm_execpath && process.env.npm_execpath.endsWith('.js') && fs.existsSync(process.env.npm_execpath)) {
+    return process.env.npm_execpath;
+  }
+  const nodeDir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.resolve(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.resolve(nodeDir, '..', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+function runNpm(args, capture) {
+  const npmCli = resolveNpmCliJs();
+  const stdio = capture ? ['ignore', 'pipe', 'pipe'] : 'inherit';
+  if (npmCli) {
+    return spawnSync(process.execPath, [npmCli, ...args], { stdio, encoding: 'utf8' });
+  }
+  if (process.platform !== 'win32') {
+    return spawnSync('npm', args, { stdio, encoding: 'utf8' });
+  }
+  throw new Error(`Could not locate npm-cli.js automatically. Run manually: npm ${args.join(' ')}`);
+}
+
+function computePrefixArgs() {
+  const detected = detectInstallPrefix();
+  if (!detected) return [];
+  try {
+    const res = runNpm(['prefix', '-g'], true);
+    if (res.status === 0) {
+      const defaultPrefix = path.resolve((res.stdout || '').trim());
+      if (defaultPrefix.toLowerCase() === path.resolve(detected).toLowerCase()) {
+        return [];
+      }
+    }
+  } catch (_) {}
+  return ['--prefix', detected];
+}
+
+function autoDetectLocalDir() {
+  const candidates = [];
+  const home = os.homedir();
+  if (process.platform === 'win32') {
+    for (let code = 68; code <= 90; code += 1) {
+      const drive = `${String.fromCharCode(code)}:\\`;
+      candidates.push(path.join(drive, 'My Drive', 'bothy-desktop'));
+      candidates.push(path.join(drive, '我的云端硬盘', 'bothy-desktop'));
+      candidates.push(path.join(drive, 'Google Drive', 'bothy-desktop'));
+    }
+    candidates.push(path.join(home, 'Google Drive', 'bothy-desktop'));
+    candidates.push(path.join(home, 'Google Drive', 'My Drive', 'bothy-desktop'));
+    candidates.push(path.join(home, 'Google Drive', '我的云端硬盘', 'bothy-desktop'));
+  } else {
+    candidates.push(path.join(home, 'gdrive', 'bothy-desktop'));
+    candidates.push(path.join(home, 'Google Drive', 'My Drive', 'bothy-desktop'));
+    candidates.push(path.join(home, 'Google Drive', 'bothy-desktop'));
+    const cloudRoot = path.join(home, 'Library', 'CloudStorage');
+    if (fs.existsSync(cloudRoot)) {
+      try {
+        for (const entry of fs.readdirSync(cloudRoot)) {
+          if (entry.startsWith('GoogleDrive-')) {
+            candidates.push(path.join(cloudRoot, entry, 'My Drive', 'bothy-desktop'));
+            candidates.push(path.join(cloudRoot, entry, '我的云端硬盘', 'bothy-desktop'));
+          }
+        }
+      } catch (_) {}
+    }
+  }
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(path.join(dir, 'latest.json')) || fs.existsSync(path.join(dir, 'bothy-latest.tgz'))) {
+        return dir;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+function downloadHttps(urlString, destPath, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlString);
+    if (parsed.protocol !== 'https:') {
+      reject(new Error(`Refusing non-HTTPS update URL: ${urlString}`));
+      return;
+    }
+    const req = https.get(parsed, (res) => {
+      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) {
+          reject(new Error('Too many HTTPS redirects'));
+          return;
+        }
+        const nextUrl = new URL(res.headers.location, parsed).toString();
+        downloadHttps(nextUrl, destPath, redirectsLeft - 1).then(resolve, reject);
+        return;
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        reject(new Error(`HTTP ${res.statusCode} fetching ${urlString}`));
+        return;
+      }
+      if (destPath) {
+        const out = fs.createWriteStream(destPath);
+        res.pipe(out);
+        out.on('finish', () => out.close(() => resolve(destPath)));
+        out.on('error', reject);
+      } else {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function verifyManifestSha(tgzPath, expectedSha) {
+  if (typeof expectedSha !== 'string' || !/^[0-9a-f]{64}$/i.test(expectedSha.trim())) {
+    throw new Error('Manifest latest.json is missing a valid 64-char sha256 digest.');
+  }
+  const actual = sha256File(tgzPath);
+  if (actual.toLowerCase() !== expectedSha.trim().toLowerCase()) {
+    throw new Error(
+      `SHA-256 mismatch for ${path.basename(tgzPath)} (expected ${expectedSha.trim()}, got ${actual}). ` +
+      'If syncing from Google Drive, wait a few seconds for sync to finish and retry.'
+    );
+  }
+}
+
+async function resolveUpdateTarget(source, currentMeta, force, checkOnly) {
+  if (source.startsWith('npm:')) {
+    const pkgName = source.slice(4).trim();
+    if (!pkgName) throw new Error('Empty npm package name after npm:');
+    return { kind: 'npm', spec: pkgName.includes('@') && !pkgName.startsWith('@') ? pkgName : `${pkgName}@latest`, latestVersion: null };
+  }
+
+  if (source.startsWith('https://')) {
+    if (source.endsWith('.json')) {
+      const raw = await downloadHttps(source, null);
+      const manifest = JSON.parse(raw);
+      const latestVersion = String(manifest.version || '').trim();
+      if (!force && latestVersion && latestVersion === currentMeta.version) {
+        return { kind: 'up-to-date', latestVersion };
+      }
+      if (checkOnly) return { kind: 'available', latestVersion, detail: source };
+      const fileName = assertSafeBasename(manifest.file || manifest.latestFile, 'file');
+      const tgzUrl = new URL(fileName, source).toString();
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bothy-update-'));
+      const tgzPath = path.join(tmpDir, fileName);
+      console.log(`Downloading ${tgzUrl} ...`);
+      await downloadHttps(tgzUrl, tgzPath);
+      verifyManifestSha(tgzPath, manifest.sha256);
+      return { kind: 'tgz', spec: tgzPath, latestVersion, cleanupDir: tmpDir };
+    }
+    if (checkOnly) return { kind: 'available', latestVersion: 'remote-tgz', detail: source };
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bothy-update-'));
+    const tgzPath = path.join(tmpDir, 'bothy-update.tgz');
+    console.log(`Downloading ${source} ...`);
+    await downloadHttps(source, tgzPath);
+    return { kind: 'tgz', spec: tgzPath, latestVersion: null, cleanupDir: tmpDir };
+  }
+
+  if (source.startsWith('http://')) {
+    throw new Error(`Refusing insecure http:// update source: ${source}. Use https:// or a local path.`);
+  }
+
+  const resolvedPath = path.resolve(source);
+  if (!fs.existsSync(resolvedPath)) {
+    throw new Error(`Update source not found: ${resolvedPath}`);
+  }
+  const stat = fs.statSync(resolvedPath);
+  if (stat.isDirectory()) {
+    const manifestPath = path.join(resolvedPath, 'latest.json');
+    if (fs.existsSync(manifestPath)) {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const latestVersion = String(manifest.version || '').trim();
+      if (!force && latestVersion && latestVersion === currentMeta.version) {
+        return { kind: 'up-to-date', latestVersion };
+      }
+      if (checkOnly) return { kind: 'available', latestVersion, detail: resolvedPath };
+      const primary = manifest.file ? path.join(resolvedPath, assertSafeBasename(manifest.file, 'file')) : null;
+      const fallback = manifest.latestFile ? path.join(resolvedPath, assertSafeBasename(manifest.latestFile, 'latestFile')) : null;
+      const tgzPath = (primary && fs.existsSync(primary)) ? primary : fallback;
+      if (!tgzPath || !fs.existsSync(tgzPath)) {
+        throw new Error(`Tarball listed in latest.json not found in ${resolvedPath}`);
+      }
+      verifyManifestSha(tgzPath, manifest.sha256);
+      return { kind: 'tgz', spec: tgzPath, latestVersion };
+    }
+    const fallbackLatest = path.join(resolvedPath, 'bothy-latest.tgz');
+    if (!fs.existsSync(fallbackLatest)) {
+      throw new Error(`Neither latest.json nor bothy-latest.tgz found in ${resolvedPath}`);
+    }
+    const pkgVer = readPackageVersionFromTgz(fallbackLatest);
+    if (!force && pkgVer && pkgVer === currentMeta.version) {
+      return { kind: 'up-to-date', latestVersion: pkgVer };
+    }
+    if (checkOnly) return { kind: 'available', latestVersion: pkgVer || 'local-tgz', detail: fallbackLatest };
+    return { kind: 'tgz', spec: fallbackLatest, latestVersion: pkgVer };
+  }
+
+  const pkgVer = readPackageVersionFromTgz(resolvedPath);
+  if (!force && pkgVer && pkgVer === currentMeta.version) {
+    return { kind: 'up-to-date', latestVersion: pkgVer };
+  }
+  if (checkOnly) return { kind: 'available', latestVersion: pkgVer || 'local-tgz', detail: resolvedPath };
+  return { kind: 'tgz', spec: resolvedPath, latestVersion: pkgVer };
+}
+
+async function runUpdateCli(argv) {
+  let fromSource = null;
+  let setSourceOnly = null;
+  let checkOnly = false;
+  let force = false;
+  let noSave = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--help' || a === '-h') { printHelp(); return 0; }
+    if (a === '--check') { checkOnly = true; continue; }
+    if (a === '--force' || a === '-f') { force = true; continue; }
+    if (a === '--no-save') { noSave = true; continue; }
+    if (a === '--from' && argv[i + 1]) { fromSource = argv[++i]; continue; }
+    if (a === '--set-source' && argv[i + 1]) { setSourceOnly = argv[++i]; continue; }
+    if (!a.startsWith('-') && !fromSource) { fromSource = a; continue; }
+    throw new Error(`Unknown update option: ${a} (run 'bothy update --help')`);
+  }
+
+  const homeInfo = ensureBothyHome();
+  const currentMeta = readBuildMeta();
+  const savedCfg = readUpdateConfig(homeInfo.home);
+
+  if (setSourceOnly) {
+    const cfgPath = writeUpdateConfig(homeInfo.home, Object.assign({}, savedCfg, { source: setSourceOnly }));
+    console.log(`Saved default update source to ${cfgPath}: ${setSourceOnly}`);
+    return 0;
+  }
+
+  const envSource = (process.env.BOTHY_UPDATE_SOURCE || '').trim();
+  const autoDir = (!fromSource && !envSource && !savedCfg.source) ? autoDetectLocalDir() : null;
+  const effectiveSource = fromSource || envSource || savedCfg.source || autoDir;
+
+  if (!effectiveSource) {
+    console.error('No update source configured and no local Google Drive bothy-desktop folder was auto-detected.');
+    console.error('Run one of:');
+    console.error('  bothy update --from "<path-to-synced-bothy-desktop-folder-or-tgz>"');
+    console.error('  bothy update --from "https://.../latest.json"');
+    console.error('  bothy update --from "npm:bothy"');
+    return 1;
+  }
+
+  console.log(`Current version : ${currentMeta.version}`);
+  console.log(`Update source   : ${effectiveSource}`);
+
+  if (fromSource && !noSave) {
+    writeUpdateConfig(homeInfo.home, Object.assign({}, savedCfg, { source: fromSource }));
+  } else if (autoDir && !savedCfg.source && !noSave) {
+    writeUpdateConfig(homeInfo.home, Object.assign({}, savedCfg, { source: autoDir }));
+  }
+
+  const target = await resolveUpdateTarget(effectiveSource, currentMeta, force, checkOnly);
+  if (target.kind === 'up-to-date') {
+    console.log(`Already up to date (${target.latestVersion}). Pass --force to reinstall.`);
+    return 0;
+  }
+  if (target.kind === 'available') {
+    console.log(`Update available: ${target.latestVersion} (from ${target.detail}). Run 'bothy update' to install.`);
+    return 0;
+  }
+
+  try {
+    const prefixArgs = computePrefixArgs();
+    const npmArgs = ['install', '-g', ...prefixArgs, target.spec];
+    console.log(`Running: npm ${npmArgs.join(' ')}`);
+    const res = runNpm(npmArgs, false);
+    if (res.status !== 0) {
+      console.error(`\nnpm exited with code ${res.status}. You can also run manually:`);
+      console.error(`  npm ${npmArgs.join(' ')}`);
+      return res.status || 1;
+    }
+    return 0;
+  } finally {
+    if (target.cleanupDir) {
+      try { fs.rmSync(target.cleanupDir, { recursive: true, force: true }); } catch (_) {}
+    }
+  }
+}
+
+module.exports = { runUpdateCli };

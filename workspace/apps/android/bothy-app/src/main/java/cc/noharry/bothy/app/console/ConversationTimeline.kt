@@ -36,13 +36,13 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.ConfirmationStatus
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.DELEGATION_TURN_LABEL
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.USER_TURN_LABEL
-import cc.noharry.agent.appserver.protocol.USER_STEERING_LABEL
+import cc.noharry.bothy.protocol.ConfirmationStatus
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.DELEGATION_TURN_LABEL
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.USER_TURN_LABEL
+import cc.noharry.bothy.protocol.USER_STEERING_LABEL
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.a2ui.ConsoleWidgets
 import cc.noharry.bothy.app.console.ui.ApproveDenyRow
@@ -66,7 +66,7 @@ internal fun ConversationItemView(
         is ConversationItem.MessageItem -> MessageRow(item, actions, isStreamingThinking, pickable)
         is ConversationItem.RuntimePhaseItem -> RuntimePhaseRow(item, actions)
         is ConversationItem.ToolCallItem -> ToolRow(item, actions)
-        is ConversationItem.ConfirmationItem -> ConfirmationRow(item, actions)
+        is ConversationItem.ApprovalItem -> ConfirmationRow(item, actions)
     }
 }
 
@@ -334,7 +334,7 @@ private fun ToolRow(
 }
 
 @Composable
-private fun ConfirmationRow(item: ConversationItem.ConfirmationItem, actions: ConsoleActions) {
+private fun ConfirmationRow(item: ConversationItem.ApprovalItem, actions: ConsoleActions) {
     val colors = ConsoleColors
     val pending = item.status == ConfirmationStatus.PENDING
     Surface(
@@ -354,7 +354,7 @@ private fun ConfirmationRow(item: ConversationItem.ConfirmationItem, actions: Co
 
 @Composable
 private fun ConfirmationContent(
-    item: ConversationItem.ConfirmationItem,
+    item: ConversationItem.ApprovalItem,
     actions: ConsoleActions,
     pending: Boolean,
 ) {

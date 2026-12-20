@@ -1,0 +1,400 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B00000010000000000000101 /* BothyKmpApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000010000000000000201 /* BothyKmpApp.swift */; };
+		B00000010000000000000102 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00000010000000000000202 /* Assets.xcassets */; };
+		B00000010000000000000103 /* BothyMobileUi.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B00000010000000000000204 /* BothyMobileUi.xcframework */; };
+		B00000010000000000000104 /* BothyKmpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000010000000000000205 /* BothyKmpTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B00000010000000000000024 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B00000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B00000010000000000000010;
+			remoteInfo = BothyKmp;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		B00000010000000000000200 /* BothyKmp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BothyKmp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000010000000000000201 /* BothyKmpApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BothyKmpApp.swift; sourceTree = "<group>"; };
+		B00000010000000000000202 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B00000010000000000000203 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B00000010000000000000204 /* BothyMobileUi.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = BothyMobileUi.xcframework; path = Frameworks/BothyMobileUi.xcframework; sourceTree = "<group>"; };
+		B00000010000000000000205 /* BothyKmpTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BothyKmpTests.swift; sourceTree = "<group>"; };
+		B00000010000000000000206 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B00000010000000000000207 /* BothyKmpTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BothyKmpTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		B00000010000000000000013 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000010000000000000103 /* BothyMobileUi.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000010000000000000022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B00000010000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				B00000010000000000000003 /* BothyKmp */,
+				B00000010000000000000004 /* BothyKmpTests */,
+				B00000010000000000000005 /* Frameworks */,
+				B00000010000000000000006 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B00000010000000000000003 /* BothyKmp */ = {
+			isa = PBXGroup;
+			children = (
+				B00000010000000000000201 /* BothyKmpApp.swift */,
+				B00000010000000000000202 /* Assets.xcassets */,
+				B00000010000000000000203 /* Info.plist */,
+			);
+			path = BothyKmp;
+			sourceTree = "<group>";
+		};
+		B00000010000000000000004 /* BothyKmpTests */ = {
+			isa = PBXGroup;
+			children = (
+				B00000010000000000000205 /* BothyKmpTests.swift */,
+				B00000010000000000000206 /* Info.plist */,
+			);
+			path = BothyKmpTests;
+			sourceTree = "<group>";
+		};
+		B00000010000000000000005 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				B00000010000000000000204 /* BothyMobileUi.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		B00000010000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B00000010000000000000200 /* BothyKmp.app */,
+				B00000010000000000000207 /* BothyKmpTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B00000010000000000000010 /* BothyKmp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B00000010000000000000310 /* Build configuration list for PBXNativeTarget "BothyKmp" */;
+			buildPhases = (
+				B00000010000000000000012 /* Sources */,
+				B00000010000000000000013 /* Frameworks */,
+				B00000010000000000000014 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BothyKmp;
+			productName = BothyKmp;
+			productReference = B00000010000000000000200 /* BothyKmp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B00000010000000000000020 /* BothyKmpTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B00000010000000000000320 /* Build configuration list for PBXNativeTarget "BothyKmpTests" */;
+			buildPhases = (
+				B00000010000000000000021 /* Sources */,
+				B00000010000000000000022 /* Frameworks */,
+				B00000010000000000000023 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B00000010000000000000025 /* PBXTargetDependency */,
+			);
+			name = BothyKmpTests;
+			productName = BothyKmpTests;
+			productReference = B00000010000000000000207 /* BothyKmpTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B00000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					B00000010000000000000010 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					B00000010000000000000020 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = B00000010000000000000010;
+					};
+				};
+			};
+			buildConfigurationList = B00000010000000000000300 /* Build configuration list for PBXProject "BothyKmp" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B00000010000000000000002;
+			productRefGroup = B00000010000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B00000010000000000000010 /* BothyKmp */,
+				B00000010000000000000020 /* BothyKmpTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B00000010000000000000014 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000010000000000000102 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000010000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B00000010000000000000012 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000010000000000000101 /* BothyKmpApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B00000010000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B00000010000000000000104 /* BothyKmpTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B00000010000000000000025 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B00000010000000000000010 /* BothyKmp */;
+			targetProxy = B00000010000000000000024 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		B00000010000000000000301 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B00000010000000000000302 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		B00000010000000000000311 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BothyKmp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.noharry.bothy.mobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		B00000010000000000000312 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BothyKmp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.noharry.bothy.mobile;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		B00000010000000000000321 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks/BothyMobileUi.xcframework/ios-arm64",
+				);
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks/BothyMobileUi.xcframework/ios-arm64-simulator",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BothyKmpTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.noharry.bothy.mobile.BothyKmpTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BothyKmp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BothyKmp";
+			};
+			name = Debug;
+		};
+		B00000010000000000000322 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks/BothyMobileUi.xcframework/ios-arm64",
+				);
+				"FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks/BothyMobileUi.xcframework/ios-arm64-simulator",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BothyKmpTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.noharry.bothy.mobile.BothyKmpTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BothyKmp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BothyKmp";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B00000010000000000000300 /* Build configuration list for PBXProject "BothyKmp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B00000010000000000000301 /* Debug */,
+				B00000010000000000000302 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B00000010000000000000310 /* Build configuration list for PBXNativeTarget "BothyKmp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B00000010000000000000311 /* Debug */,
+				B00000010000000000000312 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B00000010000000000000320 /* Build configuration list for PBXNativeTarget "BothyKmpTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B00000010000000000000321 /* Debug */,
+				B00000010000000000000322 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B00000010000000000000001 /* Project object */;
+}

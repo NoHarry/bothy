@@ -33,6 +33,8 @@ harness_runtime:
 
 目标项目在 `quality.baseline_mode: "baseline"` 或 `"drift_gate"` 下生成的 `harness/baseline.json` 是团队共享基线，必须可被 Git 跟踪和提交。
 
+`drift_gate` 对 `max_function_lines` 按文件、所属作用域和函数名匹配，行号仅用于定位。新版基线记录 `owner`、`function` 和 `length`。新增超限函数或已有函数超过记录长度会阻断检查。迁移旧基线时，先在未改动业务源码的版本运行 `python3 scripts/lint_quality.py --baseline-init`，再审查增删项和实测行数。
+
 模板仓库自我迭代时不能提交标准位置的 `harness/baseline.json`，否则下游项目会继承模板维护过程的本地质量快照。`lint_quality.py --baseline-init` 在模板仓库默认写入：
 
 ```text

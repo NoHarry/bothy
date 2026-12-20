@@ -6,7 +6,6 @@ import cc.noharry.agent.spi.model.ModelEvent
 import cc.noharry.agent.spi.model.ModelMessage
 import cc.noharry.agent.spi.model.ModelRequest
 import cc.noharry.agent.spi.model.ModelTool
-import cc.noharry.agent.appserver.session.SESSION_QUERY_INDEX_PATH
 import cc.noharry.bothy.server.server.BothyPersona
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking

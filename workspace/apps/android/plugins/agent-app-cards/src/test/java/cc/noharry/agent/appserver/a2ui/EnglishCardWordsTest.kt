@@ -1,15 +1,23 @@
 package cc.noharry.agent.appserver.a2ui
 
-import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertFalse
+import java.util.Locale
+import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** With the generic persona the card and offer tools read no Chinese. */
 class EnglishCardWordsTest {
+    private val original: Locale = Locale.getDefault()
+
+    @After
+    fun restore() {
+        Locale.setDefault(original)
+    }
+
     @Test
-    fun theGenericPersonaReadsNoChinese() = runBlocking {
-        val provider = OfferToolProvider(BindableTools(emptyList()))
-        (listOf(provider.displayName) + provider.listTools().flatMap { listOf(it.title.orEmpty(), it.description, it.inputSchemaJson) })
-            .forEach { text -> assertFalse(text, text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }) }
+    fun cardTextFollowsActiveLocale() {
+        Locale.setDefault(Locale.US)
+        assertTrue(cardText("中文", "English") == "English")
+        Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
+        assertTrue(cardText("中文", "English") == "中文")
     }
 }

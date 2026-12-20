@@ -1,34 +1,45 @@
 package cc.noharry.agent.appserver.a2a
 
-import cc.noharry.agent.NoticeDetails
+import cc.noharry.agent.ItemStatus
 import cc.noharry.agent.NoticeKind
-import cc.noharry.agent.ThreadEvent
-import cc.noharry.agent.ThreadItem
+import cc.noharry.agent.TurnError
+import cc.noharry.agent.TurnStatus
 import cc.noharry.agent.a2a.server.A2aOutput
-import cc.noharry.agent.appserver.runtime.ExecutionMessage
+import cc.noharry.agent.session.ItemId
+import cc.noharry.agent.session.SessionId
+import cc.noharry.agent.session.SessionItem
+import cc.noharry.agent.session.TurnEvent
+import cc.noharry.agent.session.TurnId
+import cc.noharry.agent.session.TurnResult
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What a caller of the local endpoint sees of a run: progress in the app's words, never the runtime's raw payloads. */
 class A2aEventsTest {
     @Test
-    fun remoteAdapterProjectsSpeechAndStopsWithoutRawPayloadDisclosure() {
-        assertNull(a2aExecutionOutput(ExecutionMessage.Runtime(ThreadEvent.ItemDelta("thinking", "secret"))))
-        assertTrue(a2aExecutionOutput(ExecutionMessage.Speech("你好", true)) is A2aOutput.Speech)
-        assertEquals(A2aOutput.State.CANCELED, (a2aExecutionOutput(ExecutionMessage.Stopped) as A2aOutput.Result).state)
-    }
+    fun canonicalTurnEventsMapToPublicA2aOutputs() {
+        val sid = SessionId("s1")
+        val tid = TurnId("t1")
+        val started = a2aRuntimeOutput(TurnEvent.TurnStarted(sid, tid)) as A2aOutput.Status
+        assertEquals("running", started.phase)
 
-    @Test
-    fun a2aProgressUsesTheAppsWordsNotTheRuntimesEnglish() {
-        val retry = ThreadItem.Notice("n1", "turn", NoticeKind.RETRY, "Retry 1 in 500 ms", details = NoticeDetails(attempt = 1))
-        val status = a2aRuntimeOutput(ThreadEvent.ItemCompleted(retry)) as A2aOutput.Status
-        assertEquals("retry", status.phase)
-        assertFalse(status.text.contains("500 ms"))
-        assertNull(a2aRuntimeOutput(ThreadEvent.ItemCompleted(ThreadItem.Notice("n2", "turn", NoticeKind.WORKSPACE_CHANGED, "default"))))
-        val search = a2aRuntimeOutput(ThreadEvent.ItemStarted(ThreadItem.WebSearch("w1", "turn", "bing", "天气"))) as A2aOutput.Status
-        assertEquals("search", search.phase)
+        val q = SessionItem.Question(ItemId("q1"), tid, "Which day?", listOf("Mon", "Tue"), async = false, status = ItemStatus.IN_PROGRESS)
+        val qOut = a2aRuntimeOutput(TurnEvent.ItemStarted(q)) as A2aOutput.Question
+        assertEquals("q1", qOut.questionId)
+        assertEquals("pending", qOut.state)
+
+        val retry = SessionItem.Notice(ItemId("n1"), tid, NoticeKind.RETRY, "retry")
+        assertEquals("retry", (a2aRuntimeOutput(TurnEvent.ItemCompleted(retry)) as A2aOutput.Status).phase)
+        val ws = SessionItem.Notice(ItemId("n2"), tid, NoticeKind.WORKSPACE_CHANGED, "ws")
+        assertNull(a2aRuntimeOutput(TurnEvent.ItemCompleted(ws)))
+
+        assertEquals(A2aOutput.State.COMPLETED, a2aTerminalState(TurnResult(tid, TurnStatus.COMPLETED, "ok", emptyList())))
+        assertEquals(
+            A2aOutput.State.REJECTED,
+            a2aTerminalState(TurnResult(tid, TurnStatus.COMPLETED, "no", emptyList(), error = TurnError(BLOCKED_ANSWER_CODE, "blocked"))),
+        )
+        assertEquals(A2aOutput.State.INPUT_REQUIRED, a2aTerminalState(TurnResult(tid, TurnStatus.WAITING_FOR_ANSWER, "", emptyList())))
+        assertEquals(A2aOutput.State.CANCELED, a2aTerminalState(TurnResult(tid, TurnStatus.INTERRUPTED, "", emptyList())))
+        assertEquals(A2aOutput.State.FAILED, a2aTerminalState(TurnResult(tid, TurnStatus.FAILED, "", emptyList())))
     }
 }

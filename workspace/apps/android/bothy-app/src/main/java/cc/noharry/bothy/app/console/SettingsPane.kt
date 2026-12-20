@@ -55,7 +55,7 @@ import cc.noharry.agent.appserver.protocol.ModelSettingsRequests
 import cc.noharry.agent.appserver.protocol.ProviderEditState
 import cc.noharry.agent.appserver.protocol.ProviderProfileOption
 import cc.noharry.agent.appserver.protocol.WebLookupView
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.console.ui.SectionLabel
 import cc.noharry.bothy.app.frontend.LocalServer
@@ -105,7 +105,7 @@ internal data class SettingsNavigationState(
 
 @Composable
 internal fun SettingsPane(
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -134,7 +134,7 @@ internal fun SettingsFeaturePages(onOpenSkills: () -> Unit, onOpenJev: () -> Uni
 }
 
 @Composable
-internal fun SettingsRuntimeGroup(state: ServerState, actions: ConsoleActions) {
+internal fun SettingsRuntimeGroup(state: BothyState, actions: ConsoleActions) {
     SettingsGroup(
         title = stringResource(R.string.settings_runtime),
         subtitle = stringResource(R.string.settings_applies_immediately),
@@ -159,7 +159,7 @@ internal fun SettingsRuntimeGroup(state: ServerState, actions: ConsoleActions) {
 }
 
 @Composable
-internal fun SettingsWorkspaceGroup(state: ServerState, actions: ConsoleActions) {
+internal fun SettingsWorkspaceGroup(state: BothyState, actions: ConsoleActions) {
     val selection = state.workspaceSelection
     val workspace = if (selection.safEnabled) selection.label else stringResource(R.string.console_workspace_app_private)
     SettingsGroup(title = stringResource(R.string.console_workspace), subtitle = workspace) {
@@ -187,7 +187,7 @@ internal fun SettingsWorkspaceGroup(state: ServerState, actions: ConsoleActions)
 }
 
 @Composable
-internal fun SettingsAdvancedGroup(state: ServerState, actions: ConsoleActions) {
+internal fun SettingsAdvancedGroup(state: BothyState, actions: ConsoleActions) {
     SettingsGroup(title = "Advanced", subtitle = state.configSummary()) {
         SettingsActionRow(
             title = "Provider configuration",
@@ -286,7 +286,7 @@ private fun SettingsActionRow(
 
 @Composable
 internal fun ProviderSettingsContent(
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     navigation: SettingsNavigationState,
     twoPane: Boolean,
@@ -836,7 +836,8 @@ private val NAV_BACK_ICON_SIZE = 20.dp
 private val NAV_BACK_TOUCH_SIZE = 32.dp
 
 
-/** The loaded provider config, as the advanced settings list it: where it came from and what it selects. */
-private fun ServerState.configSummary(): String = with(configEditor) {
-    "Config: ${configSource.ifBlank { "missing" }} | $profileLabel model=$model variant=${variant.ifBlank { "default" }}"
+/** The loaded provider config, as the advanced settings list it: active provider and selected model. */
+private fun BothyState.configSummary(): String = with(configEditor) {
+    val source = config.providerId.ifBlank { providerLabel }.ifBlank { "missing" }
+    "Config: $source | $profileLabel model=$model variant=${variant.ifBlank { "default" }}"
 }

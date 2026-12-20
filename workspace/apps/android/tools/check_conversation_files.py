@@ -1,11 +1,25 @@
 #!/usr/bin/env python3
 """Bothy's conversation state must live in the SDK log; configuration, credentials, and reviewed caches are ClassName.funcName-scoped."""
+import os
 from pathlib import Path
 import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SCAN_DIRS = ("plugins", "bothy-server", "bothy-app", "bothy-voice", "bothy-llm", "bothy-playground")
+SCAN_DIRS = (
+    "plugins",
+    "bothy-server",
+    "bothy-mobile-core",
+    "bothy-mobile-server",
+    "bothy-client",
+    "bothy-ui",
+    "bothy-ios-framework",
+    "bothy-mobile-android",
+    "bothy-app",
+    "bothy-voice",
+    "bothy-llm",
+    "bothy-playground",
+)
 
 OLD_NAMES = (
     "turns.jsonl", '"meta.json"', ".history.json", ".thread.json", "loop-history.json",
@@ -118,14 +132,20 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "saveImageModelConfig": ("save image model settings and API key credential", {"getSharedPreferences", ".edit", "SharedPreferences.put", "writeText"}),
         "seedEmbeddedImageModel": ("seed build-provided image model config once", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
     },
+    "agent-app-images/src/main/java/cc/noharry/agent/appserver/image/LoggedImages.kt": {
+        "readStoredPicture": ("read generated preview picture bytes from app files cache", {"readBytes"}),
+    },
     "agent-app-memory/src/main/java/cc/noharry/agent/appserver/memory/UserMemory.kt": {
-        "<import>": ("atomic writer import for user memory book", {"saveFileAtomically"}),
+        "<import>": ("FileOutputStream import for atomic user memory book writer", {"FileOutputStream"}),
         "UserMemoryBook.load": ("read user memory book (not conversation state)", {"readText"}),
         "UserMemoryBook.save": ("atomically save user memory book (not conversation state)", {"saveFileAtomically"}),
+        "saveFileAtomically": ("atomically save user memory book file", {"saveFileAtomically", "FileOutputStream", "renameTo"}),
+        "setAsideUnreadable": ("quarantine unreadable user memory book file", {"renameTo"}),
         "userMemoryEnabled": ("read user memory feature toggle preference", {"getSharedPreferences"}),
         "setUserMemoryEnabled": ("persist user memory feature toggle preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
     },
     "agent-app-pages/src/main/java/cc/noharry/agent/appserver/pages/DrawnPages.kt": {
+        "<import>": ("FileOutputStream import for rebuildable HTML page cache", {"FileOutputStream"}),
         "cacheDrawnPage": ("atomically write rebuildable HTML page cache", {"FileOutputStream", "renameTo"}),
         "readDrawnPage": ("read rebuildable HTML page cache", {"readText"}),
     },
@@ -133,8 +153,14 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "AutomationPolicy.load": ("read shipped and local automation policy asset/config", {"bufferedReader", "readText"}),
     },
     "agent-app-plans/src/main/java/cc/noharry/agent/appserver/plans/PlanLedger.kt": {
-        "<import>": ("atomic writer import for seq-tagged plan cache", {"saveFileAtomically"}),
-        "PlanLedger.cache": ("write rebuildable seq-tagged plan cache from host log", {"saveFileAtomically"}),
+        "PlanLedger.readInitial": ("read scheduled-plan ledger snapshot (configuration state, not conversation log)", {"readText"}),
+    },
+    "agent-app-plans/src/main/java/cc/noharry/agent/appserver/plans/PlanSupport.kt": {
+        "savePlanFileAtomically": ("atomically save scheduled-plan ledger snapshot", {"writeText", "renameTo"}),
+    },
+    "agent-device-capabilities/src/main/kotlin/cc/noharry/agent/device/appserver/DeviceToolsPlugin.kt": {
+        "isDeviceToolServerEnabled": ("read device tool server toggle preference", {"getSharedPreferences"}),
+        "setDeviceToolServerEnabled": ("persist device tool server toggle preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
     },
     "bothy-app/src/main/java/cc/noharry/bothy/app/console/AppLanguage.kt": {
         "AppLanguages.prefs": ("open app language preferences", {"getSharedPreferences"}),
@@ -157,6 +183,14 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "bubbleSpot": ("read overlay bubble position preference", {"getSharedPreferences"}),
         "saveBubbleSpot": ("persist overlay bubble position preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
     },
+    "bothy-client/src/androidMain/kotlin/cc/noharry/bothy/client/state/AppPreferences.android.kt": {
+        "<import>": ("SharedPreferences import for client UI-only preferences", {"SharedPreferences"}),
+        "AndroidPreferencesContext.sharedPreferences": ("open client UI-only preferences", {"SharedPreferences", "getSharedPreferences"}),
+        "AndroidPreferencesStorage.prefs": ("open client UI-only preferences", {"SharedPreferences"}),
+        "AndroidPreferencesStorage.putString": ("persist client UI-only string preference (theme/language/transport/last selection)", {".edit", "SharedPreferences.put"}),
+        "AndroidPreferencesStorage.putInt": ("persist client UI-only int preference (TCP port)", {".edit", "SharedPreferences.put"}),
+        "AndroidPreferencesStorage.remove": ("clear client UI-only preference key", {".edit"}),
+    },
     "bothy-llm/src/main/kotlin/cc/noharry/bothy/llm/LlamaServer.kt": {
         "pumpLines": ("read local llama-server child process stdout/stderr stream", {"bufferedReader"}),
         "LlamaServer.readOutput": ("attach to local llama-server child process output stream", {"inputStream"}),
@@ -168,6 +202,28 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "ModelDownloader.isReady": ("check GGUF model sha256 stamp file", {"readTextOrNull"}),
         "readTextOrNull": ("read GGUF model sha256 stamp file", {"readText", "readTextOrNull"}),
         "sha256": ("compute sha256 hash of downloaded GGUF model weight file", {"inputStream"}),
+    },
+    "bothy-mobile-core/src/androidMain/kotlin/cc/noharry/bothy/mobile/core/MobileWebFetchTransport.android.kt": {
+        "executeAndroidWebFetch": ("read HTTP response body stream for mobile web_fetch", {"inputStream"}),
+    },
+    "bothy-mobile-core/src/commonMain/kotlin/cc/noharry/bothy/mobile/core/MobileConfigStorage.kt": {
+        "MobileRawFileStore.readBytes": ("config byte reader contract for non-secret mobile-config.json", {"readBytes"}),
+        "MobileRawFileStore.writeBytes": ("config byte writer contract for non-secret mobile-config.json", {"writeBytes"}),
+        "MobileConfigPersistence.readConfigBytes": ("read non-secret mobile-config.json and re-hydrate API keys from secret store", {"readBytes"}),
+        "MobileConfigPersistence.writeConfigBytes": ("strip API keys into secret store and write non-secret mobile-config.json", {"writeBytes"}),
+    },
+    "bothy-mobile-core/src/iosMain/kotlin/cc/noharry/bothy/mobile/core/ios/BothyIosMobileBridge.kt": {
+        "IosRawFileStore.readBytes": ("read non-secret mobile-config.json bytes on iOS", {"readBytes"}),
+        "IosRawFileStore.writeBytes": ("atomically write non-secret mobile-config.json bytes on iOS", {"writeBytes"}),
+    },
+    "bothy-mobile-core/src/jvmMain/kotlin/cc/noharry/bothy/mobile/core/MobileWebFetchTransport.jvm.kt": {
+        "executeJvmWebFetch": ("read HTTP response body stream for mobile web_fetch", {"inputStream"}),
+    },
+    "bothy-mobile-server/src/main/kotlin/cc/noharry/bothy/mobile/server/MobileServerConfig.kt": {
+        "AndroidRawConfigFileStore.readBytes": ("read non-secret bothy-mobile-config.json bytes", {"readBytes"}),
+        "AndroidRawConfigFileStore.writeBytes": ("atomically write non-secret bothy-mobile-config.json bytes", {"writeBytes", "renameTo"}),
+        "AndroidNoBackupSecretStore.getString": ("read mobile provider API key credential under noBackupFilesDir", {"readText"}),
+        "AndroidNoBackupSecretStore.putString": ("atomically persist mobile provider API key credential under noBackupFilesDir", {"writeText", "renameTo"}),
     },
     "bothy-playground/src/main/java/cc/noharry/bothy/playground/PlaygroundLanguage.kt": {
         "AppLanguages.prefs": ("open playground language preferences", {"getSharedPreferences"}),
@@ -194,6 +250,14 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
     "bothy-server/src/main/java/cc/noharry/bothy/server/TextBroadcastReceiver.kt": {
         "TextBroadcastReceiver.recordedWords": ("read adb debug audio/image test fixture bytes", {"readBytes"}),
     },
+    "bothy-server/src/main/java/cc/noharry/bothy/server/mcp/BothyMcpStore.kt": {
+        "McpSecrets.readAll": ("read MCP server credentials under noBackupFilesDir", {"readText"}),
+        "McpSecrets.writeAll": ("atomically persist MCP server credentials under noBackupFilesDir", {"writeText", "renameTo", "readText"}),
+        "loadMcpServers": ("read configured MCP server list from preferences", {"getSharedPreferences"}),
+        "loadMcpProviders": ("read MCP provider toggle preferences", {"getSharedPreferences"}),
+        "setMcpServerEnabled": ("persist MCP provider toggle preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "writeMcpServers": ("persist configured MCP server list to preferences", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+    },
     "bothy-server/src/main/java/cc/noharry/bothy/server/mcp/Connectors.kt": {
         "ConnectorController.prefs": ("open connector pairing configuration preferences", {"getSharedPreferences"}),
         "ConnectorController.connect": ("persist connector endpoint configuration", {".edit", "SharedPreferences.put"}),
@@ -206,6 +270,29 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "ConnectorController.signIn": ("persist connector sign-in metadata", {".edit", "SharedPreferences.put"}),
         "ConnectorController.signOut": ("clear connector sign-in preferences on sign-out", {".edit"}),
         "ConnectorController.test": ("persist connector test status", {".edit", "SharedPreferences.put"}),
+    },
+    "bothy-server/src/main/java/cc/noharry/bothy/server/model/BothyHttpSupport.kt": {
+        "BothyHttpSupport.BothyOkHttpTransport.stream": ("stream HTTP response body from OkHttp transport", {".source("}),
+    },
+    "bothy-server/src/main/java/cc/noharry/bothy/server/model/BothyProviderConfig.kt": {
+        "ProviderConfig.load": ("load provider profile configuration preferences", {"getSharedPreferences"}),
+        "ProviderConfig.selectProfile": ("persist active provider profile preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "ProviderConfig.setStream": ("persist provider streaming toggle preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "ProviderConfig.readLegacyPrefSecrets": ("read legacy provider API key credentials from preferences", {"SharedPreferences"}),
+        "ProviderConfig.readCustomProfiles": ("read user-defined provider profiles from preferences", {"getSharedPreferences"}),
+        "ProviderConfig.writeCustomProfiles": ("persist sanitized user-defined provider profiles to preferences", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "ProviderConfig.readOverrides": ("read provider profile overrides from preferences", {"getSharedPreferences"}),
+        "ProviderConfig.writeOverrides": ("persist provider profile overrides to preferences", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "ProviderConfig.readSecrets": ("read provider API key credentials under noBackupFilesDir", {"readText"}),
+        "ProviderConfig.writeSecretsFile": ("atomically persist provider API key credentials under noBackupFilesDir", {"writeText", "renameTo", "readText"}),
+        "saveContextWindow": ("persist per-model context window preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "SearchBackend.set": ("persist search backend preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "SearchBackend.usesApi": ("read search backend preference", {"getSharedPreferences"}),
+        "FetchFallback.set": ("persist web fetch fallback preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "FetchFallback.enabled": ("read web fetch fallback preference", {"getSharedPreferences"}),
+    },
+    "bothy-server/src/main/java/cc/noharry/bothy/server/server/BothyHostRoutes.kt": {
+        "BothyHostRoutes.installMcpAndCapabilityRoutes": ("read packaged skill markdown asset for settings viewer", {"bufferedReader", "readText"}),
     },
     "bothy-server/src/main/java/cc/noharry/bothy/server/server/OnboardingRoutes.kt": {
         "<import>": ("SharedPreferences import for onboarding flag", {"SharedPreferences"}),
@@ -221,9 +308,18 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "StoredNames.movePreferences": ("one-time package rename migration of preferences", {"getSharedPreferences", ".edit"}),
         "StoredNames.put": ("copy preference value during one-time package rename migration", {"SharedPreferences", "SharedPreferences.put"}),
     },
+    "bothy-server/src/main/java/cc/noharry/bothy/server/tools/BothySkillsSupport.kt": {
+        "loadSubagentSettings": ("load subagent settings from preferences", {"getSharedPreferences"}),
+        "saveSubagentSettings": ("persist subagent settings to preferences", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "loadSubagentKinds": ("load subagent kind overrides from preferences", {"getSharedPreferences"}),
+        "saveSubagentKind": ("persist subagent kind overrides to preferences", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+    },
     "bothy-server/src/main/java/cc/noharry/bothy/server/tools/PlaygroundTool.kt": {
         "PlaygroundMode.prefs": ("open playground mode preference", {"getSharedPreferences"}),
         "PlaygroundMode.report": ("persist playground real-navigation mode toggle", {".edit", "SharedPreferences.put"}),
+    },
+    "bothy-server/src/main/java/cc/noharry/bothy/server/tools/ToolCatalogCheck.kt": {
+        "countPackagedToolsJson": ("read packaged mcp/tools.json asset for tool catalog health check", {"bufferedReader", "readText"}),
     },
     "bothy-server/src/main/java/cc/noharry/bothy/server/voice/JevConfig.kt": {
         "loadJevConfig": ("load Jev voice judge configuration preferences", {"getSharedPreferences"}),
@@ -249,8 +345,8 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "double": ("read float/double threshold from voice SharedPreferences", {"SharedPreferences"}),
     },
     "bothy-server/src/main/java/cc/noharry/bothy/server/voice/VoiceUsageStore.kt": {
-        "VoiceUsageStore.readLocked": ("D11 peripheral daily voice-model usage counters (voice.judge/realtime/ack), outside log.db and never conversation content", {"readText"}),
-        "VoiceUsageStore.writeLocked": ("D11 peripheral daily voice-model usage counters (voice.judge/realtime/ack), outside log.db and never conversation content", {"writeText", "renameTo"}),
+        "VoiceUsageStore.readLocked": ("D11 peripheral daily voice-model usage counters (voice.judge/realtime/ack), outside SessionStore (.flog) and never conversation content", {"readText"}),
+        "VoiceUsageStore.writeLocked": ("D11 peripheral daily voice-model usage counters (voice.judge/realtime/ack), outside SessionStore (.flog) and never conversation content", {"writeText", "renameTo"}),
     },
     "bothy-server/src/main/java/cc/noharry/bothy/server/voice/WakeAck.kt": {
         "WakeAck.packaged": ("read packaged wake-ack WAV asset bytes", {"readBytes"}),
@@ -395,9 +491,12 @@ class _ScopeTracker:
         self.pending_fn = (fn_name, fn_depth, p_depth)
 
     def enter_line(self, raw: str, line: str, code: str) -> str:
-        # Pop finished expression-body functions before checking top-level/member declarations.
+        # Pop finished expression-body functions and bodiless declarations (e.g. `expect fun`, interface methods)
+        # before checking top-level/member declarations.
         if TYPE_RE.match(raw) or FUNC_RE.match(raw) or PROP_RE.match(raw):
             self._pop_expression_fns()
+            if self.pending_fn is not None and self.pending_fn[2] == -1:
+                self.pending_fn = None
         # Track class/object declarations outside function bodies so nested functions get ClassName.funcName.
         if not self.fn_stack and self.pending_fn is None:
             tm = TYPE_RE.match(raw)
@@ -487,7 +586,7 @@ def _check_line(
         disallowed = [m for m in matches if m not in allowed]
         if disallowed:
             errors.append(
-                f"{relative}:{number} ({scope}): unreviewed I/O {sorted(set(disallowed))} must use PluginFacts"
+                f"{relative}:{number} ({scope}): unreviewed I/O {sorted(set(disallowed))} must use SessionStore (.flog) or a reviewed exception"
             )
     for helper, callers in CACHE_CALLERS.items():
         if re.search(rf"\b{helper}\b", line) and key not in callers:
@@ -495,23 +594,36 @@ def _check_line(
     return errors
 
 
+def _relative_key(path: Path) -> str:
+    resolved_root = ROOT.resolve()
+    resolved_path = path.resolve()
+    try:
+        return resolved_path.relative_to(resolved_root).as_posix()
+    except ValueError:
+        return Path(os.path.relpath(resolved_path, resolved_root)).as_posix()
+
+
 def problems(path: Path, text: str) -> list[str]:
     if not is_production(path):
         return []
-    relative = path.relative_to(ROOT).as_posix()
+    relative = _relative_key(path)
     key = relative.removeprefix("plugins/")
     file_rules = FUNCTION_EXCEPTIONS.get(key, {})
-    has_prefs_context = bool(PREFS_CONTEXT_RE.search(text))
-    has_nio_import = bool(NIO_IMPORT_RE.search(text))
-    errors: list[str] = []
+    parsed_lines: list[tuple[int, str, str, str]] = []
     in_comment = False
-    tracker = _ScopeTracker()
-
     for number, raw in enumerate(text.splitlines(), 1):
         line, in_comment = _strip_block_comments(raw.strip(), in_comment)
         if not line or line.startswith("//"):
             continue
         code = strip_strings_and_line_comment(line)
+        parsed_lines.append((number, raw, line, code))
+    code_text = "\n".join(code for _, _, _, code in parsed_lines)
+    has_prefs_context = bool(PREFS_CONTEXT_RE.search(code_text))
+    has_nio_import = bool(NIO_IMPORT_RE.search(code_text))
+    errors: list[str] = []
+    tracker = _ScopeTracker()
+
+    for number, raw, line, code in parsed_lines:
         scope = tracker.enter_line(raw, line, code)
         errors.extend(_check_line(relative, key, number, scope, line, file_rules, has_prefs_context, has_nio_import))
         tracker.exit_line(code)
@@ -523,15 +635,21 @@ def is_production(path: Path) -> bool:
     if not found:
         return False
     source = found[1]
-    test_source = source == "test" or source.endswith("Test") or (source.startswith("test") and source[4:5].isupper())
-    return not test_source
+    return not re.match(
+        r"(?:test|androidTest|androidUnitTest|androidHostTest|androidInstrumentedTest|"
+        r"commonTest|jvmTest|iosTest|iosArm64Test|iosSimulatorArm64Test|"
+        r"screenshotTest|testFixtures|unitTest)(?:$|[A-Z])",
+        source,
+    )
 
 
 def main() -> int:
     sources = sorted(
         path
         for directory in SCAN_DIRS
-        for path in (ROOT / directory).rglob("*")
+        for base in ((ROOT / directory),)
+        if base.exists()
+        for path in base.rglob("*")
         if path.suffix in {".kt", ".java"} and is_production(path)
     )
     errors = [error for path in sources for error in problems(path, path.read_text())]

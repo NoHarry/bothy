@@ -63,12 +63,12 @@ def lint_root_agents_size():
         print("[FAIL] AGENTS.md is missing.")
         return 1
     lines = path.read_text(encoding="utf-8").splitlines()
-    if is_template_repo(ROOT) and len(lines) > ROOT_AGENTS_MAX_LINES:
+    if len(lines) > ROOT_AGENTS_MAX_LINES:
         print(
             f"[FAIL] Root AGENTS.md has {len(lines)} lines; "
-            f"template root map must stay <= {ROOT_AGENTS_MAX_LINES} lines."
+            f"root map must stay <= {ROOT_AGENTS_MAX_LINES} lines."
         )
-        print("Move component details into a local AGENTS.md or harness/docs/.")
+        print("Move component details into a local AGENTS.md, CONSTRAINTS.md, or harness/docs/.")
         return 1
     print(f"[OK] Root AGENTS.md size is acceptable ({len(lines)} lines).")
     return 0

@@ -35,8 +35,8 @@ android {
 
     defaultConfig {
         applicationId = "cc.noharry.bothy"
-        // A2UI and Compose 1.13 require API 24; the SDK library modules stay at 23.
-        minSdk = 24
+        // KMP Agent Runtime 1.0.0 requires API 26 (native java.nio.file and java.time).
+        minSdk = 26
         targetSdk = 34
         versionCode = rootProject.extra["bothyVersionCode"] as Int
         versionName = rootProject.extra["bothyVersionName"] as String
@@ -68,7 +68,6 @@ android {
     }
 
     compileOptions {
-        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -103,8 +102,6 @@ kotlin {
 }
 
 dependencies {
-    // The runtime's workspace and event log use java.nio.file, which Android has from API 26 (minSdk here is 24).
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     // The server runs in this process; front ends reach it only through the protocol.
     implementation(project(":bothy-server"))
     implementation(project(":bothy-protocol"))
@@ -121,8 +118,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3-android:0.13.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -139,11 +136,11 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.5.0")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.13.0-alpha03")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // Device lane: the Trajectory cold read depends on real filesystem, lock and permission
     // behaviour that a JVM/Robolectric run cannot reproduce.
     androidTestImplementation(platform("cc.noharry:agent-bom:${providers.gradleProperty("agentRuntimeVersion").get()}"))
-    androidTestImplementation("cc.noharry:agent-runtime-android")
+    androidTestImplementation("cc.noharry:agent-runtime")
     androidTestImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.5.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")

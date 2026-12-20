@@ -1,7 +1,7 @@
 # 日志来源改造迁移说明
 
-Bothy 使用 Maven Central 上的 Android Agent Runtime **0.6.0**。该版本提供日志与插件 API，版本由
-`workspace/apps/android/gradle.properties` 的 `agentRuntimeVersion` 指定。
+Bothy 使用 KMP Agent Runtime **1.0.0-SNAPSHOT**（由 `workspace/apps/android/gradle.properties` 的
+`agentRuntimeVersion` 指定，`-SNAPSHOT` 默认走 `mavenLocal()`，`minSdk = 26`，Format 4 CAS 日志 `log.db` + `<root>/blobs/`）。
 
 ## 构建 Bothy
 
@@ -10,7 +10,7 @@ cd workspace/apps/android
 ./gradlew :bothy-app:assembleDebug
 ```
 
-开发 SDK 时可传入 `-PagentRuntimeDir=/path/to/android-agent-runtime` 使用本地源码。`bothy-playground` 仍是独立应用，无需 SDK。
+开发 SDK 时可传入 `-PagentRuntimeDir=/path/to/kmp-agent-runtime` 使用本地源码。`bothy-playground` 仍是独立应用，无需 SDK。
 
 ## 对话数据与升级
 

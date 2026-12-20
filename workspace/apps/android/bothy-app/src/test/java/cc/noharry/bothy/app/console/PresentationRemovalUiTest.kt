@@ -3,14 +3,14 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
 import cc.noharry.agent.appserver.protocol.ContextPanelState
-import cc.noharry.agent.appserver.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.ProviderEditState
 import cc.noharry.agent.appserver.protocol.RuntimeDemoState
 import cc.noharry.agent.appserver.protocol.SessionBoardState
 import cc.noharry.agent.appserver.protocol.TokenUsageState
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -126,13 +126,12 @@ class PresentationRemovalUiTest {
     }
 }
 
-private fun emptyState(): ServerState =
-    ServerState(
+private fun emptyState(): BothyState =
+    BothyState(
         providerLabel = "OpenAI",
         stream = true,
         confirmationMode = ConfirmationMode.ASK_EVERY_TIME,
         isRunning = false,
-        configSource = "c",
         configEditor = ProviderEditState("m", "", ""),
         sessions = emptyList(),
         activeSessionId = "s",

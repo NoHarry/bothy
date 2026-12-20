@@ -1,6 +1,5 @@
 package cc.noharry.agent.appserver.a2a
 
-import cc.noharry.agent.appserver.skills.withSections
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

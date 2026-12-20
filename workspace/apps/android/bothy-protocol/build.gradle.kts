@@ -28,11 +28,11 @@ dependencies {
     // The app server's protocol at the runtime's version, and the DeepSeek plugin's part of it (plugins/).
     val agentRuntimeVersion = providers.gradleProperty("agentRuntimeVersion").get()
     api("cc.noharry:agent-app-protocol:$agentRuntimeVersion")
-    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
-    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.1")
+    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 }
 
 // Like Codex's `app-server generate-json-schema` / `generate-ts`: the JSON Schema and the TypeScript types of every

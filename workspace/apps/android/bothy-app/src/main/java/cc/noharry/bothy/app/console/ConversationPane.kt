@@ -51,19 +51,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
-import cc.noharry.agent.appserver.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.DEFAULT_DEBUG_VARIANT_ID
 import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.ProviderEditState
 import cc.noharry.agent.appserver.protocol.RunActivity
 import cc.noharry.agent.appserver.protocol.RunResult
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.variantChoices
 import cc.noharry.agent.appserver.protocol.view.headerWords
 import cc.noharry.bothy.app.R
@@ -86,7 +87,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun ConversationPane(
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,
@@ -126,7 +127,7 @@ private fun RegularConversationPane(
     input: String,
     onInputChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     short: Boolean,
     modifier: Modifier,
@@ -271,7 +272,7 @@ private fun CondensedConversationPane(
     input: String,
     onInputChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     modifier: Modifier,
 ) {
@@ -300,7 +301,7 @@ private fun CondensedConversationPane(
 }
 
 @Composable
-private fun ConversationStatus(state: ServerState) {
+private fun ConversationStatus(state: BothyState) {
     val colors = ConsoleColors
     // Keep a single quiet meta line; live Working / Worked-for live in the bar above the composer.
     val run = when {
@@ -318,16 +319,14 @@ private fun ConversationStatus(state: ServerState) {
 }
 
 @Composable
-private fun ModelMenu(editor: ProviderEditState, actions: ConsoleActions, modifier: Modifier = Modifier) {
+internal fun ModelMenu(editor: ProviderEditState, actions: ConsoleActions, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
-    val options = editor.modelOptions.ifEmpty { listOf(editor.model).filter { it.isNotBlank() } }
-    val selected = editor.model
     Box(modifier.widthIn(max = MODEL_BUTTON_MAX_WIDTH), contentAlignment = Alignment.BottomEnd) {
         SelectorChip(
-            label = selected.ifBlank { stringResource(R.string.console_choose_model) },
+            label = editor.model.ifBlank { stringResource(R.string.console_choose_model) },
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = selected.isBlank(),
+            placeholder = editor.model.isBlank(),
         )
         PopupMenu(
             expanded = expanded,
@@ -335,21 +334,26 @@ private fun ModelMenu(editor: ProviderEditState, actions: ConsoleActions, modifi
             minWidth = MODEL_MENU_MIN_WIDTH,
             maxWidth = MODEL_MENU_MAX_WIDTH,
         ) {
-            PopupSectionLabel(stringResource(R.string.console_model))
-            if (options.isEmpty()) {
+            val groups = remember(editor) { composerModelGroups(editor) }
+            if (groups.size <= 1) PopupSectionLabel(stringResource(R.string.console_model))
+            if (groups.isEmpty()) {
                 PopupMenuItem(
                     label = stringResource(R.string.console_no_models),
                     selected = false,
                     onClick = { expanded = false },
                 )
-            } else {
-                options.forEach { model ->
+            }
+            groups.forEach { group ->
+                if (groups.size > 1) PopupSectionLabel(group.label)
+                group.models.forEach { model ->
+                    val chosen = group.isSelected(editor, model)
                     PopupMenuItem(
                         label = model,
-                        selected = model == selected,
+                        selected = chosen,
+                        modifier = Modifier.semantics { selected = chosen },
                         onClick = {
                             expanded = false
-                            actions.selectModel(model)
+                            actions.selectModel(group.profileId, model)
                         },
                     )
                 }
@@ -395,7 +399,7 @@ private fun ConversationInputBar(
     text: String,
     onTextChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     short: Boolean,
 ) {
@@ -464,7 +468,7 @@ internal fun MessageField(
 private fun CondensedComposerActions(
     text: String,
     onSubmit: () -> Unit,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(CONDENSED_ACTIONS_HEIGHT)) {
@@ -493,7 +497,7 @@ private fun CondensedComposerActions(
 private fun CompactComposerActions(
     text: String,
     onSubmit: () -> Unit,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -521,7 +525,7 @@ private fun CompactComposerActions(
 private fun WideComposerActions(
     text: String,
     onSubmit: () -> Unit,
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
 ) {
     Row(
@@ -657,7 +661,7 @@ internal fun ConfirmationMode.menuHint(): Int =
  * that this yes covers it alone: such a card offers nothing that remembers or allows all.
  */
 @StringRes
-internal fun approvalWayRes(item: ConversationItem.ConfirmationItem): Int =
+internal fun approvalWayRes(item: ConversationItem.ApprovalItem): Int =
     if (item.alwaysAsk) R.string.console_approval_every_time else item.mode.labelRes()
 
 /** The screen's name for a mode; the runtime's status and transcript lines keep [ConfirmationMode.label]. */
@@ -711,7 +715,7 @@ internal fun String.variantLabel(): String =
  * `[●] ShimmerHeader · detail          (elapsed)`
  */
 @Composable
-private fun ActiveStatusBar(state: ServerState) {
+private fun ActiveStatusBar(state: BothyState) {
     val colors = ConsoleColors
     val elapsedSec = rememberElapsedSeconds(state.runStartedAtEpochMillis)
     Surface(
@@ -806,7 +810,7 @@ private fun ActiveStatusBarContent(header: String, detail: String?, elapsedLabel
 }
 
 @Composable
-internal fun statusDetail(state: ServerState): String? = when (state.activity) {
+internal fun statusDetail(state: BothyState): String? = when (state.activity) {
     RunActivity.THINKING -> state.providerLabel.takeIf { it.isNotBlank() }
     RunActivity.WAITING_FOR_APPROVAL -> stringResource(R.string.console_status_respond_in_card)
     RunActivity.STARTING -> stringResource(R.string.console_status_running_profile, state.providerLabel, streamText(state.stream))
@@ -820,7 +824,7 @@ internal fun statusDetail(state: ServerState): String? = when (state.activity) {
 
 /** The run's status header in the screen's language. */
 @Composable
-internal fun statusHeader(state: ServerState): String =
+internal fun statusHeader(state: BothyState): String =
     LocalContext.current.resources.statusHeaderText(state.activity, state.activityTool)
 
 /** What the run is doing in the screen's language, for code that shows it outside Compose; [tool] is the tool running. */

@@ -1,12 +1,12 @@
 package cc.noharry.bothy.app.overlay
-import cc.noharry.agent.appserver.protocol.USER_STEERING_LABEL
-import cc.noharry.agent.appserver.protocol.USER_TURN_LABEL
+import cc.noharry.bothy.protocol.USER_STEERING_LABEL
+import cc.noharry.bothy.protocol.USER_TURN_LABEL
 
 import android.content.res.Resources
-import cc.noharry.agent.appserver.protocol.ConfirmationStatus
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.ConfirmationStatus
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.protocol.view.A2aHudTexts
 
@@ -33,7 +33,7 @@ internal fun ConversationItem.toCompact(): CompactEntry =
             body = resultJson ?: argumentsJson ?: "",
             isError = status == ToolCallStatus.FAILED,
         )
-        is ConversationItem.ConfirmationItem -> CompactEntry(
+        is ConversationItem.ApprovalItem -> CompactEntry(
             title = "Confirmation ${status.compactLabel()}",
             body = domain.ifBlank { pendingId },
             isError = status == ConfirmationStatus.DENIED ||

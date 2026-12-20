@@ -2,21 +2,28 @@
 """Regression checks for harness-upgrade source provenance."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
 UPGRADE = SCRIPT_DIR / "upgrade_harness.py"
 
 
+def sanitized_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def run(command, cwd, check=True):
     result = subprocess.run(
         command,
         cwd=cwd,
+        env=sanitized_env(),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -213,6 +220,18 @@ class HarnessUpgradeProvenanceTests(TestCase):
             self.assertTrue((target / payload["report_json"]).exists())
             sidecar = json.loads((target / payload["report_json"]).read_text(encoding="utf-8"))
             self.assertEqual(sidecar["source_identity"]["resolved_commit"], commit)
+
+    def test_subprocess_env_strips_caller_git_repo_variables(self):
+        with TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            config = repo / "caller.config"
+            write(config, "# caller config\n")
+            with patch.dict(os.environ, GIT_CONFIG=str(config), GIT_CONFIG_COUNT="1", GIT_DIR="caller"):
+                self.assertFalse(any(key.startswith("GIT_") for key in sanitized_env()))
+                run(["git", "init"], repo)
+                run(["git", "config", "user.name", "Fixture"], repo)
+            self.assertEqual(config.read_text(), "# caller config\n")
+            self.assertIn("Fixture", (repo / ".git/config").read_text())
 
 
 if __name__ == "__main__":

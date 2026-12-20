@@ -1,7 +1,7 @@
 package cc.noharry.bothy.app.console
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
 import cc.noharry.agent.appserver.protocol.view.latestHtmlArtifact
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -13,7 +13,7 @@ class ArtifactPreviewTest {
         val older = toolResult(1, "/scratch/old.html", content = "<html>old</html>")
         val latest = toolResult(2, "/scratch/latest.html", content = "<html>latest</html>", bytes = 42)
 
-        val preview = latestHtmlArtifact(listOf(older, latest))
+        val preview = latestHtmlArtifact(listOf(older, latest).map { it.toSessionItemDto() })
 
         requireNotNull(preview)
         assertEquals("/scratch/latest.html", preview.path)
@@ -31,7 +31,7 @@ class ArtifactPreviewTest {
             """.trimIndent(),
         )
 
-        val preview = latestHtmlArtifact(listOf(item))
+        val preview = latestHtmlArtifact(listOf(item).map { it.toSessionItemDto() })
 
         requireNotNull(preview)
         assertEquals("/scratch/page.html", preview.path)
@@ -43,8 +43,8 @@ class ArtifactPreviewTest {
         val first = toolResult(1, "/scratch/live.html", content = "<html>v1</html>")
         val second = toolResult(2, "/scratch/live.html", content = "<html>v2</html>")
 
-        val firstPreview = latestHtmlArtifact(listOf(first))
-        val secondPreview = latestHtmlArtifact(listOf(first, second))
+        val firstPreview = latestHtmlArtifact(listOf(first).map { it.toSessionItemDto() })
+        val secondPreview = latestHtmlArtifact(listOf(first, second).map { it.toSessionItemDto() })
 
         requireNotNull(firstPreview)
         requireNotNull(secondPreview)
@@ -57,7 +57,7 @@ class ArtifactPreviewTest {
         val failed = toolResult(1, "/scratch/page.html", ok = false)
         val text = toolResult(2, "/scratch/page.txt")
 
-        assertNull(latestHtmlArtifact(listOf(failed, text)))
+        assertNull(latestHtmlArtifact(listOf(failed, text).map { it.toSessionItemDto() }))
     }
 
     @Test
@@ -70,14 +70,14 @@ class ArtifactPreviewTest {
         )
         val blankContent = toolResult(3, "/scratch/page.html", content = "")
 
-        assertNull(latestHtmlArtifact(listOf(placeholderArgs, truncatedArgs, blankContent)))
+        assertNull(latestHtmlArtifact(listOf(placeholderArgs, truncatedArgs, blankContent).map { it.toSessionItemDto() }))
     }
 
     @Test
     fun ignoresEditFileArtifacts() {
         val edit = toolResult(1, "/scratch/page.html").copy(toolName = "edit_file")
 
-        assertNull(latestHtmlArtifact(listOf(edit)))
+        assertNull(latestHtmlArtifact(listOf(edit).map { it.toSessionItemDto() }))
     }
 }
 

@@ -1,7 +1,7 @@
 package cc.noharry.bothy.server.voice.realtime
 
 import android.content.Context
-import cc.noharry.agent.appserver.finding
+import cc.noharry.bothy.server.server.finding
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.finding
 import cc.noharry.agent.appserver.protocol.text

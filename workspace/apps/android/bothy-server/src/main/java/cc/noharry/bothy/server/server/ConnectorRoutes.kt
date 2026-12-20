@@ -5,8 +5,6 @@ import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.TextResult
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcErrorCodes
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
-import cc.noharry.agent.appserver.server.RouteModule
-import cc.noharry.agent.appserver.server.RouteTable
 import cc.noharry.bothy.protocol.ConnectorCatalog
 import cc.noharry.bothy.protocol.ConnectorPage
 import cc.noharry.bothy.protocol.ConnectorRequests
@@ -27,10 +25,10 @@ import kotlinx.coroutines.CancellationException
  * 连接应用: the market and each app's page, pairing an agent through the relay or connecting an MCP app with its key.
  * One [ConnectorController] serves every client, so its lock keeps one change of state from being applied twice.
  */
-internal class ConnectorRoutes(private val app: Context) : RouteModule {
+internal class ConnectorRoutes(private val app: Context) : BothyRouteModule {
     private val controller = ConnectorController(app)
 
-    override fun RouteTable.install() {
+    override fun BothyRouteTable.install() {
         on(ConnectorRequests.LIST) {
             ConnectorCatalog(DEBUG_CONNECTORS.map { it.view() }, DEBUG_CONNECTORS.associate { it.id to controller.status(it) })
         }
@@ -45,7 +43,7 @@ internal class ConnectorRoutes(private val app: Context) : RouteModule {
         apps()
     }
 
-    private fun RouteTable.pairing() {
+    private fun BothyRouteTable.pairing() {
         on(ConnectorRequests.CONNECT) { acting { controller.connect(connector(it.id)) } }
         on(ConnectorRequests.NEW_CODE) { acting { controller.refreshCode(connector(it.id)) } }
         on(ConnectorRequests.SIGN_IN) { params ->
@@ -67,7 +65,7 @@ internal class ConnectorRoutes(private val app: Context) : RouteModule {
         on(ConnectorRequests.DISCONNECT) { TextResult(controller.disconnect(connector(it.id))) }
     }
 
-    private fun RouteTable.apps() {
+    private fun BothyRouteTable.apps() {
         on(ConnectorRequests.CONNECT_APP) { params ->
             ConnectorTools(acting { controller.connectApp(connector(params.id), params.credential, params.sandbox) })
         }

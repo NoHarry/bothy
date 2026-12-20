@@ -2,7 +2,7 @@ package cc.noharry.bothy.server.voice
 import android.content.Context
 import android.util.Log
 import androidx.annotation.StringRes
-import cc.noharry.agent.appserver.model.buildConfigValues
+import cc.noharry.bothy.server.model.buildConfigValues
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FindingKind
 import cc.noharry.agent.appserver.protocol.finding

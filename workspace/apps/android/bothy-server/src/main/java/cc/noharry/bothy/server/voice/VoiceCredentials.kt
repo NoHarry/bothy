@@ -1,19 +1,17 @@
 package cc.noharry.bothy.server.voice
 
-import cc.noharry.agent.appserver.server.PluginContext
+import android.content.Context
 
-/** Registers voice provider API keys with the server redaction filter so keys never enter logs. */
+/** Collects voice provider API keys for [cc.noharry.agent.appserver.core.AppServer.registerSecrets] redaction. */
 internal object VoiceCredentials {
-    fun attach(ctx: PluginContext) {
-        val app = ctx.app
-        ctx.redact {
-            listOf(
-                loadDashscopeKey(app),
-                loadJevKey(app),
-                cc.noharry.bothy.server.voice.tts.loadTtsKey(app),
-                cc.noharry.bothy.server.voice.tts.loadDoubaoTtsKey(app),
-                cc.noharry.bothy.server.voice.realtime.realtimeKey(app),
-            ).filter(String::isNotBlank)
-        }
+    fun secrets(context: Context): List<String> {
+        val app = context.applicationContext ?: context
+        return listOf(
+            loadDashscopeKey(app),
+            loadJevKey(app),
+            cc.noharry.bothy.server.voice.tts.loadTtsKey(app),
+            cc.noharry.bothy.server.voice.tts.loadDoubaoTtsKey(app),
+            cc.noharry.bothy.server.voice.realtime.realtimeKey(app),
+        ).filter(String::isNotBlank)
     }
 }

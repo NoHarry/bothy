@@ -3,10 +3,10 @@ import android.app.Application
 import android.content.res.Resources
 import androidx.test.core.app.ApplicationProvider
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
-import cc.noharry.agent.appserver.protocol.ConfirmationStatus
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.ConfirmationStatus
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 import cc.noharry.bothy.app.console.ConversationRenderItem
 import cc.noharry.bothy.app.console.businessToolLineLabel
 import cc.noharry.bothy.app.console.contextLookupLabel
@@ -109,7 +109,7 @@ class TranscriptUiTest {
 
     @Test
     fun deniedConfirmationCompactProjectionIsError() {
-        val compact = ConversationItem.ConfirmationItem(
+        val compact = ConversationItem.ApprovalItem(
             id = 7,
             pendingId = "pending-1",
             domain = "example.com",

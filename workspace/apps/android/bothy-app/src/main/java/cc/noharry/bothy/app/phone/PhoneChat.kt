@@ -17,7 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.a2ui.QuestionCards
 import cc.noharry.bothy.app.console.ConsoleActions
 import cc.noharry.bothy.app.console.WakeMigrationNote
@@ -30,7 +30,7 @@ import cc.noharry.bothy.protocol.voice
  */
 @Composable
 internal fun PhoneChat(
-    state: ServerState,
+    state: BothyState,
     pendingInput: String,
     onPendingInputConsumed: () -> Unit,
     actions: ConsoleActions,

@@ -1,6 +1,7 @@
 # pyright: reportUnknownParameterType=false, reportMissingParameterType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportAny=false
 """Check that implementation changes keep harness context in sync."""
 
+import argparse
 import subprocess
 from pathlib import Path
 
@@ -27,6 +28,7 @@ TRIGGER_PREFIXES = {
     "src/",
     "test/",
     "tests/",
+    "workspace/",
     "WORKFLOW.md",
 }
 
@@ -71,6 +73,8 @@ SYNC_FILES = {
     "harness/VERSION",
     "harness.example.yaml",
     "harness.yaml",
+    "workspace/apps/android/AGENTS.md",
+    "workspace/apps/desktop/README.md",
     "WORKFLOW.md",
 }
 
@@ -87,7 +91,8 @@ def run_git(args, check=False):
         stderr=subprocess.PIPE,
     )
     if check and result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"git {' '.join(args)} exited with {result.returncode}: {detail}")
     return result
 
 
@@ -95,26 +100,41 @@ def normalize(path_text):
     return path_text.replace("\\", "/").strip()
 
 
-def changed_files():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Check that implementation changes keep harness context in sync."
+    )
+    _ = parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Check only staged files (recommended for git pre-commit hooks).",
+    )
+    return parser.parse_args(argv)
+
+
+def changed_files(staged_only=False):
     if run_git(["rev-parse", "--is-inside-work-tree"]).returncode != 0:
         print("[WARN] Not inside a git repository; harness sync check skipped.")
         return set()
 
-    files = set()
+    staged = run_git(["diff", "--cached", "--name-only", "-z"], check=True)
+    files = {normalize(item) for item in staged.stdout.split("\0") if item}
+    if staged_only:
+        return files
+
     commands = [
-        ["diff", "--name-only"],
-        ["diff", "--cached", "--name-only"],
-        ["ls-files", "--others", "--exclude-standard"],
+        ["diff", "--name-only", "-z"],
+        ["ls-files", "--others", "--exclude-standard", "-z"],
     ]
     upstream = run_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
     if upstream.returncode == 0 and upstream.stdout.strip():
-        commands.append(["diff", "--name-only", f"{upstream.stdout.strip()}...HEAD"])
+        commands.append(["diff", "--name-only", "-z", f"{upstream.stdout.strip()}...HEAD"])
 
     for command in commands:
         result = run_git(command)
         if result.returncode != 0:
             continue
-        files.update(normalize(line) for line in result.stdout.splitlines() if line)
+        files.update(normalize(item) for item in result.stdout.split("\0") if item)
     return files
 
 
@@ -138,8 +158,13 @@ def is_sync_artifact(path_text):
     return path in SYNC_FILES or any(path.startswith(prefix) for prefix in SYNC_PREFIXES)
 
 
-def main():
-    files = changed_files()
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        files = changed_files(staged_only=args.staged)
+    except (RuntimeError, OSError) as error:
+        print(f"[FAIL] {error}")
+        return 1
     if not files:
         print("[OK] No changed files to check for harness sync.")
         return 0
@@ -165,7 +190,7 @@ def main():
     for path in triggers:
         print(f"  - {path}")
     print("Update at least one applicable harness artifact before commit:")
-    print("  - AGENTS.md / CONSTRAINTS.md / README.md")
+    print("  - AGENTS.md / CONSTRAINTS.md / README.md / workspace/apps/*/AGENTS.md")
     print("  - WORKFLOW.md")
     print("  - harness.yaml or harness.example.yaml")
     print("  - .review/rules/")

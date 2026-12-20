@@ -1,11 +1,11 @@
 package cc.noharry.bothy.server.voice.realtime
 
 import android.content.Context
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.isTurnStart
 import cc.noharry.agent.appserver.protocol.view.label
-import cc.noharry.agent.appserver.session.UiState
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.isTurnStart
 import cc.noharry.bothy.server.server.ServerLink
 import cc.noharry.bothy.server.voice.VoiceLog
 import java.util.concurrent.atomic.AtomicInteger
@@ -103,18 +103,22 @@ private fun startTimeoutReply(waitingRun: RealtimeRunReply): String {
 internal class RealtimeRunReply(private var armed: Boolean = true) {
     val reply = CompletableDeferred<String>()
     val started = CompletableDeferred<Unit>()
+    @Volatile
     var runId: String? = null
         private set
-    var seen: UiState? = null
+    @Volatile
+    var seen: BothyState? = null
         private set
     private var ignoredRunId: String? = null
     private var startHeaderId: Long? = null
 
+    @Synchronized
     fun arm() {
         armed = true
         seen?.let(::observe)
     }
 
+    @Synchronized
     fun expectNewTurn() {
         val stale = runId ?: seen?.visibleRunId()
         if (stale != null) ignoredRunId = stale
@@ -122,7 +126,8 @@ internal class RealtimeRunReply(private var armed: Boolean = true) {
         startHeaderId = null
     }
 
-    fun observe(ui: UiState) {
+    @Synchronized
+    fun observe(ui: BothyState) {
         seen = ui
         if (!armed) return
         val visibleRun = ui.visibleRunId()
@@ -141,12 +146,12 @@ internal class RealtimeRunReply(private var armed: Boolean = true) {
         }
     }
 
-    private fun UiState.visibleRunId(): String? =
+    private fun BothyState.visibleRunId(): String? =
         currentRequest?.requestId ?: runtimeDemo.runId.takeIf { it.isNotBlank() }
 }
 
 /** The console as an ask_xiaobo that never started saw it last: its session, status and request length (no speech text, S-B5). */
-internal fun UiState.notTakenUp(): String =
+internal fun BothyState.notTakenUp(): String =
     "session=$activeSessionId running=$isRunning status=${runtimeStatus.take(80)} summary=${lastRun?.label().orEmpty()} " +
         "requestChars=${currentRequest?.text?.length ?: 0}"
 
@@ -154,7 +159,7 @@ internal fun UiState.notTakenUp(): String =
  * The run's reply, else its summary or status: strictly within [turnStartId]'s own turn slice (or [turnId] / latest
  * logical turn when omitted) — never falls back to an earlier turn's stale assistant reply.
  */
-internal fun UiState.latestLocalReply(turnId: String? = null, turnStartId: Long? = null): String {
+internal fun BothyState.latestLocalReply(turnId: String? = null, turnStartId: Long? = null): String {
     val byTurn = turnId?.takeIf(String::isNotBlank)?.let { id ->
         items.filterIsInstance<ConversationItem.MessageItem>()
             .lastOrNull { it.role == TranscriptRole.ASSISTANT && it.turnId == id }?.content

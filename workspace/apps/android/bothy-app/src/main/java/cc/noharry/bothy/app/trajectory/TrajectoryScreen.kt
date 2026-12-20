@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cc.noharry.agent.appserver.protocol.TrajectoryRecordId
 import cc.noharry.agent.appserver.protocol.TrajectorySnapshot
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.agent.appserver.protocol.view.TrajectoryInspectorTab
 import cc.noharry.agent.appserver.protocol.view.TrajectoryRangeSelection
 import cc.noharry.agent.appserver.protocol.view.TrajectoryTimeRange
@@ -93,7 +93,7 @@ internal fun trajectoryLayoutPolicy(policy: ConsoleLayoutPolicy): TrajectoryLayo
  */
 @Composable
 internal fun TrajectoryScreen(
-    state: ServerState,
+    state: BothyState,
     actions: ConsoleActions,
     policy: ConsoleLayoutPolicy,
     onOpenSessions: (() -> Unit)? = null,

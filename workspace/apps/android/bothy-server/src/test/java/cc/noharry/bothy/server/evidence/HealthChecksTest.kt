@@ -1,8 +1,8 @@
 package cc.noharry.bothy.server.evidence
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import cc.noharry.agent.appserver.models.deepseek.DeepSeekCheck
-import cc.noharry.agent.appserver.models.deepseek.DeepSeekProbe
+import cc.noharry.bothy.server.model.DeepSeekCheckPart
+import cc.noharry.bothy.server.model.DeepSeekProbe
 import cc.noharry.agent.appserver.protocol.Finding
 import cc.noharry.agent.appserver.protocol.FindingCode
 import cc.noharry.agent.appserver.protocol.finding
@@ -74,14 +74,16 @@ class HealthChecksTest {
     fun aRelaysDeepSeekCheckSaysWhatPassedAndWhyTheRestDidNot() {
         val invalid = finding(FindingCode.MODEL_HTTP_ERROR, 404, "Invalid URL (GET /v1/user/balance)")
         val native = DeepSeekProbe(
-            "f",
-            DeepSeekCheck(null, invalid),
-            DeepSeekCheck(null, finding(FindingCode.HTTP_STATUS, 404)),
-            DeepSeekCheck("http://127.0.0.1:18080/v1/messages", finding(FindingCode.MODEL_PROBE_PASSED_THROUGH)),
-            1L,
+            balance = DeepSeekCheckPart(false, invalid),
+            tools = DeepSeekCheckPart(false, finding(FindingCode.HTTP_STATUS, 404)),
+            passthrough = DeepSeekCheckPart(true, finding(FindingCode.MODEL_PROBE_PASSED_THROUGH)),
         ).checkResult("local")
         val lost = finding(FindingCode.HTTP_STATUS, 404)
-        val nothing = DeepSeekProbe("f", DeepSeekCheck(null, lost), DeepSeekCheck(null, lost), null, 1L).checkResult("gw")
+        val nothing = DeepSeekProbe(
+            balance = DeepSeekCheckPart(false, lost),
+            tools = DeepSeekCheckPart(false, lost),
+            passthrough = null,
+        ).checkResult("gw")
 
         assertEquals(CheckState.OK, native.state)
         assertEquals(

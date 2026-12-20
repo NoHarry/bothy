@@ -1,10 +1,10 @@
 package cc.noharry.bothy.app.frontend
 
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.TranscriptRole
-import cc.noharry.agent.appserver.protocol.client.ServerState
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcErrorCodes
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcException
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.TranscriptRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -31,12 +31,11 @@ class StorageFailuresTest {
             error(5, "Runtime: the model said STORAGE_FAILED somewhere in the middle of a long sentence: kept"),
             ConversationItem.MessageItem(6, TranscriptRole.ASSISTANT, "STORAGE_FAILED: an answer is not an error row"),
         )
-        val state = ServerState(items = coded + others, threads = mapOf("other" to listOf(error(7, "STORAGE_FAILED: x"), others[0])))
+        val state = BothyState(items = coded + others)
         val shown = StorageFailures.worded(state, both)
         // One storage failure shows once in its turn: the three coded rows read as one (N4).
         assertEquals(listOf(words), shown.items.take(1).map { (it as ConversationItem.MessageItem).content })
         assertEquals(others, shown.items.drop(1))
-        assertEquals(listOf(words, others[0].content), shown.threads.getValue("other").map { (it as ConversationItem.MessageItem).content })
     }
 
     @Test fun eachTurnSaysItsStorageFailureOnce() {
@@ -67,7 +66,7 @@ class StorageFailuresTest {
     }
 
     @Test fun aStateWithoutStorageRowsIsHandedOnAsItIs() {
-        val state = ServerState(items = listOf(error(1, "Runtime: timed out")))
+        val state = BothyState(items = listOf(error(1, "Runtime: timed out")))
         assertSame(state, StorageFailures.worded(state, both))
     }
 

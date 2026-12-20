@@ -3,12 +3,9 @@
 package cc.noharry.agent.appserver.a2ui
 import android.content.Context
 import android.graphics.BitmapFactory
-import cc.noharry.agent.appserver.model.ProviderAdapter
-import cc.noharry.agent.appserver.model.ProviderConfig
-import cc.noharry.agent.appserver.model.webLookup
 import cc.noharry.agent.appserver.protocol.view.SAVED_PICTURE
-import cc.noharry.agent.appserver.runtime.generatedImageBytes
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -72,24 +69,19 @@ suspend fun photoSize(url: String): Pair<Int, Int>? = withContext(Dispatchers.IO
 /** A card picture's size: a saved one's from its file, a public one's from the first bytes of the photo. */
 suspend fun cardPictureSize(context: Context, reference: String): Pair<Int, Int>? = when {
     SAVED_PICTURE.matches(reference) -> withContext(Dispatchers.IO) {
-        val bytes = generatedImageBytes(context, reference) ?: return@withContext null
+        val file = File(context.applicationContext.filesDir, reference).canonicalFile
+        val root = File(context.applicationContext.filesDir, "generated-images").canonicalFile
+        if (file.parentFile?.parentFile != root || !file.isFile) return@withContext null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
         (bounds.outWidth to bounds.outHeight).takeIf { it.first > 0 && it.second > 0 }
     }
     else -> photoSize(reference)
 }
 
-/**
- * A web search for pages through a service's search API ([ProviderAdapter.lookup], each query billed): their
- * addresses, the first [results]. The active profile's key first, since another profile may keep an old one (it
- * answered 401 on the bench). Null without a lookup.
- */
-fun webPageSearch(context: Context, results: Int): (suspend (String) -> List<String>)? {
-    val config = ProviderConfig.load(context.applicationContext)
-    val lookup = config.webLookup(context, config.activeProfile) ?: return null
-    return { query -> lookup.search(query, results).map { it.url } }
-}
+/** Optional web search hook supplied by host when resolving card photos. */
+fun webPageSearch(search: (suspend (String, Int) -> List<String>)?, results: Int): (suspend (String) -> List<String>)? =
+    search?.let { fn -> { query -> fn(query, results) } }
 
 private fun String.attribute(name: String): String? =
     Regex("""(?i)\b$name\s*=\s*["']([^"']*)["']""").find(this)?.groupValues?.get(1)

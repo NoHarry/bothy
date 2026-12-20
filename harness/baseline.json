@@ -1,0 +1,907 @@
+{
+  "version": "1.1",
+  "generated_at": "2026-12-18T04:59:59Z",
+  "project": "bothy",
+  "violations": [
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/a2a/A2aClientPane.kt",
+      "line": 83,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "A2aClientPane",
+      "length": 72,
+      "message": "Function A2aClientPane spans 72 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/a2a/A2aProfilesPane.kt",
+      "line": 135,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "A2aProfileListContent",
+      "length": 66,
+      "message": "Function A2aProfileListContent spans 66 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/a2a/A2aProfilesPane.kt",
+      "line": 289,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "A2aProfileAddForm",
+      "length": 53,
+      "message": "Function A2aProfileAddForm spans 53 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleAdaptiveLayout.kt",
+      "line": 92,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "DestinationBar",
+      "length": 62,
+      "message": "Function DestinationBar spans 62 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleAdaptiveLayout.kt",
+      "line": 156,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "DestinationRail",
+      "length": 60,
+      "message": "Function DestinationRail spans 60 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleScreen.kt",
+      "line": 71,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "ConsoleScreen",
+      "length": 189,
+      "message": "Function ConsoleScreen spans 189 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleScreen.kt",
+      "line": 475,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "CompactLayout",
+      "length": 53,
+      "message": "Function CompactLayout spans 53 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleScreen.kt",
+      "line": 581,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "MediumLayout",
+      "length": 62,
+      "message": "Function MediumLayout spans 62 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConsoleScreen.kt",
+      "line": 656,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "ExpandedLayout",
+      "length": 80,
+      "message": "Function ExpandedLayout spans 80 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationPane.kt",
+      "line": 126,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "RegularConversationPane",
+      "length": 90,
+      "message": "Function RegularConversationPane spans 90 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationRenderItems.kt",
+      "line": 102,
+      "rule": "max_function_lines",
+      "owner": "List<ConversationItem>",
+      "function": "toRenderItems",
+      "length": 88,
+      "message": "Function toRenderItems spans 88 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationTimeline.kt",
+      "line": 114,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "MessageRow",
+      "length": 95,
+      "message": "Function MessageRow spans 95 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ConversationTimeline.kt",
+      "line": 256,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "ToolRow",
+      "length": 79,
+      "message": "Function ToolRow spans 79 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/FilesPane.kt",
+      "line": 50,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "FilesPane",
+      "length": 101,
+      "message": "Function FilesPane spans 101 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/SettingsPane.kt",
+      "line": 288,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "ProviderSettingsContent",
+      "length": 53,
+      "message": "Function ProviderSettingsContent spans 53 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/SettingsPane.kt",
+      "line": 343,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "ProviderListPane",
+      "length": 52,
+      "message": "Function ProviderListPane spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ui/HtmlViewerDialog.kt",
+      "line": 54,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "HtmlViewerDialog",
+      "length": 79,
+      "message": "Function HtmlViewerDialog spans 79 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ui/PopupMenu.kt",
+      "line": 96,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "PopupMenuItem",
+      "length": 62,
+      "message": "Function PopupMenuItem spans 62 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/console/ui/PopupMenu.kt",
+      "line": 186,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "SelectableOptionRow",
+      "length": 70,
+      "message": "Function SelectableOptionRow spans 70 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
+      "line": 203,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "ConnectorsDialog",
+      "length": 53,
+      "message": "Function ConnectorsDialog spans 53 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
+      "line": 259,
+      "rule": "max_function_lines",
+      "owner": "ColumnScope",
+      "function": "ConnectorMarket",
+      "length": 60,
+      "message": "Function ConnectorMarket spans 60 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
+      "line": 472,
+      "rule": "max_function_lines",
+      "owner": "ColumnScope",
+      "function": "ConnectorDetail",
+      "length": 61,
+      "message": "Function ConnectorDetail spans 61 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/ConnectorsDialog.kt",
+      "line": 719,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "AccountPanel",
+      "length": 79,
+      "message": "Function AccountPanel spans 79 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpConnectorDetail.kt",
+      "line": 73,
+      "rule": "max_function_lines",
+      "owner": "ColumnScope",
+      "function": "McpConnectorDetail",
+      "length": 77,
+      "message": "Function McpConnectorDetail spans 77 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpConnectorDetail.kt",
+      "line": 173,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "ConnectedPanel",
+      "length": 54,
+      "message": "Function ConnectedPanel spans 54 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/mcp/McpProvidersPane.kt",
+      "line": 117,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "McpProviderList",
+      "length": 52,
+      "message": "Function McpProviderList spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/session/SessionPane.kt",
+      "line": 63,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "SessionPane",
+      "length": 77,
+      "message": "Function SessionPane spans 77 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/session/SessionPane.kt",
+      "line": 195,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "SessionRow",
+      "length": 70,
+      "message": "Function SessionRow spans 70 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryInspector.kt",
+      "line": 58,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryInspector",
+      "length": 100,
+      "message": "Function TrajectoryInspector spans 100 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
+      "line": 54,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryLedger",
+      "length": 72,
+      "message": "Function TrajectoryLedger spans 72 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
+      "line": 128,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryRunHeader",
+      "length": 63,
+      "message": "Function TrajectoryRunHeader spans 63 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryLedger.kt",
+      "line": 193,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryRecordRow",
+      "length": 71,
+      "message": "Function TrajectoryRecordRow spans 71 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryScreen.kt",
+      "line": 95,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryScreen",
+      "length": 198,
+      "message": "Function TrajectoryScreen spans 198 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryTimeline.kt",
+      "line": 52,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryTimeline",
+      "length": 58,
+      "message": "Function TrajectoryTimeline spans 58 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryTimeline.kt",
+      "line": 112,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TimelineLaneRow",
+      "length": 66,
+      "message": "Function TimelineLaneRow spans 66 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-app/src/main/java/cc/noharry/bothy/app/trajectory/TrajectoryToolbar.kt",
+      "line": 48,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "TrajectoryToolbar",
+      "length": 122,
+      "message": "Function TrajectoryToolbar spans 122 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-playground/src/main/java/cc/noharry/bothy/playground/headunit/HeadUnit.kt",
+      "line": 122,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "SimulatedHeadUnit",
+      "length": 65,
+      "message": "Function SimulatedHeadUnit spans 65 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-playground/src/main/java/cc/noharry/bothy/playground/headunit/HeadUnitLayouts.kt",
+      "line": 117,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "MapHeadUnit",
+      "length": 58,
+      "message": "Function MapHeadUnit spans 58 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-protocol/src/main/kotlin/cc/noharry/bothy/protocol/view/A2aClientHud.kt",
+      "line": 19,
+      "rule": "max_function_lines",
+      "owner": "A2aClientState",
+      "function": "overlayHud",
+      "length": 92,
+      "message": "Function overlayHud spans 92 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-protocol/src/main/kotlin/cc/noharry/bothy/protocol/view/OverlayHud.kt",
+      "line": 82,
+      "rule": "max_function_lines",
+      "owner": "BothyState",
+      "function": "overlayHud",
+      "length": 75,
+      "message": "Function overlayHud spans 75 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/main/java/cc/noharry/bothy/server/voice/VoiceConfig.kt",
+      "line": 148,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "saveVoiceConfig",
+      "length": 52,
+      "message": "Function saveVoiceConfig spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/VoiceDetachmentParityTest.kt",
+      "line": 213,
+      "rule": "max_function_lines",
+      "owner": "VoiceDetachmentParityTest",
+      "function": "runTextTurn",
+      "length": 54,
+      "message": "Function runTextTurn spans 54 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/realtime/RealtimePrivacyTest.kt",
+      "line": 85,
+      "rule": "max_function_lines",
+      "owner": "RealtimePrivacyTest",
+      "function": "realAgentPathExcludesBystanderDoubaoSmallTalkAndRecentAsrFromFlogAndModel",
+      "length": 117,
+      "message": "Function realAgentPathExcludesBystanderDoubaoSmallTalkAndRecentAsrFromFlogAndModel spans 117 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/realtime/RealtimePrivacyTest.kt",
+      "line": 203,
+      "rule": "max_function_lines",
+      "owner": "RealtimePrivacyTest",
+      "function": "explicitAskXiaoboIsRecordedVerbatimAndDropConditionsSurfaceVisibleNotices",
+      "length": 66,
+      "message": "Function explicitAskXiaoboIsRecordedVerbatimAndDropConditionsSurfaceVisibleNotices spans 66 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/tts/TtsFollowUpTest.kt",
+      "line": 45,
+      "rule": "max_function_lines",
+      "owner": "TtsFollowUpTest",
+      "function": "optionListsAreShownButOnlyTheRecommendingQuestionIsSpoken",
+      "length": 54,
+      "message": "Function optionListsAreShownButOnlyTheRecommendingQuestionIsSpoken spans 54 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-server/src/test/java/cc/noharry/bothy/server/voice/tts/TtsFollowUpTest.kt",
+      "line": 100,
+      "rule": "max_function_lines",
+      "owner": "TtsFollowUpTest",
+      "function": "longMultiIntentLeadKeepsEveryWholeSentenceThatFits",
+      "length": 65,
+      "message": "Function longMultiIntentLeadKeepsEveryWholeSentenceThatFits spans 65 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/android/bothy-voice/src/test/kotlin/cc/noharry/bothy/voice/DashScopeAsrEngineTest.kt",
+      "line": 61,
+      "rule": "max_function_lines",
+      "owner": "DashScopeAsrEngineTest",
+      "function": "withServer",
+      "length": 53,
+      "message": "Function withServer spans 53 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-process/src/main/kotlin/cc/noharry/bothy/desktop/process/ProcessTreeKiller.kt",
+      "line": 1,
+      "rule": "max_file_lines",
+      "message": "File length is 1006 lines, above the limit of 1000."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-process/src/main/kotlin/cc/noharry/bothy/desktop/process/ProcessTreeKiller.kt",
+      "line": 378,
+      "rule": "max_function_lines",
+      "owner": "ProcessTreeKiller",
+      "function": "startManaged",
+      "length": 132,
+      "message": "Function startManaged spans 132 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-process/src/main/kotlin/cc/noharry/bothy/desktop/process/ProcessTreeKiller.kt",
+      "line": 749,
+      "rule": "max_function_lines",
+      "owner": "ProcessTreeKiller",
+      "function": "terminate",
+      "length": 82,
+      "message": "Function terminate spans 82 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-process/src/main/kotlin/cc/noharry/bothy/desktop/process/ProcessTreeKiller.kt",
+      "line": 876,
+      "rule": "max_function_lines",
+      "owner": "ProcessTreeKiller",
+      "function": "signalLinuxProcSubtree",
+      "length": 86,
+      "message": "Function signalLinuxProcSubtree spans 86 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-process/src/main/kotlin/cc/noharry/bothy/desktop/process/WindowsJobProcess.kt",
+      "line": 198,
+      "rule": "max_function_lines",
+      "owner": "WindowsJobProcessLauncher",
+      "function": "startAtomic",
+      "length": 134,
+      "message": "Function startAtomic spans 134 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/OpenCodeConfigAndHotReloadTest.kt",
+      "line": 32,
+      "rule": "max_function_lines",
+      "owner": "OpenCodeConfigAndHotReloadTest",
+      "function": "loadsOpenCodeProviderModelOptionsEnvLimitsAndMcp",
+      "length": 55,
+      "message": "Function loadsOpenCodeProviderModelOptionsEnvLimitsAndMcp spans 55 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/OpenCodeConfigAndHotReloadTest.kt",
+      "line": 130,
+      "rule": "max_function_lines",
+      "owner": "OpenCodeConfigAndHotReloadTest",
+      "function": "hotReloadAndConnectPreserveExistingMcpAndEnvPlaceholders",
+      "length": 68,
+      "message": "Function hotReloadAndConnectPreserveExistingMcpAndEnvPlaceholders spans 68 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/W1HostClosureTest.kt",
+      "line": 121,
+      "rule": "max_function_lines",
+      "owner": "W1HostClosureTest",
+      "function": "nestedStorageInsideWorkspaceIsExcludedAndSpecRunnerDefaultLayoutSeparatesRoots",
+      "length": 57,
+      "message": "Function nestedStorageInsideWorkspaceIsExcludedAndSpecRunnerDefaultLayoutSeparatesRoots spans 57 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/W1HostClosureTest.kt",
+      "line": 180,
+      "rule": "max_function_lines",
+      "owner": "W1HostClosureTest",
+      "function": "deleteSessionSdkFirstPreservesCheckpointsOnFailureAndHeadlessDeletePurgesCheckpoints",
+      "length": 52,
+      "message": "Function deleteSessionSdkFirstPreservesCheckpointsOnFailureAndHeadlessDeletePurgesCheckpoints spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/W1HostClosureTest.kt",
+      "line": 234,
+      "rule": "max_function_lines",
+      "owner": "W1HostClosureTest",
+      "function": "reusedSessionIdRefusesStaleOrphanedCheckpointUndoViaFlogStoreLookup",
+      "length": 64,
+      "message": "Function reusedSessionIdRefusesStaleOrphanedCheckpointUndoViaFlogStoreLookup spans 64 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/Wave6ADesktopTest.kt",
+      "line": 133,
+      "rule": "max_function_lines",
+      "owner": "Wave6ADesktopTest",
+      "function": "legacySseMcpRequiresApprovalAsUntrustedAndRequiredBrokenMcpFailsTurn",
+      "length": 78,
+      "message": "Function legacySseMcpRequiresApprovalAsUntrustedAndRequiredBrokenMcpFailsTurn spans 78 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/Wave6ADesktopTest.kt",
+      "line": 321,
+      "rule": "max_function_lines",
+      "owner": "Wave6ADesktopTest",
+      "function": "maxToolCallsPerTurnEnforcedPerCallOverRpc",
+      "length": 59,
+      "message": "Function maxToolCallsPerTurnEnforcedPerCallOverRpc spans 59 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/Wave6ADesktopTest.kt",
+      "line": 382,
+      "rule": "max_function_lines",
+      "owner": "Wave6ADesktopTest",
+      "function": "headlessLegacySseMcpTrustedAutoApproveAllowsToolsCallWhileDefaultFailsClosed",
+      "length": 86,
+      "message": "Function headlessLegacySseMcpTrustedAutoApproveAllowsToolsCallWhileDefaultFailsClosed spans 86 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/Wave6CDesktopTest.kt",
+      "line": 67,
+      "rule": "max_function_lines",
+      "owner": "Wave6CDesktopTest",
+      "function": "nestedGrandchildInheritsDeadlineAndShellRestrictionAfterRootExitsEarly",
+      "length": 75,
+      "message": "Function nestedGrandchildInheritsDeadlineAndShellRestrictionAfterRootExitsEarly spans 75 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-server/src/test/kotlin/cc/noharry/bothy/desktop/server/Wave6CDesktopTest.kt",
+      "line": 144,
+      "rule": "max_function_lines",
+      "owner": "Wave6CDesktopTest",
+      "function": "serializedToolProviderMaintainsPeakConcurrencyOneWithTrustedAutoApproveConfigured",
+      "length": 73,
+      "message": "Function serializedToolProviderMaintainsPeakConcurrencyOneWithTrustedAutoApproveConfigured spans 73 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/fs/DesktopProjectVfsSource.kt",
+      "line": 154,
+      "rule": "max_function_lines",
+      "owner": "DesktopProjectVfsSource",
+      "function": "readWindowWithSingleSnapshot",
+      "length": 62,
+      "message": "Function readWindowWithSingleSnapshot spans 62 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/fs/WorkspacePathGuard.kt",
+      "line": 1,
+      "rule": "max_file_lines",
+      "message": "File length is 1842 lines, above the limit of 1000."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/fs/WorkspacePathGuard.kt",
+      "line": 287,
+      "rule": "max_function_lines",
+      "owner": "WorkspacePathGuard",
+      "function": "parsePosixOrVirtualAbsolutePath",
+      "length": 54,
+      "message": "Function parsePosixOrVirtualAbsolutePath spans 54 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/fs/WorkspacePathGuard.kt",
+      "line": 638,
+      "rule": "max_function_lines",
+      "owner": "WorkspacePathGuard",
+      "function": "readTextOrSnapshot",
+      "length": 58,
+      "message": "Function readTextOrSnapshot spans 58 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/fs/WorkspacePathGuard.kt",
+      "line": 830,
+      "rule": "max_function_lines",
+      "owner": "WorkspacePathGuard",
+      "function": "searchText",
+      "length": 72,
+      "message": "Function searchText spans 72 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/fs/WorkspacePathGuard.kt",
+      "line": 939,
+      "rule": "max_function_lines",
+      "owner": "WorkspacePathGuard",
+      "function": "scanTextStream",
+      "length": 71,
+      "message": "Function scanTextStream spans 71 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/fs/WorkspacePathGuard.kt",
+      "line": 1108,
+      "rule": "max_function_lines",
+      "owner": "WorkspacePathGuard",
+      "function": "create",
+      "length": 51,
+      "message": "Function create spans 51 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/fs/WorkspacePathGuard.kt",
+      "line": 1277,
+      "rule": "max_function_lines",
+      "owner": "WorkspacePathGuard",
+      "function": "movePortable",
+      "length": 86,
+      "message": "Function movePortable spans 86 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/patch/ApplyPatchToolProvider.kt",
+      "line": 180,
+      "rule": "max_function_lines",
+      "owner": "ApplyPatchToolProvider",
+      "function": "runGuardedIo",
+      "length": 62,
+      "message": "Function runGuardedIo spans 62 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/patch/PatchApplier.kt",
+      "line": 126,
+      "rule": "max_function_lines",
+      "owner": "PatchApplier",
+      "function": "buildCommittedMutations",
+      "length": 101,
+      "message": "Function buildCommittedMutations spans 101 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/patch/WorkspaceFileEditor.kt",
+      "line": 44,
+      "rule": "max_function_lines",
+      "owner": "WorkspaceFileEditor",
+      "function": "writeFile",
+      "length": 58,
+      "message": "Function writeFile spans 58 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/process/BoundedOutputBuffer.kt",
+      "line": 69,
+      "rule": "max_function_lines",
+      "owner": "BoundedOutputBuffer",
+      "function": "readFrom",
+      "length": 52,
+      "message": "Function readFrom spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/process/DesktopExecutionSandbox.kt",
+      "line": 32,
+      "rule": "max_function_lines",
+      "owner": "DesktopExecutionSandbox",
+      "function": "prepare",
+      "length": 53,
+      "message": "Function prepare spans 53 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/process/DesktopExecutionSandbox.kt",
+      "line": 97,
+      "rule": "max_function_lines",
+      "owner": "DesktopExecutionSandbox",
+      "function": "probeHostCapabilities",
+      "length": 55,
+      "message": "Function probeHostCapabilities spans 55 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/process/DesktopProcessManager.kt",
+      "line": 333,
+      "rule": "max_function_lines",
+      "owner": "DesktopProcessManager",
+      "function": "reserveAndSpawn",
+      "length": 101,
+      "message": "Function reserveAndSpawn spans 101 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/process/DesktopProcessManager.kt",
+      "line": 435,
+      "rule": "max_function_lines",
+      "owner": "DesktopProcessManager",
+      "function": "prepareProcessLaunch",
+      "length": 52,
+      "message": "Function prepareProcessLaunch spans 52 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/process/DesktopProcessManager.kt",
+      "line": 587,
+      "rule": "max_function_lines",
+      "owner": "DesktopProcessManager",
+      "function": "snapshotAt",
+      "length": 85,
+      "message": "Function snapshotAt spans 85 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/process/DesktopProcessToolProvider.kt",
+      "line": 57,
+      "rule": "max_function_lines",
+      "owner": "DesktopProcessToolProvider",
+      "function": "callTool",
+      "length": 57,
+      "message": "Function callTool spans 57 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/main/kotlin/cc/noharry/bothy/desktop/tools/process/DesktopProcessToolProvider.kt",
+      "line": 275,
+      "rule": "max_function_lines",
+      "owner": "DesktopProcessToolProvider",
+      "function": "encodeSnapshot",
+      "length": 73,
+      "message": "Function encodeSnapshot spans 73 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/Phase3ToolsCheckpointSandboxTest.kt",
+      "line": 1,
+      "rule": "max_file_lines",
+      "message": "File length is 1028 lines, above the limit of 1000."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/Phase3ToolsCheckpointSandboxTest.kt",
+      "line": 40,
+      "rule": "max_function_lines",
+      "owner": "Phase3ToolsCheckpointSandboxTest",
+      "function": "writeFileAndEditFileSupportAtomicEditsRevisionConflictsAndAmbiguityDiagnostics",
+      "length": 63,
+      "message": "Function writeFileAndEditFileSupportAtomicEditsRevisionConflictsAndAmbiguityDiagnostics spans 63 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/Phase3ToolsCheckpointSandboxTest.kt",
+      "line": 105,
+      "rule": "max_function_lines",
+      "owner": "Phase3ToolsCheckpointSandboxTest",
+      "function": "checkpointTracksShellAndToolMutationsAndRefusesConflictingUndo",
+      "length": 65,
+      "message": "Function checkpointTracksShellAndToolMutationsAndRefusesConflictingUndo spans 65 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/Phase3ToolsCheckpointSandboxTest.kt",
+      "line": 220,
+      "rule": "max_function_lines",
+      "owner": "Phase3ToolsCheckpointSandboxTest",
+      "function": "checkpointNeverDeletesUncapturedPreExistingFilesOnBudgetOrCountOverflowAndPurgesOnDelete",
+      "length": 115,
+      "message": "Function checkpointNeverDeletesUncapturedPreExistingFilesOnBudgetOrCountOverflowAndPurgesOnDelete spans 115 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/Phase3ToolsCheckpointSandboxTest.kt",
+      "line": 337,
+      "rule": "max_function_lines",
+      "owner": "Phase3ToolsCheckpointSandboxTest",
+      "function": "round3RevisionCodecSymlinkExclusionsCrossHostProcessAndStrictManifestRegressions",
+      "length": 56,
+      "message": "Function round3RevisionCodecSymlinkExclusionsCrossHostProcessAndStrictManifestRegressions spans 56 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/Phase3ToolsCheckpointSandboxTest.kt",
+      "line": 431,
+      "rule": "max_function_lines",
+      "owner": "Phase3ToolsCheckpointSandboxTest",
+      "function": "round5SqliteVersionAtomicPurgeAndSingleSnapshotPaging",
+      "length": 57,
+      "message": "Function round5SqliteVersionAtomicPurgeAndSingleSnapshotPaging spans 57 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/Phase3ToolsCheckpointSandboxTest.kt",
+      "line": 584,
+      "rule": "max_function_lines",
+      "owner": "Phase3ToolsCheckpointSandboxTest",
+      "function": "round8SubreaperTripleEscapeBoundedCheckpointAndBoundedPatchDiff",
+      "length": 102,
+      "message": "Function round8SubreaperTripleEscapeBoundedCheckpointAndBoundedPatchDiff spans 102 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/Phase3ToolsCheckpointSandboxTest.kt",
+      "line": 709,
+      "rule": "max_function_lines",
+      "owner": "Phase3ToolsCheckpointSandboxTest",
+      "function": "round9IsolatedPythonUncontainedFailClosedCrashRecoveryContentHashBarrierAndMemoryBounds",
+      "length": 247,
+      "message": "Function round9IsolatedPythonUncontainedFailClosedCrashRecoveryContentHashBarrierAndMemoryBounds spans 247 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/W1ClosureRegressionsTest.kt",
+      "line": 309,
+      "rule": "max_function_lines",
+      "owner": "W1ClosureRegressionsTest",
+      "function": "attributionRequiresBaselineContinuityAndRejectsIncompleteBaselineUnconditionally",
+      "length": 68,
+      "message": "Function attributionRequiresBaselineContinuityAndRejectsIncompleteBaselineUnconditionally spans 68 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/patch/ApplyPatchToolProviderTest.kt",
+      "line": 101,
+      "rule": "max_function_lines",
+      "owner": "ApplyPatchToolProviderTest",
+      "function": "supportsUnifiedDiffHeadersWithShiftedLinesAndRejectsAmbiguousUnifiedHunks",
+      "length": 80,
+      "message": "Function supportsUnifiedDiffHeadersWithShiftedLinesAndRejectsAmbiguousUnifiedHunks spans 80 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-desktop-tools/src/test/kotlin/cc/noharry/bothy/desktop/tools/process/DesktopProcessToolProviderTest.kt",
+      "line": 445,
+      "rule": "max_function_lines",
+      "owner": "DesktopProcessToolProviderTest",
+      "function": "synchronousFirstDefaultsStreamingPollAndActiveBackgroundVisibility",
+      "length": 79,
+      "message": "Function synchronousFirstDefaultsStreamingPollAndActiveBackgroundVisibility spans 79 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-tui/src/main/kotlin/cc/noharry/bothy/tui/TuiConsole.kt",
+      "line": 326,
+      "rule": "max_function_lines",
+      "owner": "JLineMordantConsole",
+      "function": "runRawModalSelector",
+      "length": 188,
+      "message": "Function runRawModalSelector spans 188 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-tui/src/main/kotlin/cc/noharry/bothy/tui/TuiConsole.kt",
+      "line": 357,
+      "rule": "max_function_lines",
+      "owner": "JLineMordantConsole.runRawModalSelector",
+      "function": "draw",
+      "length": 82,
+      "message": "Function draw spans 82 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-tui/src/main/kotlin/cc/noharry/bothy/tui/TuiKeyReader.kt",
+      "line": 67,
+      "rule": "max_function_lines",
+      "owner": "TuiKeyReader",
+      "function": "readEscapeSequence",
+      "length": 77,
+      "message": "Function readEscapeSequence spans 77 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-tui/src/test/kotlin/cc/noharry/bothy/tui/BothyTuiTest.kt",
+      "line": 297,
+      "rule": "max_function_lines",
+      "owner": "BothyTuiTest",
+      "function": "runTurnForwardsMaxRoundsAndDeadlineMillisAndCompletesOnTurnFailed",
+      "length": 60,
+      "message": "Function runTurnForwardsMaxRoundsAndDeadlineMillisAndCompletesOnTurnFailed spans 60 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-tui/src/test/kotlin/cc/noharry/bothy/tui/BothyTuiTest.kt",
+      "line": 403,
+      "rule": "max_function_lines",
+      "owner": "BothyTuiTest",
+      "function": "resyncDuringActiveTurnPaginatesToHeadResubscribesAndCompletesMissedTerminal",
+      "length": 67,
+      "message": "Function resyncDuringActiveTurnPaginatesToHeadResubscribesAndCompletesMissedTerminal spans 67 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/bothy-tui/src/test/kotlin/cc/noharry/bothy/tui/TuiConfigCommandsTest.kt",
+      "line": 52,
+      "rule": "max_function_lines",
+      "owner": "TuiConfigCommandsTest",
+      "function": "opensWithoutKeyThenConfiguresViaConnectModelsAndConfigCommands",
+      "length": 61,
+      "message": "Function opensWithoutKeyThenConfiguresViaConnectModelsAndConfigCommands spans 61 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/npm/scripts/launcher.js",
+      "line": 22,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "launch",
+      "length": 69,
+      "message": "Function launch spans 69 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/npm/scripts/update.js",
+      "line": 203,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "resolveUpdateTarget",
+      "length": 79,
+      "message": "Function resolveUpdateTarget spans 79 lines, above the limit of 50."
+    },
+    {
+      "file": "workspace/apps/desktop/npm/scripts/update.js",
+      "line": 283,
+      "rule": "max_function_lines",
+      "owner": "",
+      "function": "runUpdateCli",
+      "length": 78,
+      "message": "Function runUpdateCli spans 78 lines, above the limit of 50."
+    }
+  ]
+}

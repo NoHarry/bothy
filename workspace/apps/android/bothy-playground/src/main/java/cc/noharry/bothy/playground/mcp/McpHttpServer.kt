@@ -22,7 +22,11 @@ import kotlinx.serialization.json.JsonObject
  * listens on loopback only, so only apps on this device reach it, and refuses a browser page from another origin.
  * One short-lived connection per request keeps it small; the clients it serves reconnect as they need.
  */
-class McpHttpServer(private val port: Int, private val endpoints: Map<String, McpEndpoint>) : Closeable {
+class McpHttpServer(
+    private val port: Int,
+    private val endpoints: Map<String, McpEndpoint>,
+    private val bench: BenchControl? = null,
+) : Closeable {
     private var socket: ServerSocket? = null
     private var workers: ExecutorService? = null
 
@@ -77,6 +81,7 @@ class McpHttpServer(private val port: Int, private val endpoints: Map<String, Mc
         val origin = request.header("origin")
         if (origin != null && !isLocalOrigin(origin)) return HttpResponse(403, body = "origin not allowed", type = "text/plain")
         if (request.path == "/" && request.method == "GET") return HttpResponse(200, body = indexText(), type = "text/plain; charset=utf-8")
+        bench?.handle(request)?.let { return it }
         val endpoint = endpoints[request.path] ?: return HttpResponse(404, body = "not found", type = "text/plain")
         return when (request.method) {
             "POST" -> post(endpoint, request.body)

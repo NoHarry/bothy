@@ -1,9 +1,10 @@
 package cc.noharry.bothy.app.phone
 
 import cc.noharry.agent.appserver.protocol.ConfirmationMode
-import cc.noharry.agent.appserver.protocol.ConversationItem
-import cc.noharry.agent.appserver.protocol.ToolCallStatus
-import cc.noharry.agent.appserver.protocol.TranscriptRole
+import cc.noharry.bothy.protocol.ConfirmationStatus
+import cc.noharry.bothy.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ToolCallStatus
+import cc.noharry.bothy.protocol.TranscriptRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,7 +95,7 @@ class PhoneTimelineTest {
         val rows = phoneRows(
             listOf(
                 ConversationItem.TurnHeader(1, "You", "删文件", "删文件"),
-                ConversationItem.ConfirmationItem(2, pendingId = "p", mode = ConfirmationMode.ASK_EVERY_TIME, createdAt = 0L),
+                ConversationItem.ApprovalItem(2, pendingId = "p", domain = "", mode = ConfirmationMode.ASK_EVERY_TIME, status = ConfirmationStatus.PENDING, createdAt = 0L),
             ),
             running = true,
         )

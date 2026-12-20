@@ -1,6 +1,6 @@
 package cc.noharry.bothy.app.phoneassist
 
-import cc.noharry.agent.appserver.protocol.isTurnStart
+import cc.noharry.bothy.protocol.isTurnStart
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,11 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cc.noharry.agent.appserver.protocol.ConfirmationStatus
-import cc.noharry.agent.appserver.protocol.ConversationItem
+import cc.noharry.bothy.protocol.ConfirmationStatus
+import cc.noharry.bothy.protocol.ConversationItem
 import cc.noharry.agent.appserver.protocol.RunOutcome
-import cc.noharry.agent.appserver.protocol.client.ServerState
-import cc.noharry.agent.appserver.protocol.view.shownPage
+import cc.noharry.bothy.protocol.BothyState
+import cc.noharry.bothy.protocol.shownPage
 import cc.noharry.bothy.app.R
 import cc.noharry.bothy.app.a2ui.ConsoleWidgets
 import cc.noharry.bothy.app.a2ui.LocalPhoneA2ui
@@ -69,16 +69,16 @@ import cc.noharry.bothy.protocol.view.pickableReply
 import cc.noharry.bothy.protocol.voice
 
 /** An approval the run waits for, with the call that asked for it when the turn holds it. */
-internal data class WaitingApproval(val item: ConversationItem.ConfirmationItem, val tool: ConversationItem.ToolCallItem?)
+internal data class WaitingApproval(val item: ConversationItem.ApprovalItem, val tool: ConversationItem.ToolCallItem?)
 
 /** The approval the current turn waits for, if any; none once the run is over (an unanswered one stays pending). */
-internal fun ServerState.waitingApproval(): WaitingApproval? {
+internal fun BothyState.waitingApproval(): WaitingApproval? {
     if (!isRunning) return null
     val turn = items.currentTurnItems()
-    val at = turn.indexOfLast { it is ConversationItem.ConfirmationItem && it.status == ConfirmationStatus.PENDING }
+    val at = turn.indexOfLast { it is ConversationItem.ApprovalItem && it.status == ConfirmationStatus.PENDING }
     if (at < 0) return null
     val tool = turn.subList(0, at).lastOrNull { it is ConversationItem.ToolCallItem } as? ConversationItem.ToolCallItem
-    return WaitingApproval(turn[at] as ConversationItem.ConfirmationItem, tool)
+    return WaitingApproval(turn[at] as ConversationItem.ApprovalItem, tool)
 }
 
 /**

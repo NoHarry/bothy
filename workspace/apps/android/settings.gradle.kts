@@ -13,10 +13,17 @@ dependencyResolutionManagement {
         mavenCentral()
         // -PagentRuntimeRepo=<dir>: the runtime's artifacts (cc.noharry) from that local Maven repository only, such as
         // what the runtime's publishToMavenLocal -Dmaven.repo.local=<dir> wrote. Set -PagentRuntimeVersion=<version>
-        // to test a different version.
-        providers.gradleProperty("agentRuntimeRepo").orNull?.takeIf { it.isNotEmpty() }?.let { repo ->
-            exclusiveContent {
-                forRepository { maven { url = file(repo).toURI() } }
+        // to test a different version. When agentRuntimeVersion is a -SNAPSHOT without an explicit repo, resolve
+        // cc.noharry from mavenLocal() (~/.m2/repository).
+        val agentRuntimeRepo = providers.gradleProperty("agentRuntimeRepo").orNull?.takeIf { it.isNotEmpty() }
+        val agentRuntimeVersion = providers.gradleProperty("agentRuntimeVersion").orNull.orEmpty()
+        when {
+            agentRuntimeRepo != null -> exclusiveContent {
+                forRepository { maven { url = file(agentRuntimeRepo).toURI() } }
+                filter { includeGroup("cc.noharry") }
+            }
+            agentRuntimeVersion.endsWith("-SNAPSHOT") -> exclusiveContent {
+                forRepository { mavenLocal() }
                 filter { includeGroup("cc.noharry") }
             }
         }
@@ -25,7 +32,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "bothy"
 
-// Bothy uses the Android Agent Runtime artifacts on Maven Central at agentRuntimeVersion in gradle.properties.
+// Bothy uses the KMP Agent Runtime artifacts on Maven Central at agentRuntimeVersion in gradle.properties.
 // Pass -PagentRuntimeDir=<path> to use a source checkout as a composite build.
 val agentRuntimeDir = providers.gradleProperty("agentRuntimeDir").getOrElse("")
 if (agentRuntimeDir.isNotEmpty() && file(agentRuntimeDir).resolve("settings.gradle.kts").isFile) {
@@ -34,6 +41,12 @@ if (agentRuntimeDir.isNotEmpty() && file(agentRuntimeDir).resolve("settings.grad
 
 include(":bothy-protocol")
 include(":bothy-server")
+include(":bothy-mobile-core")
+include(":bothy-mobile-server")
+include(":bothy-client")
+include(":bothy-ui")
+include(":bothy-ios-framework")
+include(":bothy-mobile-android")
 include(":bothy-app")
 include(":bothy-voice")
 include(":bothy-llm")

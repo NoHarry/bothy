@@ -1,16 +1,28 @@
-public final class cc/noharry/agent/appserver/pages/PageRoutesKt {
-	public static final fun pageRoutes (Landroid/content/Context;)Lcc/noharry/agent/appserver/server/RouteModule;
+public final class cc/noharry/agent/appserver/pages/PageLog {
+	public static final field MAX_FALLBACK_ENTRIES I
 }
 
-public final class cc/noharry/agent/appserver/pages/PagesPlugin : cc/noharry/agent/appserver/server/AppServerPlugin {
-	public fun <init> ()V
-	public fun <init> (Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun apply (Lcc/noharry/agent/appserver/server/PluginContext;)V
-	public fun clearWhileOff (Landroid/app/Application;Lcc/noharry/agent/appserver/server/DataClearing;)Z
-	public fun getId ()Ljava/lang/String;
-	public fun getNeeds ()Ljava/util/Set;
-	public fun getPreserveHostDataOnClear ()Z
-	public fun getRequired ()Z
+public final class cc/noharry/agent/appserver/pages/PageRoutesKt {
+	public static final fun pageExtensionRoutes (Landroid/content/Context;Lcc/noharry/agent/appserver/pages/PageLog;Ljava/util/concurrent/atomic/AtomicBoolean;Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun pageExtensionRoutes$default (Landroid/content/Context;Lcc/noharry/agent/appserver/pages/PageLog;Ljava/util/concurrent/atomic/AtomicBoolean;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
+}
+
+public final class cc/noharry/agent/appserver/pages/PagesPlugin : cc/noharry/agent/appserver/plugin/AppServerPlugin {
+	public static final field Companion Lcc/noharry/agent/appserver/pages/PagesPlugin$Companion;
+	public static final field PLUGIN_ID Ljava/lang/String;
+	public fun <init> (Landroid/content/Context;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Landroid/content/Context;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clearData (Ljava/lang/String;)Z
+	public static synthetic fun clearData$default (Lcc/noharry/agent/appserver/pages/PagesPlugin;Ljava/lang/String;ILjava/lang/Object;)Z
+	public fun getPluginId ()Ljava/lang/String;
+	public fun getTrustedPublisher ()Ljava/lang/String;
+	public fun isSigned ()Z
+	public fun onShutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun register (Lcc/noharry/agent/appserver/plugin/PluginRegistrar;Lcc/noharry/agent/appserver/plugin/PluginRuntimeBridge;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class cc/noharry/agent/appserver/pages/PagesPlugin$Companion {
 }
 

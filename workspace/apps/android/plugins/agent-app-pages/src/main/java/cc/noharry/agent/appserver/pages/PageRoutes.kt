@@ -1,15 +1,35 @@
 package cc.noharry.agent.appserver.pages
 
 import android.content.Context
+import cc.noharry.agent.appserver.protocol.Empty
+import cc.noharry.agent.appserver.protocol.ExperimentalAppServerApi
+import cc.noharry.agent.appserver.protocol.FeatureRequests
+import cc.noharry.agent.appserver.protocol.FlagParams
+import cc.noharry.agent.appserver.protocol.PageReadParams
 import cc.noharry.agent.appserver.protocol.PageReadResult
 import cc.noharry.agent.appserver.protocol.PageRequests
-import cc.noharry.agent.appserver.server.RouteModule
+import cc.noharry.agent.appserver.protocol.jsonrpc.ProtocolJson
+import cc.noharry.agent.appserver.rpc.ExtensionRoute
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The pages the agent drew, read when a front end shows one (`pages/read`), which the plugin answers while it runs. */
-fun pageRoutes(app: Context): RouteModule = pageRoutes(app, null)
-
-internal fun pageRoutes(app: Context, log: PageLog?): RouteModule = RouteModule {
-    on(PageRequests.READ) { params -> withContext(Dispatchers.IO) { PageReadResult(readDrawnPage(app, params.reference) ?: log?.read(params.reference)) } }
-}
+/** Canonical extension routes for drawn pages (`pages/read` and `app/inFront`). */
+@ExperimentalAppServerApi
+fun pageExtensionRoutes(
+    app: Context,
+    log: PageLog? = null,
+    appInFront: AtomicBoolean = AtomicBoolean(true),
+    ownerId: String = PagesPlugin.PLUGIN_ID,
+): List<ExtensionRoute> = listOf(
+    ExtensionRoute(PageRequests.READ.name, ownerId) { raw, _ ->
+        val params = ProtocolJson.decodeFromJsonElement(PageReadParams.serializer(), requireNotNull(raw))
+        val html = withContext(Dispatchers.IO) { readDrawnPage(app, params.reference) ?: log?.readDurable(params.reference) }
+        ProtocolJson.encodeToJsonElement(PageReadResult.serializer(), PageReadResult(html))
+    },
+    ExtensionRoute(FeatureRequests.APP_IN_FRONT.name, ownerId) { raw, _ ->
+        val params = ProtocolJson.decodeFromJsonElement(FlagParams.serializer(), requireNotNull(raw))
+        appInFront.set(params.on)
+        ProtocolJson.encodeToJsonElement(Empty.serializer(), Empty)
+    },
+)

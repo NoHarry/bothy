@@ -7,7 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import cc.noharry.agent.appserver.protocol.Preferences
 import cc.noharry.agent.appserver.protocol.SessionPolicy
-import cc.noharry.agent.appserver.protocol.client.ServerState
+import cc.noharry.bothy.protocol.BothyState
 import cc.noharry.bothy.app.console.ConsoleTheme
 import cc.noharry.bothy.app.frontend.LocalServer
 import cc.noharry.bothy.app.frontend.ServerAccess
@@ -33,7 +33,7 @@ class SessionPolicyUiTest {
         val saved = mutableListOf<SessionPolicy>()
         val actions = RecordedActions().actions.copy(setSessionPolicy = { saved += it })
         val policy = SessionPolicy()
-        val state = ServerState(connected = true, preferences = Preferences(sessionPolicy = policy))
+        val state = BothyState(connected = true, preferences = Preferences(sessionPolicy = policy))
         compose.setContent {
             ConsoleTheme {
                 CompositionLocalProvider(LocalServer provides ServerAccess(state, FakeModelServer(emptyList()))) {

@@ -1,7 +1,7 @@
 # Bothy
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Android Agent Runtime](https://img.shields.io/maven-central/v/cc.noharry/agent-runtime?label=runtime)](https://github.com/NoHarry/android-agent-runtime)
+[![KMP Agent Runtime](https://img.shields.io/maven-central/v/cc.noharry/agent-runtime?label=runtime)](https://github.com/NoHarry/kmp-agent-runtime)
 [![Platform](https://img.shields.io/badge/platform-Android%20tablet%20%26%20phone-3DDC84?logo=android&logoColor=white)](#requirements)
 
 <p align="center"><img src="docs/images/bothy-hero.jpg" alt="Bothy by a mountain bothy at dusk" width="880"></p>
@@ -9,7 +9,7 @@
 **English** | [中文](README.zh-CN.md)
 
 **Bothy turns an Android tablet into a personal assistant you talk to, and, with Bothy Playground, into a car's head
-unit.** It is the demo of [Android Agent Runtime](https://github.com/NoHarry/android-agent-runtime), an embeddable agent
+unit.** It is the demo of [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime), an embeddable agent
 runtime for Android: everything Bothy, the assistant, does goes through the runtime's public API.
 
 ▶ **[Watch the 12-minute demo on Bilibili](https://www.bilibili.com/video/BV1g1nf6uEE8)** (in Chinese, with chapters)
@@ -52,8 +52,8 @@ Mandarin Chinese, and the demos below were recorded in Chinese; what is said to 
 translation.
 
 1. **Install**: download the latest `bothy-*.apk` (Bothy) and `bothy-playground-*.apk` (the virtual head unit,
-   optional) from [Releases](https://github.com/NoHarry/bothy/releases) onto an Android tablet or phone (Android 7.0 or
-   later, arm64).
+   optional) from [Releases](https://github.com/NoHarry/bothy/releases) onto an Android tablet or phone (Android 8.0 /
+   API 26 or later, arm64).
 2. **Add a DeepSeek key**: open Bothy; its first screen walks you through setup. Create an API key on the
    [DeepSeek platform](https://platform.deepseek.com/api_keys), paste it and tap **Save and check**.
 3. **(Recommended) Add a Doubao speech key**: in the [Volcano Engine Doubao speech
@@ -100,6 +100,7 @@ A build of your own can also carry the key as `AMAP_ANDROID_KEY` in `local.prope
 | `bothy-app` | The demo app's screens (tablet first): debug console, phone screens, settings, floating assistant card |
 | `bothy-server` | Bothy's server under those screens: the runtime's app server with Bothy's voice, on-device model, checks and Playground |
 | `bothy-protocol` | What the screens and the server say to each other: the app server's protocol plus Bothy's own methods and sections |
+| `bothy-mobile-android`, `bothy-ui`, `bothy-client`, `bothy-mobile-server`, `workspace/apps/ios/` | Standalone **Bothy Mobile** (Compose Multiplatform Android `cc.noharry.bothy.mobile` & iOS `BothyKmp` via `BothyMobileUi.xcframework`) over the same app server with models, Android Use, device tools, cards, pages, and memory — zero car/voice/local-LLM deps |
 | `bothy-playground` | A second demo app: a fictional car cabin and home behind a local MCP server, for Bothy to drive ([below](#bothy-playground)) |
 
 The server depends on the runtime's artifacts (`cc.noharry:agent-*`), its app server among them: the generic server
@@ -201,6 +202,8 @@ passenger seat heating already off, sets the ambient light warm and checks the d
 
 - **Bring your own model**: any OpenAI- or Anthropic-compatible endpoint, configured in the app; streaming, thinking,
   server-side web search and prompt caching where the provider offers them.
+  Tap the model below the message box to choose from all ready providers. In a provider's settings, fetch models,
+  search by ID and check the ones to show. Apply the selection and save. You can also add or remove individual IDs.
 - **A model on the device**: the built-in **On-device model** service runs a small model with llama.cpp on the
   Snapdragon NPU, falling back to the CPU, so nothing leaves the device. None ships with the app; Settings downloads the
   ones you pick: Google's Gemma 4 E4B (QAT Q4_0, 5.2 GB), Alibaba's Qwen3 4B Instruct 2507 (Q4_0, 2.4 GB) or ModelBest's MiniCPM5 2B
@@ -271,10 +274,9 @@ works only when both apps are signed with the same key (see [Running the demo](#
 
 To send tasks to Bothy's local A2A server (`http://127.0.0.1:8766/a2a`), open **Settings → Connections → A2A** in the console, or **Settings → Connectors and A2A → A2A** on the phone. Show and copy the incoming access token, then send it as the `Authorization: Bearer <token>` request header. Requests without the token return 401.
 
-Bothy uses Android Agent Runtime 0.6.0 from Maven Central (`agentRuntimeVersion` in `gradle.properties`). To build with
-an SDK source checkout, pass `-PagentRuntimeDir=<sdk-checkout>` to Gradle.
+Bothy resolves `cc.noharry:agent-*` at `agentRuntimeVersion` in `workspace/apps/android/gradle.properties` (`1.0.0-SNAPSHOT` via `mavenLocal()`). Pass `-PagentRuntimeDir=<sdk-checkout>` (or `-PagentRuntimeRepo=<dir>`) to test against a local KMP Agent Runtime checkout.
 
-Bothy stores conversations in `no_backup/app-server/log.db`. Upgrading from a version before 0.6 clears old conversations,
+Bothy stores conversations in the Format 4 CAS session log (`no_backup/app-server/log.db` + `blobs/`). Upgrading from a version before 0.6 clears old conversations,
 plans, A2A delegations, usage and diagnostic files and preserves settings and `files/user-memory/`. Doubao-only small talk
 stays out of `log.db` unless `ask_xiaobo` runs. The small-talk companion is removed. See the
 [migration guide](docs/design/log-as-source-migration.md).
@@ -282,7 +284,7 @@ stays out of `log.db` unless `ask_xiaobo` runs. The small-talk companion is remo
 ```bash
 git clone https://github.com/NoHarry/bothy.git
 cd bothy/workspace/apps/android
-./gradlew :bothy-app:assembleDebug
+./gradlew :bothy-app:assembleDebug -PagentRuntimeDir=/path/to/kmp-agent-runtime
 ./gradlew :bothy-playground:assembleDebug   # optional: the car and home to drive
 ```
 
@@ -314,18 +316,19 @@ The on-device voice models are committed (with the sherpa-onnx native libraries 
 voice works out of the box on arm64 devices; `tools/voice/fetch_voice_assets.py` re-downloads and verifies them.
 The on-device chat model's llama.cpp libraries are committed in `bothy-llm`; the model itself is downloaded on request.
 
-The trajectory uses the runtime's canonical v3 session log. To check the public log API on a connected device, run
+The trajectory uses the runtime's Format 4 CAS session log (`log.db` + `blobs/`, `user_version = 2`). To check the public log API on a connected device, run
 `./gradlew :bothy-app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=cc.noharry.bothy.app.trajectory.TrajectoryColdReadDeviceTest`
 from `workspace/apps/android`. This test covers public cold-read restoration. The SDK's storage and app-server
 device suites are separate; their results must name the suite and device actually used.
 `python scripts/validate.py` includes release assembly, Android lint and instrumented-test compilation;
 it does not run connected-device tests.
+The quality check limits functions to 50 lines. Existing longer functions in `harness/baseline.json`
+can move within the same file and owner, but any increase in their recorded length fails validation.
 
 ## Requirements
 
-- Demo app: `minSdk 24`, `compileSdk 37` (core library desugaring with `desugar_jdk_libs_nio`, since the runtime uses
-  `java.nio.file`)
-- JDK 17, Gradle 9.6, Android Gradle Plugin 9.4, Kotlin 2.4
+- Demo app & Bothy Mobile: `minSdk 26` (Android 8.0+, native `java.nio.file` and `java.time`, no core library desugaring), `compileSdk 37.1`
+- JDK 17, Gradle 9.6.1, Android Gradle Plugin 9.4.1, Kotlin 2.4.21, Compose Multiplatform 1.13.0 (plus Xcode on macOS for `workspace/apps/ios/`)
 - Tablets first; phones work too, the way they are held. Upright (smallest width under 600 dp), Bothy shows one page at
   a time: the conversation under a bar with the session and the model, a one-line composer whose mic is held to talk (in
   end-to-end mode it is still tapped on and off), and a side drawer for chats, plans, A2A, the head unit and settings; a
