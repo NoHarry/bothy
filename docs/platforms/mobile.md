@@ -50,7 +50,7 @@ cd workspace/apps/android
 ./gradlew :bothy-mobile-android:installDebug
 ```
 
-Prebuilt signed APKs (`bothy-mobile-*.apk`) are also published under [GitHub Releases](https://github.com/NoHarry/bothy/releases).
+Prebuilt signed APKs (`bothy-mobile-<version>.apk`, built alongside `bothy-<version>.apk` and `bothy-playground-<version>.apk` by `.github/workflows/release.yml`) are published under [GitHub Releases](https://github.com/NoHarry/bothy/releases).
 
 ### iOS (macOS + Xcode)
 

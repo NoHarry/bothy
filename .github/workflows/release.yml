@@ -59,7 +59,7 @@ jobs:
           } > local.properties
       - name: Build
         run: >
-          ./gradlew :bothy-app:assembleRelease :bothy-playground:assembleRelease --stacktrace
+          ./gradlew :bothy-app:assembleRelease :bothy-mobile-android:assembleRelease :bothy-playground:assembleRelease --stacktrace
           -PbothyVersion="${GITHUB_REF_NAME#v}" -PagentRuntimeDir= -PbothyEmbedLocalKeys=none
       - name: Release
         env:
@@ -68,6 +68,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mkdir -p "$RUNNER_TEMP/out"
           cp bothy-app/build/outputs/apk/release/bothy-app-release.apk "$RUNNER_TEMP/out/bothy-$version.apk"
+          cp bothy-mobile-android/build/outputs/apk/release/bothy-mobile-android-release.apk "$RUNNER_TEMP/out/bothy-mobile-$version.apk"
           cp bothy-playground/build/outputs/apk/release/bothy-playground-release.apk "$RUNNER_TEMP/out/bothy-playground-$version.apk"
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/out/*.apk --title "Bothy $version" --generate-notes
       - name: Forget the signing key
