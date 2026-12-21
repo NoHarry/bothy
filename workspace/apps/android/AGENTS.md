@@ -69,3 +69,4 @@ node --test tools/agent-relay/relay.test.cjs && node --test tools/bothy-protocol
 ## Pitfalls
 
 - Robolectric whole-server tests run on the main thread and must pump the main looper with `idleFor`. `BothyServer` / `AndroidAppServerHost` hold process-scoped state; call `BothyServer.resetForTests()` before and after each test and keep shared-server scenarios isolated.
+- `AndroidUseAccessibilityService` and Android 11+ `<queries>` (`ACTION_MAIN`/`CATEGORY_LAUNCHER` + `STILL_IMAGE_CAMERA`) are opt-in in `agent-kit` and MUST stay declared in `bothy-server/src/main/AndroidManifest.xml` and `bothy-mobile-server/src/main/AndroidManifest.xml` (where `cc.noharry:agent-kit` is directly depended upon; declaring them in `:bothy-app` or `:bothy-mobile-android` trips Android Lint `MissingClass`). `bothy-bench` device clients connect via Protocol v3 `initialize` (`clientName`/`clientVersion` + `capabilities` list).

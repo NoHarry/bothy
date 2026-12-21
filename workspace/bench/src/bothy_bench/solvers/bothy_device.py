@@ -105,8 +105,9 @@ class BothyProtocolClient:
             self.initialize_result = await self.request(
                 "initialize",
                 {
-                    "clientInfo": {"name": "bothy-bench", "version": "0.1.0"},
-                    "capabilities": {"approvals": approvals},
+                    "clientName": "bothy-bench",
+                    "clientVersion": "0.1.0",
+                    "capabilities": ["approvals"] if approvals else [],
                 },
             )
             if self._mcp_generation == 0:
