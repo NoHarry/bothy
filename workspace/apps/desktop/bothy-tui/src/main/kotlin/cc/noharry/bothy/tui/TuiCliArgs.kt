@@ -92,9 +92,9 @@ object TuiCliArgs {
           --api-key-env <ENV>       Environment variable name holding the API key
           --approval <mode>         ask (default) | approve_all | deny_all
           --sandbox <mode>          auto (default) | strict | off
-          --max-rounds <n>          Max model rounds per turn (default: 40)
-          --max-tools <n>           Max tool calls per turn (default: 80; alias: --max-tool-calls)
-          --max-wall-ms <ms>        Max turn wall-clock budget in ms (default: 600000)
+          --max-rounds <n>          Max model rounds per turn (default: unbounded)
+          --max-tools <n>           Max tool calls per turn (default: unbounded; alias: --max-tool-calls)
+          --max-wall-ms <ms>        Max turn wall-clock budget in ms (default: unbounded)
           --context-window <tokens> Explicit model context window
           --session <id>            Resume an existing session ID
           --export-metrics <file>   Write canonical metrics-export.v1.json via session/exportMetrics (exec mode)

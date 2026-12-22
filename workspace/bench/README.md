@@ -67,3 +67,25 @@ uv run bothy-bench ui --serial <device-serial> --port 8795 --device-reverse
 uv run bothy-bench compare logs/<baseline>.eval logs/<candidate>.eval --markdown-output report.md
 uv run inspect view   # interactive trajectory explorer
 ```
+
+## Harbor Integration (Terminal-Bench & LHTB 2.0)
+
+`bothy_bench.harbor:BothyHarborAgent` implements Harbor's `BaseInstalledAgent` so Bothy runs headlessly (`DesktopSpecRunner`) inside any Linux x64 task container with zero Node.js or system Java requirement (bundles `@noharry/bothy` JARs + `@noharry/bothy-jre-linux-x64`) and exports both `metrics-export.v1.json` and ATIF 2.0 `trajectory.json`.
+
+```bash
+# Smoke-test 2 tasks on Terminal-Bench or LHTB 2.0 (requires Docker or cloud env such as --env modal/daytona)
+PYTHONPATH=src harbor run \
+  --dataset silrlab/long-horizon-terminal-bench@latest \
+  --agent bothy_bench.harbor:BothyHarborAgent \
+  --model openai/<model-id> \
+  --base-url https://api.noharry.cc/v1 \
+  --ak api=openai-responses \
+  --n-tasks 2 --n-concurrent 2
+```
+
+## SWE-bench-Live Runner (`Lite` / `MultiLang`)
+
+`bothy_bench.swebench_live` runs Bothy headlessly inside official `SWE-bench-Live` Docker images with strict SWE-bench protocol compliance (`problem_statement`-only prompt, pre-rollout `.git` future-history sanitizer, `enableWebTools: false`, unbounded single Pass@1 rollout, resumable `preds.json`, full auditable `trajectory.txt` with tool call arguments, MiniMax-style efficiency metrics, and unmodified official `evaluation.evaluation` grading).
+
+See [HANDOFF_SWEBENCH_LIVE.md](HANDOFF_SWEBENCH_LIVE.md) for full Linux server setup, checkpoint resume, and `SWE-bench-Live/submission` PR packaging instructions.
+

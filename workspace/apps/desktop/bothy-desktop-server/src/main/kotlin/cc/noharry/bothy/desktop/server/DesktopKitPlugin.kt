@@ -55,7 +55,7 @@ internal class DesktopKitPlugin(
     private val contextWindowSupplier: () -> Long? = { budget.contextWindowTokens },
     private val planModeSupplier: () -> Boolean = { false },
     private val onSwarmActivityStarted: suspend (TreeId) -> Unit = {},
-    private val webToolProvider: DesktopWebToolProvider = DesktopWebToolProvider.create(),
+    private val webToolProvider: DesktopWebToolProvider? = DesktopWebToolProvider.create(),
     private val userHome: Path = DesktopConfigLoader.userHome(),
     private val agentsManager: DesktopAgentsManager? = null,
 ) : AppServerPlugin {
@@ -79,7 +79,7 @@ internal class DesktopKitPlugin(
         boardService = createBoardService(runtimeBridge)
         registerDelegationTools(registrar, runtimeBridge)
         registrar.addToolProvider(todoToolProvider)
-        registrar.addToolProvider(webToolProvider)
+        webToolProvider?.let(registrar::addToolProvider)
         registrar.addToolProvider(DesktopSkillToolProvider(skillManager))
         registrar.addToolProvider(DesktopAskUserToolProvider(runtimeBridge::askQuestion))
         registrar.addExtensionRoute(buildStatusRoute())

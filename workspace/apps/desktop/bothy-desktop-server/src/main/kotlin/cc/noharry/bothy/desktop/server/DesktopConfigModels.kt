@@ -47,6 +47,7 @@ data class DesktopHostConfig(
     val budget: DesktopBudgetConfig = DesktopBudgetConfig(), val approvalMode: ApprovalMode = ApprovalMode.ASK,
     val sandboxMode: ProtocolSandboxMode = ProtocolSandboxMode.AUTO, val systemPrompt: String? = null,
     val runContext: String? = null, val enableShellTools: Boolean = true, val enablePatchTool: Boolean = true,
+    val enableWebTools: Boolean = true,
     val mcpHttpServers: List<DesktopMcpHttpConfig> = emptyList(), val mcpStdioServers: List<DesktopMcpStdioConfig> = emptyList(),
     val allowedParentEnvKeys: Set<String> = emptySet(), val headless: Boolean = false,
     val configFile: Path? = null, val providers: Map<String, ConfiguredProviderSpec> = emptyMap(),

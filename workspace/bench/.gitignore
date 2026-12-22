@@ -1,4 +1,6 @@
 .venv/
+.venv-harbor/
+jobs/
 __pycache__/
 *.pyc
 .pytest_cache/

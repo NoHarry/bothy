@@ -181,8 +181,8 @@ class DesktopProfileHost private constructor(
             onTreeDeletedRef.set { treeId -> clearSessionTreeCaches(treeId, checkpointExt, kitRef.get(), primaryRef.get(), worktreeRef.get()) }
             try {
                 val cfgFile = config.configFile ?: DesktopConfigLoader.defaultConfigPath(envLookup)
-                val webProvider = DesktopWebToolProvider.create(envLookup = envLookup, httpTransport = modelHttpTransport)
-                val agents = DesktopAgentsLoader.resolve(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools, nativeWebFetchEnabled = true, webSearchEnabled = webProvider.webSearchEnabled)
+                val webProvider = if (config.enableWebTools) DesktopWebToolProvider.create(envLookup = envLookup, httpTransport = modelHttpTransport) else null
+                val agents = DesktopAgentsLoader.resolve(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools, nativeWebFetchEnabled = config.enableWebTools, webSearchEnabled = webProvider?.webSearchEnabled == true)
                 val agentsMgr = DesktopAgentsManager(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools)
                 val primaryResources = createPrimaryResources(config, canonicalWs, protectedRoots, agents, checkpointExt, canonicalHome, sandbox).also(primaryRef::set)
                 val worktreeMgr = DesktopWorktreeManager(wrappedStore, primaryResources, canonicalHome, canonicalStorage, protectedRoots, agents.vfsFallbackAgentsMd, config, sandbox).also(worktreeRef::set)
@@ -223,7 +223,7 @@ class DesktopProfileHost private constructor(
             pathGuard: WorkspacePathGuard, config: DesktopHostConfig, profileId: String,
             mcpIds: List<String>, secrets: Set<String>, swarmProviderRef: AtomicReference<ToolProvider?>,
             worktreeMgr: DesktopWorktreeManager, serverRef: AtomicReference<AppServer?>,
-            planModeSupplier: () -> Boolean, webProvider: DesktopWebToolProvider, agentsManager: DesktopAgentsManager,
+            planModeSupplier: () -> Boolean, webProvider: DesktopWebToolProvider?, agentsManager: DesktopAgentsManager,
         ): DesktopKitPlugin {
             val ceiling = AgentHostProfileCeiling(config.enablePatchTool, config.enableShellTools, allowSpawn = true, maxSpawnDepth = 2)
             return DesktopKitPlugin(

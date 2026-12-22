@@ -84,9 +84,9 @@ object DesktopSpecRunner {
             mockScript = parseMockScript(obj["mockScript"]),
         )
         val budget = DesktopBudgetConfig(
-            maxModelRounds = obj.optInt("maxModelRounds") ?: 40,
-            maxToolCallsPerTurn = obj.optInt("maxToolCallsPerTurn") ?: 80,
-            maxWallClockMillis = obj.optLong("maxWallClockMillis") ?: 600_000L,
+            maxModelRounds = obj.optInt("maxModelRounds"),
+            maxToolCallsPerTurn = obj.optInt("maxToolCallsPerTurn"),
+            maxWallClockMillis = obj.optLong("maxWallClockMillis"),
             contextWindowTokens = DesktopPolicyParsers.inferContextWindowTokens(protocol, modelId, obj.optLong("contextWindowTokens")),
             compactionThresholdRatio = obj["compactionThresholdRatio"]?.jsonPrimitive?.doubleOrNull ?: 0.8,
         )
@@ -97,6 +97,7 @@ object DesktopSpecRunner {
             systemPrompt = obj.optStr("systemPrompt"), runContext = obj.optStr("runContext"),
             enableShellTools = obj.optStrictBool("enableShellTools") ?: false,
             enablePatchTool = obj.optStrictBool("enablePatchTool") ?: false,
+            enableWebTools = obj.optStrictBool("enableWebTools") ?: false,
             mcpHttpServers = parseHttpMcp(obj["mcpServers"]), mcpStdioServers = parseStdioMcp(obj["mcpStdioServers"]),
             allowedParentEnvKeys = parseStringSet(obj["allowedParentEnvKeys"]), headless = true,
             strictVerification = obj.optStrictBool("strictVerification"),
@@ -173,6 +174,7 @@ object DesktopSpecRunner {
                             toolCount++
                             trace += buildJsonObject {
                                 put("kind", "tool_completed"); put("tool", item.item.tool.orEmpty()); put("status", item.item.status)
+                                item.item.argumentsJson?.let { put("argumentsJson", it.take(8_192)) }
                                 item.item.output?.let { put("output", it.take(8_192)) }
                             }
                         }
