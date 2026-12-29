@@ -100,6 +100,7 @@ object DesktopConfigLoader {
             ),
             compactionThresholdRatio = fileObj["compactionThresholdRatio"]?.jsonPrimitive?.doubleOrNull ?: 0.8,
             explicitContextWindowTokens = explicitContextWindow,
+            codingSoftBudgetTokens = fileObj.optLong("codingSoftBudgetTokens"),
         )
         val strictVerification = DesktopPolicyParsers.parseOptionalBooleanFlag(
             envLookup("BOTHY_STRICT_VERIFICATION"), "BOTHY_STRICT_VERIFICATION",
@@ -114,6 +115,9 @@ object DesktopConfigLoader {
             systemPrompt = fileObj.optStr("systemPrompt"), runContext = fileObj.optStr("runContext"),
             enableShellTools = overrides.enableShellTools ?: fileObj.optStrictBool("shellEnabled") ?: fileObj.optStrictBool("enableShellTools") ?: true,
             enablePatchTool = overrides.enablePatchTool ?: fileObj.optStrictBool("fileEditEnabled") ?: fileObj.optStrictBool("enablePatchTool") ?: true,
+            enableAskUserTool = fileObj.optStrictBool("enableAskUserTool") ?: !overrides.headless,
+            enableSwarmTools = fileObj.optStrictBool("enableSwarmTools") ?: !overrides.headless,
+            enableSubagentTools = fileObj.optStrictBool("enableSubagentTools") ?: true,
             mcpHttpServers = mcpHttp, mcpStdioServers = mcpStdio,
             allowedParentEnvKeys = parseStringSet(fileObj["allowedParentEnvKeys"]),
             headless = false, configFile = configFile, providers = providers,

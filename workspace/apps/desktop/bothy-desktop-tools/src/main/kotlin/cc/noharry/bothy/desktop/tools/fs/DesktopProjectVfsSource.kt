@@ -248,6 +248,8 @@ class DesktopProjectVfsSource(
                         VfsSearchMatch(it.relativePath, it.line, it.preview, it.contextBefore, it.contextAfter)
                     },
                     scannedBytes = res.scannedBytes,
+                    truncated = res.truncated,
+                    truncationReason = res.truncationReason,
                 )
                 GuardedSearchResult.NotFound -> VfsSearchResult.NotFound
                 GuardedSearchResult.BudgetExceeded -> VfsSearchResult.BudgetExceeded

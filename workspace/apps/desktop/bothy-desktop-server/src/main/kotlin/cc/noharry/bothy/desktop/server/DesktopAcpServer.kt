@@ -127,7 +127,8 @@ class DesktopAcpServer private constructor(
                     maxToolCalls = config.budget.maxToolCallsPerTurn ?: Int.MAX_VALUE,
                     wallClockTimeoutMillis = config.budget.maxWallClockMillis,
                     contextContributors = listOf(MemoryContextContributor(memoryStore)),
-                    compactionStrategy = TieredCompactionStrategy(),
+                    compactionStrategy = TieredCompactionStrategy().withModelClient(modelClient),
+                    maxHistoryChars = DesktopProfileHost.computeMaxHistoryChars(config.budget),
                     holderHint = "bothy-desktop-acp",
                 ),
             )

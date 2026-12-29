@@ -101,6 +101,7 @@ class ApplyPatchToolProvider(
             ToolCallResult(
                 success = true,
                 resultJson = encodeSuccess(outcome, extra),
+                modelContent = formatPatchModelContent(outcome, extra),
                 retryable = false,
                 commitStatus = RuntimeCommitStatus.COMMITTED,
                 outcomeKind = ToolOutcomeKind.COMPLETED,
@@ -137,6 +138,7 @@ class ApplyPatchToolProvider(
             ToolCallResult(
                 success = true,
                 resultJson = encodeFileEditSuccess(outcome, extra),
+                modelContent = formatFileEditModelContent(outcome, extra),
                 retryable = false,
                 commitStatus = RuntimeCommitStatus.COMMITTED,
                 outcomeKind = ToolOutcomeKind.COMPLETED,
@@ -176,6 +178,7 @@ class ApplyPatchToolProvider(
             ToolCallResult(
                 success = true,
                 resultJson = encodeFileEditSuccess(outcome, extra),
+                modelContent = formatFileEditModelContent(outcome, extra),
                 retryable = false,
                 commitStatus = RuntimeCommitStatus.COMMITTED,
                 outcomeKind = ToolOutcomeKind.COMPLETED,
@@ -270,6 +273,44 @@ class ApplyPatchToolProvider(
             put(SubdirectoryInstructionsLoader.RESULT_FIELD, SubdirectoryInstructionsLoader.encodeJsonArray(dirInstructions))
         }
     }.toString()
+
+    private fun formatFileEditModelContent(
+        outcome: FileEditOutcome,
+        dirInstructions: List<SubdirectoryInstruction>,
+    ): String = buildString {
+        append("OK ").append(outcome.action).append(' ').append(outcome.path)
+        append(" (bytes=").append(outcome.bytes)
+        append(", lines=").append(outcome.lines)
+        append(", +").append(outcome.addedLines).append("/-").append(outcome.removedLines)
+        if (outcome.replacements > 0) append(", replacements=").append(outcome.replacements)
+        append(", rev=").append(outcome.revision).append(')')
+        appendDirInstructions(dirInstructions)
+    }
+
+    private fun formatPatchModelContent(
+        outcome: PatchApplyOutcome,
+        dirInstructions: List<SubdirectoryInstruction>,
+    ): String = buildString {
+        append("OK apply_patch: ")
+        append(
+            outcome.changes.joinToString(", ") { c ->
+                val moved = c.movedFrom?.let { " from $it" }.orEmpty()
+                "${c.path} (${c.action}$moved +${c.addedLines}/-${c.removedLines})"
+            },
+        )
+        if (outcome.warnings.isNotEmpty()) {
+            append("\nwarnings: ").append(outcome.warnings.joinToString("; "))
+        }
+        appendDirInstructions(dirInstructions)
+    }
+
+    private fun StringBuilder.appendDirInstructions(dirInstructions: List<SubdirectoryInstruction>) {
+        if (dirInstructions.isEmpty()) return
+        for (inst in dirInstructions) {
+            append("\n[directory instructions: ").append(inst.path).append("]\n")
+            append(inst.content)
+        }
+    }
 
     private fun encodeSuccess(
         outcome: PatchApplyOutcome,
@@ -399,6 +440,7 @@ class ApplyPatchToolProvider(
                 idempotentHint = false,
                 openWorldHint = false,
             ),
+            parameterAliases = mapOf("input" to "patch"),
         )
 
         private val WRITE_FILE_DESCRIPTOR = ToolDescriptor(

@@ -222,4 +222,22 @@ class ApplyPatchToolProviderTest {
         assertTrue(obj["message"]!!.jsonPrimitive.content.isNotBlank())
         assertNull("Must not include 'error' key so SDK structuredFailure preserves JSON", obj["error"])
     }
+
+    @Test
+    fun compactModelContentOmitsFullDiffEchoWhilePreservingResultJsonDiff() = kotlinx.coroutines.runBlocking {
+        val root = temp.newFolder("ws-compact-patch").toPath()
+        val provider = ApplyPatchToolProvider(root)
+        val bigPayload = (1..40).joinToString("\n") { "line-$it-UNIQUE_PAYLOAD_MARKER_999" } + "\n"
+        val res = provider.callTool(
+            "write_file",
+            """{"path":"big.txt","content":${Json.encodeToString(bigPayload)}}""",
+            ctx,
+        )
+        assertTrue(res.success)
+        assertTrue("Host resultJson must preserve diff preview", res.resultJson.contains("UNIQUE_PAYLOAD_MARKER_999"))
+        val compact = res.modelContent.orEmpty()
+        assertTrue("Compact modelContent must confirm path & revision: $compact", compact.startsWith("OK ") && "big.txt" in compact && "rev=" in compact)
+        assertFalse("Compact modelContent must not echo written file body", compact.contains("UNIQUE_PAYLOAD_MARKER_999"))
+        assertTrue("Compact modelContent must stay short (was ${compact.length})", compact.length < 200)
+    }
 }

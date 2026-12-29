@@ -5,6 +5,7 @@ import cc.noharry.agent.appserver.plugin.HostTurnLifecycleHook
 import cc.noharry.agent.appserver.plugin.PluginRegistrar
 import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
 import cc.noharry.agent.appserver.rpc.ExtensionRoute
+import cc.noharry.agent.kit.workspace.VirtualWorkspaceToolProvider
 import cc.noharry.agent.session.CompactionStrategy
 import cc.noharry.agent.session.CompletionHook
 import cc.noharry.agent.session.ContextContributionRequest
@@ -273,7 +274,12 @@ class MobileFrontierTest {
             },
         )
         assertEquals(
-            setOf(MobileAskUserToolProvider.PROVIDER_ID, MobileTodoToolProvider.PROVIDER_ID, MobileWebToolProvider.PROVIDER_ID),
+            setOf(
+                MobileAskUserToolProvider.PROVIDER_ID,
+                MobileTodoToolProvider.PROVIDER_ID,
+                MobileWebToolProvider.PROVIDER_ID,
+                VirtualWorkspaceToolProvider.PROVIDER_ID,
+            ),
             providers.map { it.providerId }.toSet(),
         )
         assertEquals(2, contributors.size)

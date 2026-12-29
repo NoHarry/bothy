@@ -116,4 +116,38 @@ class DesktopWorkspaceToolProviderTest {
         assertFalse(bare.containsKey("context_before"))
         assertFalse(bare.containsKey("context_after"))
     }
+
+    @Test
+    fun externalReadOnlyModeReadsHostFilesWhileBlockingProtectedPathsAndWrites() = runBlocking {
+        val root = temp.newFolder("ws-ext").toPath()
+        val extDir = temp.newFolder("ext-host").toPath()
+        val protectedDir = temp.newFolder("protected-storage").toPath()
+        val extFile = extDir.resolve("nginx.conf")
+        val secretFile = protectedDir.resolve("provider-keys.env")
+        Files.writeString(extFile, "worker_processes auto;\nlisten 8080;\n")
+        Files.writeString(secretFile, "SECRET=top-secret\n")
+
+        val guard = WorkspacePathGuard(root, protectedRoots = setOf(protectedDir))
+        val ws = DesktopWorkspaceToolProvider(guard, "", allowExternalReadOnly = true)
+        val patch = ApplyPatchToolProvider(guard)
+
+        val readExt = ws.callTool(DesktopWorkspaceToolProvider.TOOL_READ_FILE, """{"path":"${extFile.toAbsolutePath()}"}""", ctx)
+        assertTrue("External read_file must succeed when allowExternalReadOnly=true: ${readExt.resultJson}", readExt.success)
+        assertTrue(readExt.resultJson.contains("listen 8080;"))
+
+        val listExt = ws.callTool(DesktopWorkspaceToolProvider.TOOL_LIST_DIR, """{"path":"${extDir.toAbsolutePath()}"}""", ctx)
+        assertTrue("External list_dir must succeed: ${listExt.resultJson}", listExt.success)
+        assertTrue(listExt.resultJson.contains("nginx.conf"))
+
+        val grepExt = ws.callTool(DesktopWorkspaceToolProvider.TOOL_GREP, """{"path":"${extDir.toAbsolutePath()}","pattern":"8080"}""", ctx)
+        assertTrue("External grep must succeed: ${grepExt.resultJson}", grepExt.success)
+        assertTrue(grepExt.resultJson.contains("listen 8080;"))
+
+        val readProtected = ws.callTool(DesktopWorkspaceToolProvider.TOOL_READ_FILE, """{"path":"${secretFile.toAbsolutePath()}"}""", ctx)
+        assertFalse("Protected storage paths must remain forbidden", readProtected.success)
+        assertTrue(readProtected.resultJson.contains("PATH_PROTECTED"))
+
+        val writeExt = patch.callTool("write_file", """{"path":"${extFile.toAbsolutePath()}","content":"pwned"}""", ctx)
+        assertFalse("Writes outside workspace must remain forbidden", writeExt.success)
+    }
 }

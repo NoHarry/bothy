@@ -1,5 +1,6 @@
 package cc.noharry.bothy.desktop.tools.fs
 
+import cc.noharry.agent.vfs.CompiledVfsGlob
 import cc.noharry.agent.vfs.VfsGlobMatcher
 import cc.noharry.agent.vfs.VfsSearchMatcher
 import cc.noharry.agent.vfs.VfsSearchOptions
@@ -61,7 +62,12 @@ data class GuardedSearchMatch(
 )
 
 sealed interface GuardedSearchResult {
-    data class Matches(val matches: List<GuardedSearchMatch>, val scannedBytes: Long) : GuardedSearchResult
+    data class Matches(
+        val matches: List<GuardedSearchMatch>,
+        val scannedBytes: Long,
+        val truncated: Boolean = false,
+        val truncationReason: String? = null,
+    ) : GuardedSearchResult
     data object NotFound : GuardedSearchResult
     data object BudgetExceeded : GuardedSearchResult
 }
@@ -84,6 +90,10 @@ class WorkspacePathGuard internal constructor(
     internal val usePortableFs: Boolean = forcePortableMode || Platform.isWindows() || !supportsSecureDirectoryStream()
     private val rootFileKey = readFileKey(canonicalRoot)
     internal val protectedSubtrees: Set<Path> = validateAndNormalizeProtectedRoots(protectedRoots, canonicalRoot)
+    internal val allProtectedRoots: Set<Path> = protectedRoots.flatMap { raw ->
+        val lex = raw.toAbsolutePath().normalize()
+        listOf(lex, canonicalizeNoFollowBestEffort(lex))
+    }.toSet()
 
     /** Test-only deterministic crash-cut hooks for portable 3-way swap recovery tests (always null in production). */
     @Volatile internal var testAfterPortableMove1: (() -> Unit)? = null
@@ -96,6 +106,14 @@ class WorkspacePathGuard internal constructor(
     fun isProtectedPath(path: Path): Boolean {
         val norm = path.toAbsolutePath().normalize()
         return protectedSubtrees.any { norm == it || norm.startsWith(it) }
+    }
+
+    /** Checks ALL declared protected roots (including outside-workspace storage and home roots) after canonical resolution. */
+    fun isExternalProtectedPath(path: Path): Boolean {
+        val norm = path.toAbsolutePath().normalize()
+        if (allProtectedRoots.any { norm == it || norm.startsWith(it) }) return true
+        val real = runCatching { path.toRealPath().normalize() }.getOrNull() ?: return false
+        return allProtectedRoots.any { real == it || real.startsWith(it) }
     }
 
     private fun readFileKey(path: Path): Any {
@@ -839,68 +857,87 @@ class WorkspacePathGuard internal constructor(
         val matcher = VfsSearchMatcher(pattern, ignoreCase = options.ignoreCase)
         val includeGlob = options.include?.let { VfsGlobMatcher.compile(it) ?: return GuardedSearchResult.Matches(emptyList(), 0L) }
         val excludeGlob = options.exclude?.let { VfsGlobMatcher.compile(it) }
-        val lineMatcher: (String) -> Boolean = matcher::matches
-        val matches = mutableListOf<GuardedSearchMatch>()
-        var scanned = 0L
-
         if (rootAttrs.isRegularFile) {
-            val rel = relativeDisplay(target)
-            if (includeGlob != null && !includeGlob.matches(rel)) {
-                return GuardedSearchResult.Matches(emptyList(), 0L)
-            }
-            if (excludeGlob != null && excludeGlob.matches(rel)) {
-                return GuardedSearchResult.Matches(emptyList(), 0L)
-            }
-            val result = scanGuardedFile(target, rel, lineMatcher, options, maxMatches, maxScanBytes, matches)
-            scanned += result.scannedBytes
-            return if (result.budgetExceeded || scanned > maxScanBytes) {
-                GuardedSearchResult.BudgetExceeded
-            } else {
-                GuardedSearchResult.Matches(matches.toList(), scanned)
-            }
+            return searchSingleGuardedFile(target, matcher::matches, includeGlob, excludeGlob, options, maxMatches, maxScanBytes)
         }
         if (!rootAttrs.isDirectory) return GuardedSearchResult.NotFound
+        return searchGuardedDirectory(target, matcher::matches, includeGlob, excludeGlob, options, maxMatches, maxScanBytes)
+    }
 
+    private fun searchSingleGuardedFile(
+        target: Path,
+        lineMatcher: (String) -> Boolean,
+        includeGlob: CompiledVfsGlob?,
+        excludeGlob: CompiledVfsGlob?,
+        options: VfsSearchOptions,
+        maxMatches: Int,
+        maxScanBytes: Long,
+    ): GuardedSearchResult {
+        val rel = relativeDisplay(target)
+        if ((includeGlob != null && !includeGlob.matches(rel)) || (excludeGlob != null && excludeGlob.matches(rel))) {
+            return GuardedSearchResult.Matches(emptyList(), 0L)
+        }
+        val matches = mutableListOf<GuardedSearchMatch>()
+        val result = scanGuardedFile(target, rel, lineMatcher, options, maxMatches, maxScanBytes, matches)
+        val scanned = result.scannedBytes
+        return if (result.budgetExceeded || scanned > maxScanBytes) {
+            GuardedSearchResult.Matches(matches.toList(), scanned, truncated = true, truncationReason = "SCAN_BUDGET")
+        } else {
+            val hit = result.matchLimitReached
+            GuardedSearchResult.Matches(matches.toList(), scanned, truncated = hit, truncationReason = if (hit) "MATCH_LIMIT" else null)
+        }
+    }
+
+    private fun searchGuardedDirectory(
+        target: Path,
+        lineMatcher: (String) -> Boolean,
+        includeGlob: CompiledVfsGlob?,
+        excludeGlob: CompiledVfsGlob?,
+        options: VfsSearchOptions,
+        maxMatches: Int,
+        maxScanBytes: Long,
+    ): GuardedSearchResult {
         val rootRel = if (target == canonicalRoot) "" else relativeDisplay(target)
-        val requestedSegments = buildSet {
+        val requested = buildSet {
             rootRel.replace('\\', '/').split('/').filterTo(this) { it.isNotEmpty() }
             options.include?.replace('\\', '/')?.split('/')?.filterTo(this) { it.isNotEmpty() }
         }
-        val allowedSkipDirs = DEFAULT_SEARCH_SKIP_DIRS.filterTo(hashSetOf()) { it in requestedSegments }
-        val queue = ArrayDeque<Path>()
-        queue.addLast(target)
+        val allowedSkip = DEFAULT_SEARCH_SKIP_DIRS.filterTo(hashSetOf()) { it in requested }
+        val matches = mutableListOf<GuardedSearchMatch>()
+        val queue = ArrayDeque<Path>().apply { addLast(target) }
+        var scanned = 0L
+        var truncated = false
+        var reason: String? = null
         while (queue.isNotEmpty() && matches.size < maxMatches) {
             val dir = queue.removeFirst()
-            val entries = listDirectory(dir) ?: continue
-            for (entry in entries) {
-                if (matches.size >= maxMatches) break
+            for (entry in listDirectory(dir) ?: continue) {
+                if (matches.size >= maxMatches) { truncated = true; reason = reason ?: "MATCH_LIMIT"; break }
                 val child = dir.resolve(entry.name)
                 if (entry.isDirectory) {
-                    if (entry.name !in DEFAULT_SEARCH_SKIP_DIRS || entry.name in allowedSkipDirs) queue.addLast(child)
-                } else {
-                    val rel = relativeDisplay(child)
-                    if (includeGlob != null && !includeGlob.matches(rel)) continue
-                    if (excludeGlob != null && excludeGlob.matches(rel)) continue
-                    val remaining = maxScanBytes - scanned
-                    if (remaining < 0L) return GuardedSearchResult.BudgetExceeded
-                    val res = try {
-                        scanGuardedFile(child, rel, lineMatcher, options, maxMatches, remaining, matches)
-                    } catch (_: NoSuchFileException) {
-                        continue
-                    } catch (_: WorkspacePathException) {
-                        continue
-                    }
-                    scanned += res.scannedBytes
-                    if (res.budgetExceeded || scanned > maxScanBytes) {
-                        return GuardedSearchResult.BudgetExceeded
-                    }
+                    if (entry.name !in DEFAULT_SEARCH_SKIP_DIRS || entry.name in allowedSkip) queue.addLast(child)
+                    continue
                 }
+                val rel = relativeDisplay(child)
+                if ((includeGlob != null && !includeGlob.matches(rel)) || (excludeGlob != null && excludeGlob.matches(rel))) continue
+                val remaining = maxScanBytes - scanned
+                if (remaining <= 0L) return GuardedSearchResult.Matches(matches.toList(), scanned, true, "SCAN_BUDGET")
+                val res = try {
+                    scanGuardedFile(child, rel, lineMatcher, options, maxMatches, remaining, matches)
+                } catch (_: NoSuchFileException) { continue } catch (_: WorkspacePathException) { continue }
+                scanned += res.scannedBytes
+                if (res.budgetExceeded || scanned > maxScanBytes) return GuardedSearchResult.Matches(matches.toList(), scanned, true, "SCAN_BUDGET")
+                if (res.matchLimitReached) { truncated = true; reason = reason ?: "MATCH_LIMIT" }
             }
         }
-        return GuardedSearchResult.Matches(matches.toList(), scanned)
+        if (matches.size >= maxMatches && queue.isNotEmpty()) { truncated = true; reason = reason ?: "MATCH_LIMIT" }
+        return GuardedSearchResult.Matches(matches.toList(), scanned, truncated = truncated, truncationReason = reason)
     }
 
-    private data class FileScanResult(val scannedBytes: Long, val budgetExceeded: Boolean)
+    private data class FileScanResult(
+        val scannedBytes: Long,
+        val budgetExceeded: Boolean,
+        val matchLimitReached: Boolean = false,
+    )
 
     private fun scanGuardedFile(
         file: Path,
@@ -936,23 +973,20 @@ class WorkspacePathGuard internal constructor(
         val after: MutableList<String> = mutableListOf(),
     )
 
-    private fun scanTextStream(
-        input: InputStream,
-        relativePath: String,
-        lineMatcher: (String) -> Boolean,
-        options: VfsSearchOptions,
-        maxMatches: Int,
-        maxScanBytes: Long,
-        matches: MutableList<GuardedSearchMatch>,
-    ): FileScanResult {
-        val ctx = options.contextLines.coerceIn(0, 10)
-        val beforeRing = ArrayDeque<String>()
-        val pending = ArrayDeque<PendingGuardedMatch>()
-        var matchedInFile = false
-        val lineBuffer = ByteArrayOutputStream()
-        val readBuffer = ByteArray(8192)
-        var scanned = 0L
-        var lineNumber = 1
+    private class LineSearchAccumulator(
+        private val relativePath: String,
+        private val lineMatcher: (String) -> Boolean,
+        private val options: VfsSearchOptions,
+        private val maxMatches: Int,
+        private val matches: MutableList<GuardedSearchMatch>,
+    ) {
+        private val ctx = options.contextLines.coerceIn(0, 10)
+        private val beforeRing = ArrayDeque<String>()
+        private val pending = ArrayDeque<PendingGuardedMatch>()
+        private var matchedInFile = false
+        private var lineNumber = 1
+        var hitMatchLimit = false
+            private set
 
         fun flushPending(all: Boolean) {
             while (pending.isNotEmpty() && (all || pending.first().after.size >= ctx)) {
@@ -962,50 +996,61 @@ class WorkspacePathGuard internal constructor(
         }
 
         fun feedLine(line: String): Boolean {
-            for (item in pending) {
-                if (item.after.size < ctx) item.after += line
-            }
+            for (item in pending) if (item.after.size < ctx) item.after += line
             flushPending(all = false)
-            val canAcceptMore = matches.size + pending.size < maxMatches && !(options.filesOnly && matchedInFile)
+            val atCap = matches.size + pending.size >= maxMatches
+            val canAcceptMore = !atCap && !(options.filesOnly && matchedInFile)
             if (canAcceptMore && lineMatcher(line)) {
                 matchedInFile = true
-                if (ctx == 0) {
-                    matches += GuardedSearchMatch(relativePath, lineNumber, line)
-                } else {
-                    pending.addLast(PendingGuardedMatch(lineNumber, line, beforeRing.toList()))
-                }
+                if (ctx == 0) matches += GuardedSearchMatch(relativePath, lineNumber, line)
+                else pending.addLast(PendingGuardedMatch(lineNumber, line, beforeRing.toList()))
+            } else if (atCap && !(options.filesOnly && matchedInFile) && lineMatcher(line)) {
+                hitMatchLimit = true
             }
             if (ctx > 0) {
                 if (beforeRing.size >= ctx) beforeRing.removeFirst()
                 beforeRing.addLast(line)
             }
             lineNumber += 1
-            val reachedLimit = matches.size + pending.size >= maxMatches || (options.filesOnly && matchedInFile)
-            return reachedLimit && pending.isEmpty()
+            return ((options.filesOnly && matchedInFile) || hitMatchLimit) && pending.isEmpty()
         }
+    }
 
+    private fun scanTextStream(
+        input: InputStream,
+        relativePath: String,
+        lineMatcher: (String) -> Boolean,
+        options: VfsSearchOptions,
+        maxMatches: Int,
+        maxScanBytes: Long,
+        matches: MutableList<GuardedSearchMatch>,
+    ): FileScanResult {
+        val acc = LineSearchAccumulator(relativePath, lineMatcher, options, maxMatches, matches)
+        val lineBuffer = ByteArrayOutputStream()
+        val readBuffer = ByteArray(8192)
+        var scanned = 0L
         while (true) {
             val read = input.read(readBuffer)
             if (read <= 0) break
             for (i in 0 until read) {
                 scanned += 1
                 if (scanned > maxScanBytes) {
-                    flushPending(all = true)
-                    return FileScanResult(scanned, true)
+                    acc.flushPending(all = true)
+                    return FileScanResult(scanned, true, acc.hitMatchLimit)
                 }
                 val b = readBuffer[i]
                 if ((b.toInt() and 0xFF) == 10) {
                     val line = decodeLine(lineBuffer)
                     lineBuffer.reset()
-                    if (feedLine(line)) return FileScanResult(scanned, false)
+                    if (acc.feedLine(line)) return FileScanResult(scanned, false, acc.hitMatchLimit)
                 } else {
                     lineBuffer.write(b.toInt())
                 }
             }
         }
-        if (lineBuffer.size() > 0) feedLine(decodeLine(lineBuffer))
-        flushPending(all = true)
-        return FileScanResult(scanned, false)
+        if (lineBuffer.size() > 0) acc.feedLine(decodeLine(lineBuffer))
+        acc.flushPending(all = true)
+        return FileScanResult(scanned, false, acc.hitMatchLimit)
     }
 
     private fun decodeLine(lineBuffer: ByteArrayOutputStream): String {
@@ -1654,7 +1699,12 @@ class WorkspacePathGuard internal constructor(
         private const val LINUX_ARM_DIRECTORY_FLAGS = 0x4000 or 0x8000 or 0x80000 // Linux ARM/ARM64 O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
         private val reserved = Regex("CON|PRN|AUX|NUL|CON(?:IN|OUT)\\$|(?:COM|LPT)[1-9¹²³]", RegexOption.IGNORE_CASE)
         private const val BINARY_SAMPLE_BYTES = 512
-        private val DEFAULT_SEARCH_SKIP_DIRS = setOf(".git", "node_modules", ".gradle", "__pycache__", ".venv")
+        private val DEFAULT_SEARCH_SKIP_DIRS = setOf(
+            ".git", "node_modules", ".gradle", "__pycache__", ".venv", "venv",
+            ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tox", ".nox",
+            ".cache", "htmlcov", ".nyc_output", ".kotlin", ".turbo", ".next",
+            ".parcel-cache", ".vite", ".eslintcache", "dist", "build", "target",
+        )
         private val TEXT_CONTROL_BYTES = setOf(9, 10, 13)
 
         private fun isBinaryByte(byte: Byte): Boolean {

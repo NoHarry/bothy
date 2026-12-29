@@ -33,9 +33,13 @@
         android:name="cc.noharry.bothy.permission.ASSISTANT_SURFACE"
         android:protectionLevel="signature" />
     <uses-permission android:name="cc.noharry.bothy.permission.ASSISTANT_SURFACE" />
-    <!-- 「回到车机」 opens Bothy Playground (PlaygroundToolProvider), seen only when named here. -->
+    <!-- 「回到车机」 opens Bothy Playground (PlaygroundToolProvider), and Android Use resolves launcher apps. -->
     <queries>
         <package android:name="cc.noharry.bothy.playground" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

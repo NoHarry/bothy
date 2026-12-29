@@ -1,9 +1,11 @@
 package cc.noharry.bothy.server.server
 
 import android.content.Context
+import android.net.Uri
 import cc.noharry.agent.androiduse.appserver.AndroidUsePlugin
 import cc.noharry.agent.androiduse.appserver.loadAndroidUseEnabled
 import cc.noharry.agent.appserver.a2a.loadA2aProfiles
+import cc.noharry.agent.appserver.android.SafWorkspaceBridge
 import cc.noharry.agent.appserver.memory.UserMemoryStore
 import cc.noharry.agent.appserver.plugin.AppServerPlugin
 import cc.noharry.agent.appserver.plugin.PluginRegistrar
@@ -20,7 +22,6 @@ import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.FeatureRequests
 import cc.noharry.agent.appserver.protocol.McpRequests
 import cc.noharry.agent.appserver.protocol.McpStatusView
-import cc.noharry.agent.appserver.protocol.McpToolsView
 import cc.noharry.agent.appserver.protocol.MemoryView
 import cc.noharry.agent.appserver.protocol.ModelListResult
 import cc.noharry.agent.appserver.protocol.PluginListResult
@@ -44,6 +45,7 @@ import cc.noharry.bothy.server.mcp.McpSecrets
 import cc.noharry.bothy.server.mcp.deleteMcpServer
 import cc.noharry.bothy.server.mcp.loadMcpProviders
 import cc.noharry.bothy.server.mcp.loadMcpServers
+import cc.noharry.bothy.server.mcp.previewMcpServerTools
 import cc.noharry.bothy.server.mcp.saveMcpServer
 import cc.noharry.bothy.server.mcp.setMcpServerEnabled
 import cc.noharry.bothy.server.model.DeepSeekProbes
@@ -51,10 +53,12 @@ import cc.noharry.bothy.server.model.ProviderConfig
 import cc.noharry.bothy.server.model.bothyServiceCatalog
 import cc.noharry.bothy.server.model.fetchDeepSeekBalance
 import cc.noharry.bothy.server.tools.bothySkills
+import cc.noharry.bothy.server.tools.loadBothyBasicTools
 import cc.noharry.bothy.server.tools.loadSubagentKinds
 import cc.noharry.bothy.server.tools.loadSubagentSettings
 import cc.noharry.bothy.server.tools.saveSubagentKind
 import cc.noharry.bothy.server.tools.saveSubagentSettings
+import cc.noharry.bothy.server.tools.setBothyBasicTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
@@ -102,6 +106,8 @@ internal fun refreshDomainSnapshot(app: Context) {
             configEditor = cfg.editState(),
             stream = cfg.streamEnabled,
             androidUse = AndroidUseView(loadAndroidUseEnabled(app), auState),
+            basicTools = loadBothyBasicTools(app),
+            workspaceSelection = SafWorkspaceBridge.selectionState(app),
             skills = bothySkills(app).map { it.toView() },
             subagentSettings = loadSubagentSettings(app).toView(),
             subagentKinds = loadSubagentKinds(app).map { it.toView(app) },
@@ -197,6 +203,16 @@ internal class BothyHostRoutes(
     }
 
     private fun BothyRouteTable.installMcpAndCapabilityRoutes() {
+        installMcpRoutes()
+        installCapabilityRoutes()
+        on(CapabilityRequests.SKILL_TEXT) { params ->
+            val skill = bothySkills(app).firstOrNull { it.id == params.id }
+            val body = skill?.let { runCatching { app.assets.open(it.assetPath).bufferedReader().use { r -> r.readText() } }.getOrNull() }.orEmpty()
+            TextResult(body)
+        }
+    }
+
+    private fun BothyRouteTable.installMcpRoutes() {
         on(SettingsRequests.MCP_SAVE) { draft ->
             val err = saveMcpServer(app, draft)
             refreshDomainSnapshot(app)
@@ -219,7 +235,26 @@ internal class BothyHostRoutes(
                 secrets = servers.associate { it.id to McpSecrets.view(app, it.id) },
             )
         }
-        on(McpRequests.TOOLS) { McpToolsView(tools = emptyList()) }
+        on(McpRequests.TOOLS) { params -> previewMcpServerTools(app, params.id) }
+    }
+
+    private fun BothyRouteTable.installCapabilityRoutes() {
+        on(CapabilityRequests.SET_BASIC_TOOL) { params ->
+            setBothyBasicTool(app, params.name, params.enabled)
+            refreshDomainSnapshot(app)
+            Empty
+        }
+        on(SettingsRequests.WORKSPACE_SELECT) { params ->
+            runCatching { Uri.parse(params.uri) }.getOrNull()?.let { SafWorkspaceBridge.saveWorkspace(app, it) }
+            refreshDomainSnapshot(app)
+            Empty
+        }
+        on(SettingsRequests.WORKSPACE_CLEAR) {
+            SafWorkspaceBridge.clearWorkspace(app)
+            refreshDomainSnapshot(app)
+            Empty
+        }
+        on(SettingsRequests.WORKSPACE_UNAVAILABLE) { Empty }
         on(CapabilityRequests.SET_SUBAGENTS) { params ->
             saveSubagentSettings(app, cc.noharry.bothy.server.tools.SubagentSettings(params.allowDeviceControl, params.model, params.enabled, params.searchApi))
             refreshDomainSnapshot(app)
@@ -234,11 +269,6 @@ internal class BothyHostRoutes(
             saveSubagentKind(app, params.id, tools = params.tools, maxLookups = params.maxLookups)
             refreshDomainSnapshot(app)
             Empty
-        }
-        on(CapabilityRequests.SKILL_TEXT) { params ->
-            val skill = bothySkills(app).firstOrNull { it.id == params.id }
-            val body = skill?.let { runCatching { app.assets.open(it.assetPath).bufferedReader().use { r -> r.readText() } }.getOrNull() }.orEmpty()
-            TextResult(body)
         }
     }
 

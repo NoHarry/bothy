@@ -182,7 +182,12 @@ class DesktopProfileHost private constructor(
             try {
                 val cfgFile = config.configFile ?: DesktopConfigLoader.defaultConfigPath(envLookup)
                 val webProvider = if (config.enableWebTools) DesktopWebToolProvider.create(envLookup = envLookup, httpTransport = modelHttpTransport) else null
-                val agents = DesktopAgentsLoader.resolve(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools, nativeWebFetchEnabled = config.enableWebTools, webSearchEnabled = webProvider?.webSearchEnabled == true)
+                val agents = DesktopAgentsLoader.resolve(
+                    cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools,
+                    nativeWebFetchEnabled = config.enableWebTools, webSearchEnabled = webProvider?.webSearchEnabled == true,
+                    enableAskUser = config.enableAskUserTool, enableSubagents = config.enableSubagentTools, enableSwarm = config.enableSwarmTools,
+                    headless = config.headless,
+                )
                 val agentsMgr = DesktopAgentsManager(cfgFile, pathGuard, config.systemPrompt, config.enablePatchTool, config.enableShellTools)
                 val primaryResources = createPrimaryResources(config, canonicalWs, protectedRoots, agents, checkpointExt, canonicalHome, sandbox).also(primaryRef::set)
                 val worktreeMgr = DesktopWorktreeManager(wrappedStore, primaryResources, canonicalHome, canonicalStorage, protectedRoots, agents.vfsFallbackAgentsMd, config, sandbox).also(worktreeRef::set)
@@ -243,6 +248,9 @@ class DesktopProfileHost private constructor(
                 webToolProvider = webProvider,
                 userHome = userHome,
                 agentsManager = agentsManager,
+                enableAskUserTool = config.enableAskUserTool,
+                enableSubagentTools = config.enableSubagentTools,
+                enableSwarmTools = config.enableSwarmTools,
             )
         }
 
@@ -261,14 +269,20 @@ class DesktopProfileHost private constructor(
         private fun createPrimaryResources(
             config: DesktopHostConfig, canonicalWs: Path, protectedRoots: Set<Path>, agents: ResolvedDesktopAgents,
             checkpointExt: DesktopCheckpointExtension, canonicalHome: Path, sandbox: DesktopExecutionSandbox,
-        ): WorkspaceResources = WorkspaceResources.create(
-            WorkspaceResourcesConfig(
-                "primary", canonicalWs, protectedRoots, agents.vfsFallbackAgentsMd, config.enablePatchTool, config.enableShellTools,
-                config.allowedParentEnvKeys, toToolSandboxMode(config.sandboxMode), sandbox, checkpointExt.manager, canonicalHome,
-                trackWorkspaceMutationsWithoutCheckpoints = config.headless, onManagedMutations = checkpointExt::recordManagedMutations,
-                onIndeterminateMutation = checkpointExt::recordUnattributedActivity,
-            ),
-        )
+        ): WorkspaceResources {
+            val enforcedSandbox = resolveEnforcedSandboxMode(config.sandboxMode, sandbox.capabilities())
+            return WorkspaceResources.create(
+                WorkspaceResourcesConfig(
+                    "primary", canonicalWs, protectedRoots, agents.vfsFallbackAgentsMd, config.enablePatchTool, config.enableShellTools,
+                    config.allowedParentEnvKeys, toToolSandboxMode(config.sandboxMode), sandbox, checkpointExt.manager, canonicalHome,
+                    trackWorkspaceMutationsWithoutCheckpoints = config.headless,
+                    preserveDetachedDaemons = config.headless && enforcedSandbox != ServerSandboxMode.STRICT,
+                    allowExternalReadOnly = enforcedSandbox == ServerSandboxMode.OFF,
+                    onManagedMutations = checkpointExt::recordManagedMutations,
+                    onIndeterminateMutation = checkpointExt::recordUnattributedActivity,
+                ),
+            )
+        }
 
         private fun buildServerConfig(
             config: DesktopHostConfig, overrides: DesktopConfigOverrides, store: SessionStore,
@@ -303,7 +317,7 @@ class DesktopProfileHost private constructor(
                 defaultMaxToolCallsPerTurn = config.budget.maxToolCallsPerTurn,
                 defaultReasoningEffort = config.model.reasoningEffort, maxHistoryChars = computeMaxHistoryChars(config.budget),
                 maxSubagentDepth = 2, maxConcurrentSubagents = 6,
-                swarmConfig = SwarmHostConfig(enableTools = true, maxActiveMembers = 6, maxDepth = 2, workspaceProvisioner = worktreeMgr),
+                swarmConfig = SwarmHostConfig(enableTools = config.enableSwarmTools, maxActiveMembers = 6, maxDepth = 2, workspaceProvisioner = worktreeMgr),
                 initialPlanMode = config.planMode,
             )
         }
@@ -443,9 +457,12 @@ class DesktopProfileHost private constructor(
         }
 
         internal fun computeMaxHistoryChars(budget: DesktopBudgetConfig): Int {
-            val ctxTokens = budget.contextWindowTokens ?: return 240_000
+            val effectiveTokens = listOfNotNull(
+                budget.contextWindowTokens?.takeIf { it > 0L },
+                budget.codingSoftBudgetTokens?.takeIf { it > 0L },
+            ).minOrNull() ?: return 240_000
             val ratio = budget.compactionThresholdRatio.coerceIn(0.2, 0.95)
-            return (ctxTokens.toDouble() * ratio * 3.5).toLong().coerceIn(8_000L, 2_000_000L).toInt()
+            return (effectiveTokens.toDouble() * ratio * 3.5).toLong().coerceIn(8_000L, 2_000_000L).toInt()
         }
 
         private fun toProfilePolicy(config: DesktopHostConfig, canonicalWs: Path, enforcedSandbox: ServerSandboxMode): ProfilePermissionPolicy = ProfilePermissionPolicy(
@@ -504,9 +521,17 @@ private class SecretRedactingToolProvider(private val delegate: ToolProvider, pr
     override suspend fun callTool(toolName: String, argumentsJson: String, context: ToolCallContext): ToolCallResult {
         val raw = delegate.callTool(toolName, argumentsJson, context)
         if (ordered.isEmpty()) return raw
-        var cleaned = raw.resultJson
-        for (secret in ordered) if (secret in cleaned) cleaned = cleaned.replace(secret, "[redacted]")
-        return if (cleaned == raw.resultJson) raw else raw.copy(resultJson = cleaned)
+        var cleanedJson = raw.resultJson
+        var cleanedModel = raw.modelContent
+        for (secret in ordered) {
+            if (secret in cleanedJson) cleanedJson = cleanedJson.replace(secret, "[redacted]")
+            if (cleanedModel != null && secret in cleanedModel) cleanedModel = cleanedModel.replace(secret, "[redacted]")
+        }
+        return if (cleanedJson == raw.resultJson && cleanedModel == raw.modelContent) {
+            raw
+        } else {
+            raw.copy(resultJson = cleanedJson, modelContent = cleanedModel)
+        }
     }
 }
 

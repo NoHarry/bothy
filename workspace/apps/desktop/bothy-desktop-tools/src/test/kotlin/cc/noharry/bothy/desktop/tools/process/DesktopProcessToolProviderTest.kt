@@ -41,7 +41,7 @@ class DesktopProcessToolProviderTest {
     fun declaresAdvisoryImpactAndSeparatesToolSuccessFromCommandExitCode() = runBlocking {
         val root = temp.newFolder("ws").toPath()
         DesktopProcessToolProvider(DesktopProcessManager(DesktopProcessPolicy(root))).use { provider ->
-            assertEquals("bothy-desktop-exec-v6", provider.catalogCacheIdentity)
+            assertEquals("bothy-desktop-exec-v7", provider.catalogCacheIdentity)
             val execDesc = provider.listTools().first { it.name == "exec_command" }
             assertEquals("command", execDesc.parameterAliases["cmd"])
             assertEquals("yield_ms", execDesc.parameterAliases["yield_time_ms"])
@@ -445,80 +445,86 @@ class DesktopProcessToolProviderTest {
     @Test(timeout = 15000) fun synchronousFirstDefaultsStreamingPollAndActiveBackgroundVisibility() = runBlocking {
         val root = temp.newFolder().toPath()
         val policy = DesktopProcessPolicy(root)
-        assertEquals(45_000L, policy.defaultYieldMillis)
+        assertEquals(120_000L, policy.defaultYieldMillis)
+        assertEquals(300_000L, policy.defaultTimeoutMillis)
         DesktopProcessToolProvider(DesktopProcessManager(policy)).use { provider ->
-            // 1. Streaming command polled once waits through periodic lines until exit (no 1-line bounce).
-            val started = provider.callTool(
-                "exec_command",
-                """{"command":"for i in 1 2 3 4; do echo line_${'$'}i; sleep 0.08; done","yield_ms":60}""",
-                ctxA,
-            )
-            val sJson = Json.parseToJsonElement(started.resultJson).jsonObject
-            assertEquals("running", sJson["status"]?.jsonPrimitive?.content)
-            assertTrue("running snapshot must include actionable hint", sJson["hint"]?.jsonPrimitive?.content.orEmpty().contains("poll_process"))
-            val sid = sJson["session_id"]!!.jsonPrimitive.content
-            val cursor = sJson["next_cursor"]!!.jsonPrimitive.content
-            val polled = provider.callTool("poll_process", """{"session_id":"$sid","wait_ms":4000,"cursor":"$cursor"}""", ctxA)
-            val pJson = Json.parseToJsonElement(polled.resultJson).jsonObject
-            assertEquals("exited", pJson["status"]?.jsonPrimitive?.content)
-            assertEquals("0", pJson["exit_code"].toString())
-
-            // 1b. Delayed cursor poll when unread streaming output ALREADY exists beyond cursor MUST NOT return in 0ms!
-            val stream2 = provider.callTool(
-                "exec_command",
-                """{"command":"for i in 1 2 3 4 5; do echo tick_${'$'}i; sleep 0.12; done","yield_ms":50}""",
-                ctxA,
-            )
-            val s2Json = Json.parseToJsonElement(stream2.resultJson).jsonObject
-            assertEquals("running", s2Json["status"]?.jsonPrimitive?.content)
-            val sid2 = s2Json["session_id"]!!.jsonPrimitive.content
-            val cursor2 = s2Json["next_cursor"]!!.jsonPrimitive.content
-            Thread.sleep(160) // Ensure unread bytes exist beyond cursor2 while process is still actively streaming!
-            val p2 = provider.callTool("poll_process", """{"session_id":"$sid2","wait_ms":4000,"cursor":"$cursor2"}""", ctxA)
-            val p2Json = Json.parseToJsonElement(p2.resultJson).jsonObject
-            assertEquals("Delayed poll with unread streaming bytes must wait through stream to exit", "exited", p2Json["status"]?.jsonPrimitive?.content)
-            assertEquals("0", p2Json["exit_code"].toString())
-
-            // 1c. Headless (no checkpointManager) exec_command skips workspace scanning by default (omits workspace_mutated),
-            // and tracks mutations via lightweight HeadlessQuickIndex when trackWorkspaceMutationsWithoutCheckpoints=true.
-            val headlessGen = provider.callTool("exec_command", """{"command":"echo headless > headless_out.txt"}""", ctxA)
-            val headlessJson = Json.parseToJsonElement(headlessGen.resultJson).jsonObject
-            assertFalse("Headless exec_command must omit workspace_mutated", headlessJson.containsKey("workspace_mutated"))
-
-            val headlessTrackedPolicy = DesktopProcessPolicy(
-                workspaceRoot = root,
-                defaultYieldMillis = 4_000L,
-                trackWorkspaceMutationsWithoutCheckpoints = true,
-            )
-            DesktopProcessToolProvider(DesktopProcessManager(headlessTrackedPolicy, checkpointManager = null)).use { trackedHeadless ->
-                val mut = trackedHeadless.callTool("exec_command", """{"command":"echo mut > headless_mut.txt"}""", ctxA)
-                val mutJson = Json.parseToJsonElement(mut.resultJson).jsonObject
-                assertEquals("true", mutJson["workspace_mutated"].toString())
-                assertTrue(mutJson["mutated_files"].toString().contains("headless_mut.txt"))
-                assertTrue(mutJson["mutatedPaths"].toString().contains("headless_mut.txt"))
-                val expectedVerified = cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained().toString()
-                assertEquals(expectedVerified, mutJson["termination_verified"].toString())
-                assertEquals(expectedVerified, mutJson["terminationVerified"].toString())
-            }
-
-            // 1d. With WorkspaceCheckpointManager attached, exec_command detects shell-generated writes, reads, chmod,
-            // and ignores ancestor excludedRoots without blinding the workspace.
+            assertStreamingPollWaitsThroughOutput(provider)
+            assertHeadlessMutationTracking(provider, root)
             assertCheckpointTrackedExec(root)
+            assertActiveBackgroundVisibility(provider)
+        }
+    }
 
-            // 2. Launching a second command while a background session is still running surfaces `active_background_sessions`.
-            val bg = provider.callTool("exec_command", """{"command":"sleep 10","yield_ms":60}""", ctxA)
-            val bgSid = Json.parseToJsonElement(bg.resultJson).jsonObject["session_id"]!!.jsonPrimitive.content
-            try {
-                val fg = provider.callTool("exec_command", """{"command":"echo fg_ok"}""", ctxA)
-                val fgJson = Json.parseToJsonElement(fg.resultJson).jsonObject
-                assertEquals("exited", fgJson["status"]?.jsonPrimitive?.content)
-                assertTrue(
-                    "Foreground exec_command must surface still-running sibling background sessions",
-                    fgJson["active_background_sessions"].toString().contains(bgSid),
-                )
-            } finally {
-                provider.callTool("kill_process", """{"session_id":"$bgSid"}""", ctxA)
-            }
+    private suspend fun assertStreamingPollWaitsThroughOutput(provider: DesktopProcessToolProvider) {
+        val started = provider.callTool(
+            "exec_command",
+            """{"command":"for i in 1 2 3 4; do echo line_${'$'}i; sleep 0.08; done","yield_ms":60}""",
+            ctxA,
+        )
+        val sJson = Json.parseToJsonElement(started.resultJson).jsonObject
+        assertEquals("running", sJson["status"]?.jsonPrimitive?.content)
+        assertTrue("running snapshot must include actionable hint", sJson["hint"]?.jsonPrimitive?.content.orEmpty().contains("poll_process"))
+        val polled = provider.callTool(
+            "poll_process",
+            """{"session_id":"${sJson["session_id"]!!.jsonPrimitive.content}","wait_ms":4000,"cursor":"${sJson["next_cursor"]!!.jsonPrimitive.content}"}""",
+            ctxA,
+        )
+        val pJson = Json.parseToJsonElement(polled.resultJson).jsonObject
+        assertEquals("exited", pJson["status"]?.jsonPrimitive?.content)
+        assertEquals("0", pJson["exit_code"].toString())
+
+        val stream2 = provider.callTool(
+            "exec_command",
+            """{"command":"for i in 1 2 3 4 5; do echo tick_${'$'}i; sleep 0.12; done","yield_ms":50}""",
+            ctxA,
+        )
+        val s2Json = Json.parseToJsonElement(stream2.resultJson).jsonObject
+        assertEquals("running", s2Json["status"]?.jsonPrimitive?.content)
+        Thread.sleep(160)
+        val p2 = provider.callTool(
+            "poll_process",
+            """{"session_id":"${s2Json["session_id"]!!.jsonPrimitive.content}","wait_ms":4000,"cursor":"${s2Json["next_cursor"]!!.jsonPrimitive.content}"}""",
+            ctxA,
+        )
+        val p2Json = Json.parseToJsonElement(p2.resultJson).jsonObject
+        assertEquals("Delayed poll with unread streaming bytes must wait through stream to exit", "exited", p2Json["status"]?.jsonPrimitive?.content)
+        assertEquals("0", p2Json["exit_code"].toString())
+    }
+
+    private suspend fun assertHeadlessMutationTracking(provider: DesktopProcessToolProvider, root: java.nio.file.Path) {
+        val headlessGen = provider.callTool("exec_command", """{"command":"echo headless > headless_out.txt"}""", ctxA)
+        assertFalse("Headless exec_command must omit workspace_mutated", Json.parseToJsonElement(headlessGen.resultJson).jsonObject.containsKey("workspace_mutated"))
+
+        val headlessTrackedPolicy = DesktopProcessPolicy(
+            workspaceRoot = root,
+            defaultYieldMillis = 4_000L,
+            trackWorkspaceMutationsWithoutCheckpoints = true,
+        )
+        DesktopProcessToolProvider(DesktopProcessManager(headlessTrackedPolicy, checkpointManager = null)).use { trackedHeadless ->
+            val mut = trackedHeadless.callTool("exec_command", """{"command":"echo mut > headless_mut.txt"}""", ctxA)
+            val mutJson = Json.parseToJsonElement(mut.resultJson).jsonObject
+            assertEquals("true", mutJson["workspace_mutated"].toString())
+            assertTrue(mutJson["mutated_files"].toString().contains("headless_mut.txt"))
+            assertTrue(mutJson["mutatedPaths"].toString().contains("headless_mut.txt"))
+            val expectedVerified = cc.noharry.bothy.desktop.process.ProcessTreeKiller.willBeKernelContained().toString()
+            assertEquals(expectedVerified, mutJson["termination_verified"].toString())
+            assertEquals(expectedVerified, mutJson["terminationVerified"].toString())
+        }
+    }
+
+    private suspend fun assertActiveBackgroundVisibility(provider: DesktopProcessToolProvider) {
+        val bg = provider.callTool("exec_command", """{"command":"sleep 10","yield_ms":60}""", ctxA)
+        val bgSid = Json.parseToJsonElement(bg.resultJson).jsonObject["session_id"]!!.jsonPrimitive.content
+        try {
+            val fg = provider.callTool("exec_command", """{"command":"echo fg_ok"}""", ctxA)
+            val fgJson = Json.parseToJsonElement(fg.resultJson).jsonObject
+            assertEquals("exited", fgJson["status"]?.jsonPrimitive?.content)
+            assertTrue(
+                "Foreground exec_command must surface still-running sibling background sessions",
+                fgJson["active_background_sessions"].toString().contains(bgSid),
+            )
+        } finally {
+            provider.callTool("kill_process", """{"session_id":"$bgSid"}""", ctxA)
         }
     }
 
@@ -579,5 +585,103 @@ class DesktopProcessToolProviderTest {
         Files.setPosixFilePermissions(secretFile, perms0600)
         editor.writeFile("private.key", "new-secret\n")
         assertEquals("Existing 0600 file must keep 0600 permissions", perms0600, Files.getPosixFilePermissions(secretFile))
+    }
+
+    @Test(timeout = 15000) fun pollUntilExitIgnoresIntermittentQuietGapsWhileUntilOutputReturnsPromptly() = runBlocking {
+        val root = temp.newFolder().toPath()
+        DesktopProcessToolProvider(DesktopProcessManager(DesktopProcessPolicy(root))).use { provider ->
+            val started = provider.callTool(
+                "exec_command",
+                """{"command":"echo step1; sleep 0.75; echo step2; sleep 0.75; echo done","yield_ms":80}""",
+                ctxA,
+            )
+            val sJson = Json.parseToJsonElement(started.resultJson).jsonObject
+            assertEquals("running", sJson["status"]?.jsonPrimitive?.content)
+            val sid = sJson["session_id"]!!.jsonPrimitive.content
+            val cursor = sJson["next_cursor"]!!.jsonPrimitive.content
+            val polled = provider.callTool("poll_process", """{"session_id":"$sid","wait_ms":5000,"cursor":"$cursor"}""", ctxA)
+            val pJson = Json.parseToJsonElement(polled.resultJson).jsonObject
+            assertEquals("exited", pJson["status"]?.jsonPrimitive?.content)
+            assertEquals("0", pJson["exit_code"].toString())
+            val compact = polled.modelContent.orEmpty()
+            assertTrue("Compact modelContent must include status header", compact.startsWith("[$sid exited code=0"))
+            assertTrue("Compact modelContent must include unescaped stdout", compact.contains("done"))
+            assertFalse("Compact modelContent must not duplicate terminationVerified", compact.contains("terminationVerified"))
+
+            assertUntilOutputReturnsPromptly(provider)
+        }
+    }
+
+    private suspend fun assertUntilOutputReturnsPromptly(provider: DesktopProcessToolProvider) {
+        val interactive = provider.callTool(
+            "exec_command",
+            """{"command":"echo ready_prompt; sleep 8","yield_ms":80}""",
+            ctxA,
+        )
+        val isid = Json.parseToJsonElement(interactive.resultJson).jsonObject["session_id"]!!.jsonPrimitive.content
+        try {
+            val t0 = System.nanoTime()
+            val ipoll = provider.callTool(
+                "poll_process",
+                """{"session_id":"$isid","wait_ms":5000,"wait_mode":"until_output","cursor":"0:0"}""",
+                ctxA,
+            )
+            val elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+            val ipJson = Json.parseToJsonElement(ipoll.resultJson).jsonObject
+            assertEquals("running", ipJson["status"]?.jsonPrimitive?.content)
+            assertTrue("until_output must wake promptly after 500ms quiet (took ${elapsedMs}ms)", elapsedMs < 2500L)
+        } finally {
+            provider.callTool("kill_process", """{"session_id":"$isid"}""", ctxA)
+        }
+    }
+
+    @Test(timeout = 15000)
+    fun preserveDetachedDaemonsKeepsBackgroundServicesAliveAcrossExitAndCloseAndUsesBash() = runBlocking {
+        if ("win" in System.getProperty("os.name").orEmpty().lowercase()) return@runBlocking
+        val root = temp.newFolder("ws-daemon").toPath()
+        val pidFile = root.resolve("daemon.pid")
+        var daemonPid: Long? = null
+        try {
+            DesktopProcessToolProvider(
+                DesktopProcessManager(DesktopProcessPolicy(root, preserveDetachedDaemons = true)),
+            ).use { provider ->
+                // Bash features (pipefail + [[ ... ]]) must work when bash is installed.
+                if (Files.isExecutable(java.nio.file.Path.of("/bin/bash")) || Files.isExecutable(java.nio.file.Path.of("/usr/bin/bash"))) {
+                    val bashRes = provider.callTool(
+                        "exec_command",
+                        """{"command":"set -euo pipefail; [[ 'nginx-ok' == nginx* ]] && echo BASH_OK"}""",
+                        ctxA,
+                    )
+                    val bashObj = Json.parseToJsonElement(bashRes.resultJson).jsonObject
+                    assertEquals(0, bashObj["exit_code"]!!.jsonPrimitive.int)
+                    assertTrue(bashObj["stdout"]!!.jsonPrimitive.content.contains("BASH_OK"))
+                }
+
+                // Detached daemon spawned by a naturally-exiting command MUST survive command exit AND manager.close().
+                val cmd = "setsid /bin/sh -c 'echo \$\$ > \"${pidFile.toAbsolutePath()}\"; exec sleep 30' </dev/null >/dev/null 2>&1 & while [ ! -s \"${pidFile.toAbsolutePath()}\" ]; do sleep 0.02; done"
+                val res = provider.callTool("exec_command", """{"command":${Json.encodeToString(cmd)}}""", ctxA)
+                val obj = Json.parseToJsonElement(res.resultJson).jsonObject
+                assertEquals("exited", obj["status"]!!.jsonPrimitive.content)
+                assertEquals(0, obj["exit_code"]!!.jsonPrimitive.int)
+                daemonPid = Files.readString(pidFile).trim().toLongOrNull()
+                val spawnedPid = requireNotNull(daemonPid) { "Detached daemon PID must be written to pidFile" }
+                assertTrue("Detached daemon PID must stay alive after exec_command exits", ProcessHandle.of(spawnedPid).map { it.isAlive }.orElse(false))
+
+                // Explicit kill_process on a running foreground session must succeed cleanly (no false TERMINATION_UNVERIFIED).
+                val fg = provider.callTool("exec_command", """{"command":"sleep 30","yield_ms":80}""", ctxA)
+                val fgSid = Json.parseToJsonElement(fg.resultJson).jsonObject["session_id"]!!.jsonPrimitive.content
+                val killed = provider.callTool("kill_process", """{"session_id":"$fgSid"}""", ctxA)
+                assertTrue("Explicit kill_process must succeed in preserveDetachedDaemons mode: ${killed.resultJson}", killed.success)
+                assertEquals(ToolOutcomeKind.COMPLETED, killed.outcomeKind)
+            }
+            // Must STILL be alive after DesktopProcessManager.close() finishes!
+            val survivingPid = requireNotNull(daemonPid)
+            assertTrue(
+                "Detached daemon must survive DesktopProcessManager.close()",
+                ProcessHandle.of(survivingPid).map { it.isAlive }.orElse(false),
+            )
+        } finally {
+            daemonPid?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
+        }
     }
 }

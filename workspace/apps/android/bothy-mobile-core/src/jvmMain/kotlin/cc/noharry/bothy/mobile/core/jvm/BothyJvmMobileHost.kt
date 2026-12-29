@@ -4,8 +4,15 @@ import cc.noharry.agent.appserver.JvmAppServerHost
 import cc.noharry.agent.appserver.core.AppServerConfig
 import cc.noharry.agent.appserver.models.CoreModelsPlugin
 import cc.noharry.agent.appserver.plugin.AppServerPlugin
+import cc.noharry.agent.kit.workspace.VirtualWorkspaceAdapter
 import cc.noharry.agent.spi.ToolProvider
 import cc.noharry.agent.store.SessionStore
+import cc.noharry.agent.vfs.VfsFileSource
+import cc.noharry.agent.vfs.VfsFileSystem
+import cc.noharry.agent.vfs.VfsMount
+import cc.noharry.agent.vfs.VfsMountMode
+import cc.noharry.agent.vfs.VfsPath
+import cc.noharry.agent.vfs.VfsWorkspaceManifest
 import cc.noharry.bothy.mobile.core.MOBILE_INITIAL_APPROVAL_MODE
 import cc.noharry.bothy.mobile.core.MOBILE_SERVER_NAME
 import cc.noharry.bothy.mobile.core.MOBILE_SERVER_VERSION
@@ -50,6 +57,7 @@ object BothyJvmMobileHost {
                 )
             },
             planModeSupplier = planModeSupplier,
+            workspaceAdapterProvider = { buildJvmWorkspaceAdapter(profileDir) },
         )
         val wrappedExtra = extraPlugins.map { MobilePlanModePlugin(it, planModeSupplier) }
         val opened = JvmAppServerHost.open(
@@ -85,4 +93,24 @@ object BothyJvmMobileHost {
         systemInstructions = MOBILE_SYSTEM_INSTRUCTIONS,
         plugins = base.plugins,
     )
+
+    private fun buildJvmWorkspaceAdapter(profileDir: File): VirtualWorkspaceAdapter {
+        val wsDir = File(profileDir, "workspace").apply { mkdirs() }
+        val scratchDir = File(profileDir, "scratch").apply { mkdirs() }
+        val wsSource = VfsFileSource(wsDir)
+        val scratchSource = VfsFileSource(scratchDir)
+        val manifest = VfsWorkspaceManifest(
+            schemaVersion = 1,
+            vfsContractVersion = "1.0",
+            bundleVersion = null,
+            workspaceRoot = VfsPath("/"),
+            mounts = listOf(
+                VfsMount("workspace", "file://workspace", VfsPath("/workspace"), VfsMountMode.READ_WRITE, 10),
+                VfsMount("scratch", "file://scratch", VfsPath("/scratch"), VfsMountMode.READ_WRITE, 20),
+            ),
+        )
+        return VirtualWorkspaceAdapter(VfsFileSystem(manifest) { uri ->
+            if (uri == "file://scratch") scratchSource else wsSource
+        })
+    }
 }

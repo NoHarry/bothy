@@ -51,6 +51,9 @@ class InstanceRolloutSummary:
     output_tokens: int
     error_code: str | None = None
     resolved: bool | None = None
+    evaluation_status: str = "OK"
+    attempt_count: int = 1
+    attempts: tuple[dict[str, Any], ...] = ()
 
 
 def render_trajectory_text(
@@ -118,10 +121,10 @@ def atomic_write_json(path: Path, payload: Any) -> None:
 
 
 def build_preds_json(records: dict[str, dict[str, Any]], canonical_model: str) -> dict[str, dict[str, str]]:
-    """Build SWE-bench-Live `preds.json` mapping `{instance_id: {model_patch, model_name_or_path}}`."""
+    """Build SWE-bench-Live `preds.json`, preserving each retained record's original model_name_or_path."""
     return {
         iid: {
-            "model_name_or_path": canonical_model,
+            "model_name_or_path": str(rec.get("model_name_or_path") or canonical_model),
             "model_patch": str(rec.get("model_patch") or ""),
         }
         for iid, rec in sorted(records.items())
@@ -146,11 +149,13 @@ def summarize_rollouts(summaries: list[InstanceRolloutSummary]) -> dict[str, Any
     ) / 1_000_000.0
     resolved_count = sum(1 for s in summaries if s.resolved is True)
     evaluated_count = sum(1 for s in summaries if s.resolved is not None)
+    eval_timeouts = sum(1 for s in summaries if s.evaluation_status == "EVAL_TIMEOUT")
     non_empty = sum(1 for s in summaries if s.patch_bytes > 0)
     return {
         "tasks": n,
         "evaluated": evaluated_count,
         "resolved": resolved_count,
+        "eval_timeouts": eval_timeouts,
         "resolve_rate": (resolved_count / evaluated_count) if evaluated_count else None,
         "non_empty_patches": non_empty,
         "cache_hit_rate": (total_cache / total_in) if total_in else 0.0,

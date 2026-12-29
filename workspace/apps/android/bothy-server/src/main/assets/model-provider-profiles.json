@@ -46,7 +46,7 @@
       "label": "ollama api",
       "provider": "openai",
       "baseUrl": "https://ollama.com/v1",
-      "model": "deepseek-v4.1-flash",
+      "model": "deepseek-v4.1-flash:1214",
       "apiKey": "",
       "stream": true,
       "searchCapability": "none"
@@ -56,7 +56,7 @@
       "label": "ollama anthropic",
       "provider": "anthropic",
       "baseUrl": "https://ollama.com/v1",
-      "model": "deepseek-v4.1-flash",
+      "model": "deepseek-v4.1-flash:1214",
       "apiKey": "",
       "stream": true,
       "searchCapability": "none"

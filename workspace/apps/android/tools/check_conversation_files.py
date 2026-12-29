@@ -314,6 +314,11 @@ FUNCTION_EXCEPTIONS: dict[str, dict[str, tuple[str, set[str]]]] = {
         "loadSubagentKinds": ("load subagent kind overrides from preferences", {"getSharedPreferences"}),
         "saveSubagentKind": ("persist subagent kind overrides to preferences", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
     },
+    "bothy-server/src/main/java/cc/noharry/bothy/server/tools/BothyWorkspacePlugin.kt": {
+        "loadBothyBasicTools": ("load basic workspace tool toggle preferences", {"getSharedPreferences"}),
+        "setBothyBasicTool": ("persist basic workspace tool toggle preference", {"getSharedPreferences", ".edit", "SharedPreferences.put"}),
+        "enabledBothyBasicToolNames": ("read enabled basic workspace tool preferences", {"getSharedPreferences"}),
+    },
     "bothy-server/src/main/java/cc/noharry/bothy/server/tools/PlaygroundTool.kt": {
         "PlaygroundMode.prefs": ("open playground mode preference", {"getSharedPreferences"}),
         "PlaygroundMode.report": ("persist playground real-navigation mode toggle", {".edit", "SharedPreferences.put"}),

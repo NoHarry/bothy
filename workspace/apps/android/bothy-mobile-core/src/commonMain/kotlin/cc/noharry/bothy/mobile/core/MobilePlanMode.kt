@@ -5,6 +5,7 @@ import cc.noharry.agent.appserver.plugin.HostTurnLifecycleHook
 import cc.noharry.agent.appserver.plugin.PluginRegistrar
 import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
 import cc.noharry.agent.appserver.rpc.ExtensionRoute
+import cc.noharry.agent.kit.workspace.VirtualWorkspaceToolProvider
 import cc.noharry.agent.session.CompactionStrategy
 import cc.noharry.agent.session.CompletionHook
 import cc.noharry.agent.session.ContextContribution
@@ -42,6 +43,9 @@ object MobilePlanMode {
         MobileAskUserToolProvider.TOOL_ASK_USER,
         MobileTodoToolProvider.TOOL_UPDATE_TODO,
         MobileWebToolProvider.TOOL_WEB_FETCH,
+        VirtualWorkspaceToolProvider.TOOL_LIST_DIR,
+        VirtualWorkspaceToolProvider.TOOL_READ_FILE,
+        VirtualWorkspaceToolProvider.TOOL_GREP,
         "web_search",
         "android_observe",
         "calendar.search_events",

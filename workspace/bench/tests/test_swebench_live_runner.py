@@ -14,6 +14,8 @@ from bothy_bench.swebench_live.artifacts import (
 from bothy_bench.swebench_live.prompt import build_compliant_prompt
 from bothy_bench.swebench_live.runner import (
     SweBenchLiveConfig,
+    _disk_thresholds_bytes,
+    _is_image_protected,
     build_bothy_spec,
     default_image_name,
     select_instances,
@@ -48,8 +50,15 @@ def test_build_bothy_spec_is_unbounded_secret_free_and_disables_web_tools() -> N
     assert spec["reasoningEffort"] == "max"
     assert "maxModelRounds" not in spec
     assert "maxToolCallsPerTurn" not in spec
-    assert "maxWallClockMillis" not in spec
+    assert spec["maxWallClockMillis"] == (1500 - 120) * 1000
     assert "apiKey" not in spec
+
+    unbounded_spec = build_bothy_spec(
+        cfg=SweBenchLiveConfig(cooperative_wall_clock_margin_sec=None, coding_soft_budget_tokens=160_000),
+        prompt="Solve issue",
+    )
+    assert "maxWallClockMillis" not in unbounded_spec
+    assert unbounded_spec["codingSoftBudgetTokens"] == 160_000
 
 
 def test_select_instances_interleaves_repos_and_respects_limit() -> None:
@@ -127,3 +136,34 @@ def test_trajectory_text_preds_and_efficiency_summary(tmp_path: Path) -> None:
     assert metrics["resolved"] == 1
     assert metrics["resolve_rate"] == 1.0
     assert abs(metrics["cache_hit_rate"] - 0.95) < 1e-6
+
+
+def test_disk_thresholds_and_active_image_protection() -> None:
+    gib = 1024**3
+    assert _disk_thresholds_bytes(500 * gib) == (200 * gib, 30 * gib)
+    assert _disk_thresholds_bytes(145 * gib) == (25 * gib, 18 * gib)
+    protected = {
+        "starryzhang/sweb.eval.x86_64.hiyouga_1776_llama-factory-7505@sha256:abc",
+        "starryzhang/sweb.eval.x86_64.feast-dev_1776_feast-5036",
+    }
+    assert _is_image_protected(
+        "starryzhang/sweb.eval.x86_64.hiyouga_1776_llama-factory-7505",
+        "<none>",
+        "sha256:abc",
+        "sha256:img1",
+        protected,
+    )
+    assert _is_image_protected(
+        "starryzhang/sweb.eval.x86_64.feast-dev_1776_feast-5036",
+        "latest",
+        "<none>",
+        "sha256:img2",
+        protected,
+    )
+    assert not _is_image_protected(
+        "starryzhang/sweb.eval.x86_64.other_1776_repo-1",
+        "latest",
+        "<none>",
+        "sha256:img3",
+        protected,
+    )

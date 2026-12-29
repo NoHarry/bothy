@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 import json
 import os
 from pathlib import Path
@@ -21,6 +21,12 @@ from .artifacts import (
     render_trajectory_text,
     summarize_rollouts,
 )
+from .fingerprint import (
+    build_run_fingerprint,
+    fingerprints_compatible_for_resume,
+    load_run_fingerprint,
+)
+from .manifest import load_manifest, select_instances_from_manifest, validate_instance_id
 from .prompt import build_compliant_prompt
 
 _TRANSIENT_ERRORS = frozenset(
@@ -40,7 +46,7 @@ _PATCH_CMD = (
     "cd /testbed; "
     '[ -d .git ] || { g=$(find . -maxdepth 2 -mindepth 2 -type d -name .git -print -quit); '
     '[ -n "$g" ] && cd "${g%/.git}"; }; '
-    "git --no-pager diff HEAD --text"
+    "git --no-pager diff HEAD"
 )
 
 
@@ -63,11 +69,17 @@ class SweBenchLiveConfig:
     reasoning_effort: str | None = "max"
     workers: int = 8
     timeout_sec: int = 1500
+    eval_timeout_sec: int = 1200
     max_retries: int = 2
     eval_after_each: bool = True
     remove_image_after_eval: bool = True
     limit: int | None = None
     instance_ids: tuple[str, ...] | None = None
+    manifest_path: Path | None = None
+    resume: bool = False
+    force_resume: bool = False
+    cooperative_wall_clock_margin_sec: int | None = 120
+    coding_soft_budget_tokens: int | None = None
 
 
 def default_image_name(instance_id: str) -> str:
@@ -82,7 +94,7 @@ def build_bothy_spec(
     workspace_dir: str = "/testbed",
     storage_dir: str = "/tmp/bothy-storage",
 ) -> dict[str, Any]:
-    """Build a secret-free, unbounded, web-disabled DesktopSpecRunner JSON payload."""
+    """Build a secret-free, web-disabled DesktopSpecRunner JSON payload with cooperative wall-clock budget."""
     spec: dict[str, Any] = {
         "workspaceDir": workspace_dir,
         "storageDir": storage_dir,
@@ -99,6 +111,10 @@ def build_bothy_spec(
         "allowedParentEnvKeys": list(_PASSTHROUGH_ENV_KEYS),
         "turns": [prompt],
     }
+    if cfg.cooperative_wall_clock_margin_sec is not None and cfg.timeout_sec > cfg.cooperative_wall_clock_margin_sec:
+        spec["maxWallClockMillis"] = max(60, cfg.timeout_sec - cfg.cooperative_wall_clock_margin_sec) * 1000
+    if cfg.coding_soft_budget_tokens is not None and cfg.coding_soft_budget_tokens > 0:
+        spec["codingSoftBudgetTokens"] = cfg.coding_soft_budget_tokens
     if cfg.base_url:
         spec["baseUrl"] = cfg.base_url
     if cfg.reasoning_effort:
@@ -126,49 +142,192 @@ def select_instances(rows: list[dict[str, Any]], cfg: SweBenchLiveConfig) -> lis
     return interleaved
 
 
+def _detect_repo_roots() -> tuple[Path, Path | None]:
+    here = Path(__file__).resolve()
+    bothy_root = here
+    for parent in here.parents:
+        if (parent / ".git").exists():
+            bothy_root = parent
+            break
+    env_dir = os.environ.get("AGENT_RUNTIME_DIR", "").strip()
+    candidates = [
+        *( [Path(env_dir).expanduser()] if env_dir else [] ),
+        bothy_root.parent / "kmp-agent-runtime",
+        bothy_root.parent / "android-agent-runtime",
+    ]
+    for candidate in candidates:
+        if (candidate / ".git").exists():
+            return bothy_root, candidate.resolve()
+    return bothy_root, None
+
+
+def _prepare_output_dir_and_fingerprint(
+    cfg: SweBenchLiveConfig,
+    instance_ids: list[str],
+    manifest_name: str | None,
+    manifest_sha256: str | None,
+) -> dict[str, Any]:
+    bothy_root, runtime_root = _detect_repo_roots()
+    current_fp = build_run_fingerprint(
+        bothy_repo_dir=bothy_root,
+        runtime_repo_dir=runtime_root,
+        swebench_repo_dir=cfg.swebench_repo_dir,
+        bothy_cache_dir=cfg.bothy_cache_dir,
+        dataset=cfg.dataset,
+        split=cfg.split,
+        manifest_name=manifest_name,
+        manifest_sha256=manifest_sha256,
+        instance_ids=instance_ids,
+        protocol=cfg.protocol,
+        api=cfg.api,
+        base_url=cfg.base_url,
+        model=cfg.model,
+        canonical_model=cfg.canonical_model,
+        reasoning_effort=cfg.reasoning_effort,
+        workers=cfg.workers,
+        timeout_sec=cfg.timeout_sec,
+        eval_timeout_sec=cfg.eval_timeout_sec,
+        max_retries=cfg.max_retries,
+        cooperative_wall_clock_margin_sec=cfg.cooperative_wall_clock_margin_sec,
+        coding_soft_budget_tokens=cfg.coding_soft_budget_tokens,
+    )
+    has_existing = (
+        (cfg.output_dir / "preds.json").is_file()
+        or (cfg.output_dir / "run_fingerprint.json").is_file()
+        or ((cfg.output_dir / "trajs").is_dir() and any((cfg.output_dir / "trajs").iterdir()))
+    )
+    fp_path = cfg.output_dir / "run_fingerprint.json"
+    if has_existing:
+        if not cfg.resume:
+            raise RuntimeError(
+                f"Output directory '{cfg.output_dir}' already contains run artifacts; "
+                "use a fresh --output-dir or pass --resume explicitly."
+            )
+        saved_fp = load_run_fingerprint(cfg.output_dir)
+        if saved_fp is None:
+            if not cfg.force_resume:
+                raise RuntimeError(
+                    f"Output directory '{cfg.output_dir}' has existing artifacts without run_fingerprint.json; "
+                    "refusing to mix provenance (use a fresh --output-dir or pass --force-resume)."
+                )
+            cfg.output_dir.mkdir(parents=True, exist_ok=True)
+            audited = {
+                "schema_version": 1,
+                "legacy_unfingerprinted_origin": True,
+                "resume_overrides": [current_fp],
+            }
+            atomic_write_json(fp_path, audited)
+            return audited
+        if not cfg.force_resume:
+            compatible, mismatches = fingerprints_compatible_for_resume(saved_fp, current_fp)
+            if not compatible:
+                raise RuntimeError(
+                    "Refusing to resume into mismatched output_dir "
+                    f"(pass --force-resume to override): {'; '.join(mismatches[:5])}"
+                )
+        else:
+            overrides = list(saved_fp.get("resume_overrides") or [])
+            overrides.append(current_fp)
+            updated = dict(saved_fp)
+            updated["resume_overrides"] = overrides
+            atomic_write_json(fp_path, updated)
+            return updated
+        return saved_fp
+    cfg.output_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(fp_path, current_fp)
+    return current_fp
+
+
 def run_swebench_live(cfg: SweBenchLiveConfig) -> dict[str, Any]:
     """Execute full compliant SWE-bench-Live rollout + official evaluation pipeline."""
+    if cfg.manifest_path is not None and (cfg.limit is not None or cfg.instance_ids is not None):
+        raise ValueError("--manifest cannot be combined with --limit or --instance-ids.")
     api_key = os.environ.get(cfg.api_key_env, "").strip()
     if not api_key:
         raise RuntimeError(f"Missing required API key environment variable: {cfg.api_key_env}")
+    manifest = load_manifest(cfg.manifest_path) if cfg.manifest_path is not None else None
+    dataset_name = manifest.dataset if manifest is not None else cfg.dataset
+    split_name = manifest.split if manifest is not None else cfg.split
+    cfg = replace(
+        cfg,
+        dataset=dataset_name,
+        split=split_name,
+        output_dir=cfg.output_dir.resolve(),
+        bothy_cache_dir=cfg.bothy_cache_dir.resolve(),
+        swebench_repo_dir=cfg.swebench_repo_dir.resolve(),
+        # Preserve virtualenv symlink path (pyvenv.cfg lookup depends on argv[0] staying inside the venv!).
+        eval_python=Path(os.path.abspath(cfg.eval_python)),
+        manifest_path=cfg.manifest_path.resolve() if cfg.manifest_path is not None else None,
+    )
+
     from datasets import load_dataset
 
     ds = load_dataset(cfg.dataset, split=cfg.split)
-    instances = select_instances([dict(r) for r in ds], cfg)
-    cfg.output_dir.mkdir(parents=True, exist_ok=True)
+    rows = [dict(r) for r in ds]
+    instances = select_instances_from_manifest(rows, manifest) if manifest is not None else select_instances(rows, cfg)
+    instance_ids = [validate_instance_id(str(i["instance_id"])) for i in instances]
+    _prepare_output_dir_and_fingerprint(
+        cfg,
+        instance_ids=instance_ids,
+        manifest_name=manifest.name if manifest else None,
+        manifest_sha256=manifest.manifest_sha256 if manifest else None,
+    )
     lock = threading.Lock()
-    pull_sem = threading.Semaphore(4)
+    disk_cond = threading.Condition(lock)
+    active_images: dict[str, int] = {}
+    pull_slots = 4 if shutil.disk_usage("/").total >= 250 * 1024**3 else 2
+    pull_sem = threading.Semaphore(pull_slots)
     repo_locks: dict[str, threading.Lock] = {}
     preds_records = _load_existing_records(cfg.output_dir)
     summaries: list[InstanceRolloutSummary] = []
+    pending: list[dict[str, Any]] = []
 
-    print(f"[bothy-swebench-live] dataset={cfg.dataset} split={cfg.split} tasks={len(instances)} workers={cfg.workers}", flush=True)
-    with ThreadPoolExecutor(max_workers=cfg.workers) as pool:
-        futs = {
-            pool.submit(_process_one_instance, inst, cfg, api_key, lock, pull_sem, repo_locks, preds_records): inst["instance_id"]
-            for inst in instances
-        }
-        for fut in as_completed(futs):
-            iid = futs[fut]
-            try:
-                summary = fut.result()
-            except Exception as exc:
-                err_dir = cfg.output_dir / "trajs" / iid
-                err_dir.mkdir(parents=True, exist_ok=True)
-                (err_dir / "runner_error.txt").write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
-                summary = InstanceRolloutSummary(
-                    instance_id=iid, repo="", ok=False, status="RUNNER_ERROR",
-                    duration_sec=0.0, tool_calls=0, patch_bytes=0,
-                    input_tokens=0, cached_tokens=0, output_tokens=0, error_code=type(exc).__name__,
-                )
-            summaries.append(summary)
-            tag = "PASS" if summary.resolved is True else ("FAIL" if summary.resolved is False else summary.status)
-            print(
-                f"[{len(summaries)}/{len(instances)}] {tag} {iid} "
-                f"dur={summary.duration_sec:.0f}s patch={summary.patch_bytes}B "
-                f"in={summary.input_tokens} cache={summary.cached_tokens} out={summary.output_tokens}",
-                flush=True,
-            )
+    print(
+        f"[bothy-swebench-live] dataset={dataset_name} split={split_name} "
+        f"manifest={manifest.name if manifest else 'none'} "
+        f"tasks={len(instances)} workers={cfg.workers} pull_slots={pull_slots}",
+        flush=True,
+    )
+    for inst in instances:
+        cached = _try_load_completed_summary(inst, cfg, preds_records)
+        if cached is not None:
+            summaries.append(cached)
+            _print_progress(len(summaries), len(instances), cached)
+        else:
+            pending.append(inst)
+
+    if pending:
+        with ThreadPoolExecutor(max_workers=cfg.workers) as pool:
+            futs = {
+                pool.submit(
+                    _process_one_instance,
+                    inst,
+                    cfg,
+                    api_key,
+                    lock,
+                    disk_cond,
+                    active_images,
+                    pull_sem,
+                    repo_locks,
+                    preds_records,
+                ): inst["instance_id"]
+                for inst in pending
+            }
+            for fut in as_completed(futs):
+                iid = futs[fut]
+                try:
+                    summary = fut.result()
+                except Exception as exc:
+                    err_dir = cfg.output_dir / "trajs" / iid
+                    err_dir.mkdir(parents=True, exist_ok=True)
+                    (err_dir / "runner_error.txt").write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
+                    summary = InstanceRolloutSummary(
+                        instance_id=iid, repo="", ok=False, status="RUNNER_ERROR",
+                        duration_sec=0.0, tool_calls=0, patch_bytes=0,
+                        input_tokens=0, cached_tokens=0, output_tokens=0, error_code=type(exc).__name__,
+                    )
+                summaries.append(summary)
+                _print_progress(len(summaries), len(instances), summary)
 
     preds_path = cfg.output_dir / "preds.json"
     atomic_write_json(preds_path, build_preds_json(preds_records, cfg.canonical_model))
@@ -177,6 +336,31 @@ def run_swebench_live(cfg: SweBenchLiveConfig) -> dict[str, Any]:
     metrics = summarize_rollouts(summaries)
     atomic_write_json(cfg.output_dir / "efficiency_summary.json", metrics)
     return metrics
+
+
+def _print_progress(done: int, total: int, summary: InstanceRolloutSummary) -> None:
+    tag = "PASS" if summary.resolved is True else ("FAIL" if summary.resolved is False else summary.status)
+    print(
+        f"[{done}/{total}] {tag} {summary.instance_id} "
+        f"dur={summary.duration_sec:.0f}s patch={summary.patch_bytes}B "
+        f"in={summary.input_tokens} cache={summary.cached_tokens} out={summary.output_tokens}",
+        flush=True,
+    )
+
+
+def _try_load_completed_summary(
+    inst: dict[str, Any],
+    cfg: SweBenchLiveConfig,
+    preds_records: dict[str, dict[str, Any]],
+) -> InstanceRolloutSummary | None:
+    iid = str(inst["instance_id"])
+    meta_path = cfg.output_dir / "trajs" / iid / "rollout_summary.json"
+    eval_report_path = cfg.output_dir / "eval_logs" / iid / "report.json"
+    if meta_path.is_file() and iid in preds_records:
+        summary = _summary_from_cached(meta_path, eval_report_path)
+        if not cfg.eval_after_each or summary.resolved is not None or summary.evaluation_status == "EVAL_TIMEOUT" or summary.patch_bytes == 0:
+            return summary
+    return None
 
 
 def _load_existing_records(output_dir: Path) -> dict[str, dict[str, Any]]:
@@ -195,6 +379,8 @@ def _process_one_instance(
     cfg: SweBenchLiveConfig,
     api_key: str,
     lock: threading.Lock,
+    disk_cond: threading.Condition,
+    active_images: dict[str, int],
     pull_sem: threading.Semaphore,
     repo_locks: dict[str, threading.Lock],
     preds_records: dict[str, dict[str, Any]],
@@ -206,39 +392,48 @@ def _process_one_instance(
     meta_path = traj_dir / "rollout_summary.json"
     eval_report_path = cfg.output_dir / "eval_logs" / iid / "report.json"
 
-    if meta_path.is_file() and iid in preds_records:
-        summary = _summary_from_cached(meta_path, eval_report_path)
-        if not cfg.eval_after_each or summary.resolved is not None or summary.patch_bytes == 0:
-            return summary
+    cached = _try_load_completed_summary(inst, cfg, preds_records)
+    if cached is not None:
+        return cached
 
     with lock:
         repo_lock = repo_locks.setdefault(repo, threading.Lock())
     res_cached = traj_dir / "container_out" / "bothy-result.json"
-    if res_cached.is_file() and iid in preds_records:
-        result = json.loads(res_cached.read_text(encoding="utf-8"))
-        patch = str((preds_records[iid] or {}).get("model_patch") or "")
-        dur_sec = float(result.get("durationMs") or 0) / 1000.0
-        _docker_pull(image, pull_sem, repo_lock)
-        resolved = _maybe_evaluate_single(iid=iid, image=image, patch=patch, cfg=cfg, traj_dir=traj_dir, eval_report_path=eval_report_path)
-        summary = _build_summary(iid=iid, repo=repo, result=result, patch=patch, dur_sec=dur_sec, resolved=resolved)
-        atomic_write_json(meta_path, summary.__dict__)
+    acquired_image = False
+    try:
+        if res_cached.is_file() and iid in preds_records:
+            result = json.loads(res_cached.read_text(encoding="utf-8"))
+            patch = str((preds_records[iid] or {}).get("model_patch") or "")
+            dur_sec = float(result.get("durationMs") or 0) / 1000.0
+            _acquire_and_pull_image(image, pull_sem, repo_lock, disk_cond, active_images, allow_prune=cfg.remove_image_after_eval)
+            acquired_image = True
+            resolved, eval_status = _maybe_evaluate_single(iid=iid, image=image, patch=patch, cfg=cfg, traj_dir=traj_dir, eval_report_path=eval_report_path)
+            summary = _build_summary(iid=iid, repo=repo, result=result, patch=patch, dur_sec=dur_sec, resolved=resolved, evaluation_status=eval_status)
+            atomic_write_json(meta_path, _summary_to_json(summary))
+            return summary
+
+        # STRICT COMPLIANCE: only `problem_statement` and `docker_image` are passed to rollout.
+        prompt = build_compliant_prompt(str(inst["problem_statement"]), workspace_dir="/testbed")
+        traj_dir.mkdir(parents=True, exist_ok=True)
+        _acquire_and_pull_image(image, pull_sem, repo_lock, disk_cond, active_images, allow_prune=cfg.remove_image_after_eval)
+        acquired_image = True
+        result, patch, dur_sec, attempts = _run_with_retries(iid=iid, image=image, prompt=prompt, cfg=cfg, api_key=api_key, traj_dir=traj_dir)
+        _write_rollout_artifacts(iid=iid, cfg=cfg, prompt=prompt, result=result, patch=patch, traj_dir=traj_dir)
+
+        with lock:
+            preds_records[iid] = {"model_name_or_path": cfg.canonical_model, "model_patch": patch}
+            atomic_write_json(cfg.output_dir / "preds.json", build_preds_json(preds_records, cfg.canonical_model))
+
+        resolved, eval_status = _maybe_evaluate_single(iid=iid, image=image, patch=patch, cfg=cfg, traj_dir=traj_dir, eval_report_path=eval_report_path)
+        summary = _build_summary(
+            iid=iid, repo=repo, result=result, patch=patch, dur_sec=dur_sec,
+            resolved=resolved, evaluation_status=eval_status, attempts=attempts,
+        )
+        atomic_write_json(meta_path, _summary_to_json(summary))
         return summary
-
-    # STRICT COMPLIANCE: only `problem_statement` and `docker_image` are passed to rollout.
-    prompt = build_compliant_prompt(str(inst["problem_statement"]), workspace_dir="/testbed")
-    traj_dir.mkdir(parents=True, exist_ok=True)
-    _docker_pull(image, pull_sem, repo_lock)
-    result, patch, dur_sec = _run_with_retries(iid=iid, image=image, prompt=prompt, cfg=cfg, api_key=api_key, traj_dir=traj_dir)
-    _write_rollout_artifacts(iid=iid, cfg=cfg, prompt=prompt, result=result, patch=patch, traj_dir=traj_dir)
-
-    with lock:
-        preds_records[iid] = {"model_name_or_path": cfg.canonical_model, "model_patch": patch}
-        atomic_write_json(cfg.output_dir / "preds.json", build_preds_json(preds_records, cfg.canonical_model))
-
-    resolved = _maybe_evaluate_single(iid=iid, image=image, patch=patch, cfg=cfg, traj_dir=traj_dir, eval_report_path=eval_report_path)
-    summary = _build_summary(iid=iid, repo=repo, result=result, patch=patch, dur_sec=dur_sec, resolved=resolved)
-    atomic_write_json(meta_path, summary.__dict__)
-    return summary
+    finally:
+        if acquired_image:
+            _release_image(image=image, iid=iid, remove=cfg.remove_image_after_eval, disk_cond=disk_cond, active_images=active_images)
 
 
 def _run_with_retries(
@@ -249,18 +444,54 @@ def _run_with_retries(
     cfg: SweBenchLiveConfig,
     api_key: str,
     traj_dir: Path,
-) -> tuple[dict[str, Any], str, float]:
+) -> tuple[dict[str, Any], str, float, list[dict[str, Any]]]:
     last_result: dict[str, Any] = {"ok": False, "status": "FAILED", "turns": []}
     last_patch = ""
+    attempts: list[dict[str, Any]] = []
     t0 = time.monotonic()
     for attempt in range(cfg.max_retries + 1):
+        at0 = time.monotonic()
         res, patch = _run_single_container_rollout(iid=iid, image=image, prompt=prompt, cfg=cfg, api_key=api_key, traj_dir=traj_dir)
         last_result, last_patch = res, patch
         err_code = _first_error_code(res)
-        if res.get("ok") or err_code not in _TRANSIENT_ERRORS or attempt >= cfg.max_retries:
+        a_in, a_out, a_cache = extract_token_totals(res)
+        attempts.append(
+            {
+                "attempt": attempt + 1,
+                "ok": bool(res.get("ok")),
+                "status": str(res.get("status") or "UNKNOWN"),
+                "error_code": err_code,
+                "duration_sec": round(time.monotonic() - at0, 1),
+                "patch_bytes": len(patch.encode("utf-8")),
+                "input_tokens": a_in,
+                "cached_tokens": a_cache,
+                "output_tokens": a_out,
+            }
+        )
+        # Never retry once substantive workspace edits exist or on non-transient errors (preserves Pass@1 integrity).
+        if res.get("ok") or patch.strip() or err_code not in _TRANSIENT_ERRORS or attempt >= cfg.max_retries:
             break
         time.sleep(3 * (attempt + 1))
-    return last_result, last_patch, time.monotonic() - t0
+    return last_result, last_patch, time.monotonic() - t0, attempts
+
+
+def _stop_in_container_agent(cname: str) -> None:
+    """Terminate the Bothy JVM inside the container using POSIX /proc scan (works even without pkill)."""
+    kill_script = (
+        'for sig in TERM KILL; do '
+        '  found=0; '
+        '  for p in /proc/[0-9]*; do '
+        '    pid="${p#/proc/}"; [ "$pid" = "1" ] && continue; '
+        '    cmd=$(tr "\\0" " " < "$p/cmdline" 2>/dev/null || true); '
+        '    case "$cmd" in *BothyTuiMainKt*|*/opt/bothy/jre/bin/java*|*bothy-harbor*) '
+        '      kill -"$sig" "$pid" 2>/dev/null || true; found=1 ;; '
+        '    esac; '
+        '  done; '
+        '  [ "$found" = "0" ] && break; '
+        '  sleep 2; '
+        'done'
+    )
+    subprocess.run(["docker", "exec", cname, "sh", "-c", kill_script], timeout=30, capture_output=True, check=False)
 
 
 def _run_single_container_rollout(
@@ -272,9 +503,15 @@ def _run_single_container_rollout(
     api_key: str,
     traj_dir: Path,
 ) -> tuple[dict[str, Any], str]:
+    iid = validate_instance_id(iid)
     cname = f"bothy-swelive-{iid.lower().replace('_', '-').replace('/', '-')[:44]}-{os.getpid()}-{threading.get_ident()}"
     out_dir_host = traj_dir / "container_out"
     out_dir_host.mkdir(parents=True, exist_ok=True)
+    # Remove any stale output from an earlier retry attempt before launching.
+    (out_dir_host / "bothy-result.json").unlink(missing_ok=True)
+    (out_dir_host / "bothy-run.log").unlink(missing_ok=True)
+    timed_out = False
+    patch = ""
     try:
         subprocess.run(
             [
@@ -300,23 +537,30 @@ def _run_single_container_rollout(
         )
         exec_env = dict(os.environ)
         exec_env[cfg.api_key_env] = api_key
-        subprocess.run(
-            ["docker", "exec", "-e", cfg.api_key_env, cname, "sh", "-c", run_cmd],
-            env=exec_env, timeout=cfg.timeout_sec, capture_output=True, text=True, check=False,
-        )
+        try:
+            subprocess.run(
+                ["docker", "exec", "-e", cfg.api_key_env, cname, "sh", "-c", run_cmd],
+                env=exec_env, timeout=cfg.timeout_sec, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _stop_in_container_agent(cname)
         diff_proc = subprocess.run(
             ["docker", "exec", cname, "bash", "-lc", _PATCH_CMD],
-            timeout=120, capture_output=True, text=True, check=False,
+            timeout=120, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
         )
         patch = diff_proc.stdout if diff_proc.returncode == 0 else ""
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "status": "TIMEOUT", "turns": [{"error": {"code": "TIMEOUT", "message": "Rollout timed out."}}]}, ""
     finally:
         subprocess.run(["docker", "rm", "-f", cname], capture_output=True, check=False)
 
     res_path = out_dir_host / "bothy-result.json"
     if res_path.is_file():
-        return json.loads(res_path.read_text(encoding="utf-8")), patch
+        loaded = json.loads(res_path.read_text(encoding="utf-8"))
+        if timed_out and loaded.get("ok"):
+            loaded["status"] = "TIMEOUT_SALVAGED"
+        return loaded, patch
+    if timed_out:
+        return {"ok": False, "status": "TIMEOUT", "turns": [{"error": {"code": "TIMEOUT", "message": "Rollout timed out."}}]}, patch
     return {"ok": False, "status": "NO_RESULT", "turns": []}, patch
 
 
@@ -375,13 +619,11 @@ def _maybe_evaluate_single(
     cfg: SweBenchLiveConfig,
     traj_dir: Path,
     eval_report_path: Path,
-) -> bool | None:
+) -> tuple[bool | None, str]:
     if not cfg.eval_after_each:
-        return None
+        return None, "NOT_EVALUATED"
     if not patch.strip():
-        if cfg.remove_image_after_eval:
-            subprocess.run(["docker", "rmi", "-f", image], capture_output=True, check=False)
-        return False
+        return False, "SKIPPED_EMPTY"
     single_pred = traj_dir / "pred_single.json"
     atomic_write_json(single_pred, {iid: {"model_name_or_path": cfg.canonical_model, "model_patch": patch}})
     eval_out = cfg.output_dir / "eval_logs"
@@ -394,16 +636,27 @@ def _maybe_evaluate_single(
         "--output_dir", str(eval_out),
         "--workers", "1", "--overwrite", "0",
     ]
-    if cfg.remove_image_after_eval:
-        cmd.append("--remove-image")
     try:
-        subprocess.run(cmd, cwd=str(cfg.swebench_repo_dir), timeout=900, capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cfg.swebench_repo_dir),
+            timeout=cfg.eval_timeout_sec,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         _cleanup_eval_containers_for(iid)
-        if cfg.remove_image_after_eval:
-            subprocess.run(["docker", "rmi", "-f", image], capture_output=True, check=False)
-        return False
-    return _read_resolved(eval_report_path)
+        return None, "EVAL_TIMEOUT"
+    resolved = _read_resolved(eval_report_path)
+    if resolved is None and (proc.returncode != 0 or proc.stderr):
+        (traj_dir / "eval_error.txt").write_text(
+            f"returncode={proc.returncode}\nSTDOUT:\n{(proc.stdout or '')[-4000:]}\nSTDERR:\n{(proc.stderr or '')[-4000:]}\n",
+            encoding="utf-8",
+        )
+    return resolved, ("OK" if resolved is not None else "MISSING")
 
 
 def _cleanup_eval_containers_for(iid: str) -> None:
@@ -426,7 +679,7 @@ def _collect_official_results(cfg: SweBenchLiveConfig, preds_path: Path, instanc
         "--output_dir", str(eval_out),
         "--workers", "1", "--overwrite", "0", "--collect-only",
     ]
-    if cfg.limit is not None or cfg.instance_ids is not None:
+    if cfg.limit is not None or cfg.instance_ids is not None or cfg.manifest_path is not None:
         cmd.extend(["--instance_ids", *instance_ids])
     subprocess.run(cmd, cwd=str(cfg.swebench_repo_dir), check=False)
     src = eval_out / "results.json"
@@ -434,26 +687,120 @@ def _collect_official_results(cfg: SweBenchLiveConfig, preds_path: Path, instanc
         (cfg.output_dir / "results.json").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
 
 
-def _docker_pull(image: str, pull_sem: threading.Semaphore, repo_lock: threading.Lock, retries: int = 3) -> None:
+def _disk_thresholds_bytes(total_bytes: int) -> tuple[int, int]:
+    """Return (prune_threshold_bytes, wait_threshold_bytes) scaled safely to root volume size."""
+    gib = 1024**3
+    if total_bytes >= 250 * gib:
+        return 200 * gib, 30 * gib
+    return 25 * gib, 18 * gib
+
+
+def _is_image_protected(repo: str, tag: str, digest: str, img_id: str, protected: set[str]) -> bool:
+    candidates = {img_id, repo}
+    if tag and tag != "<none>":
+        candidates.add(f"{repo}:{tag}")
+    if digest and digest != "<none>":
+        candidates.add(f"{repo}@{digest}")
+    for ref in protected:
+        if ref in candidates:
+            return True
+        if "@" in ref and ref.split("@", 1)[0] == repo:
+            return True
+        if ":" in ref and ref.split(":", 1)[0] == repo:
+            return True
+    return False
+
+
+def _prune_inactive_swebench_images(protected: set[str], disk_cond: threading.Condition, active_images: dict[str, int]) -> None:
+    """Remove only non-active SWE-bench image tags atomically against `active_images`."""
+    proc = subprocess.run(
+        ["docker", "images", "--no-trunc", "--digests", "--format", "{{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.ID}}"],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        return
+    for line in (proc.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) != 4:
+            continue
+        repo, tag, digest, img_id = parts
+        if not repo.startswith("starryzhang/sweb.eval."):
+            continue
+        target_ref = f"{repo}:{tag}" if tag and tag != "<none>" else (f"{repo}@{digest}" if digest and digest != "<none>" else img_id)
+        with disk_cond:
+            live_protected = protected | set(active_images.keys())
+            if _is_image_protected(repo, tag, digest, img_id, live_protected):
+                continue
+            subprocess.run(["docker", "rmi", "-f", target_ref], capture_output=True, check=False)
+
+
+def _acquire_and_pull_image(
+    image: str,
+    pull_sem: threading.Semaphore,
+    repo_lock: threading.Lock,
+    disk_cond: threading.Condition,
+    active_images: dict[str, int],
+    *,
+    allow_prune: bool = True,
+    retries: int = 3,
+) -> None:
     with repo_lock:
-        inspect = subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False)
-        if inspect.returncode == 0:
-            return
+        with disk_cond:
+            inspect = subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False)
+            if inspect.returncode == 0:
+                active_images[image] = active_images.get(image, 0) + 1
+                return
         with pull_sem:
-            if shutil.disk_usage("/").free < 200 * 1024**3:
-                subprocess.run(["docker", "image", "prune", "-af"], capture_output=True, check=False)
+            usage = shutil.disk_usage("/")
+            prune_threshold, wait_threshold = _disk_thresholds_bytes(usage.total)
+            while True:
+                if allow_prune and shutil.disk_usage("/").free < prune_threshold:
+                    _prune_inactive_swebench_images({image}, disk_cond, active_images)
+                with disk_cond:
+                    free_now = shutil.disk_usage("/").free
+                    if free_now >= wait_threshold or not active_images:
+                        active_images[image] = active_images.get(image, 0) + 1
+                        break
+                    disk_cond.wait(timeout=10.0)
             last_err = ""
-            for attempt in range(retries):
-                try:
-                    proc = subprocess.run(["docker", "pull", image], timeout=600, capture_output=True, text=True, check=False)
-                    if proc.returncode == 0:
-                        return
-                    last_err = (proc.stderr or proc.stdout or "").strip()
-                except subprocess.TimeoutExpired:
-                    last_err = "docker pull timed out after 600s"
-                if attempt + 1 < retries:
-                    time.sleep(3 * (attempt + 1))
-            raise RuntimeError(f"docker pull failed for {image}: {last_err}")
+            try:
+                for attempt in range(retries):
+                    try:
+                        proc = subprocess.run(["docker", "pull", image], timeout=600, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                        if proc.returncode == 0:
+                            return
+                        last_err = (proc.stderr or proc.stdout or "").strip()
+                    except subprocess.TimeoutExpired:
+                        last_err = "docker pull timed out after 600s"
+                    if attempt + 1 < retries:
+                        time.sleep(3 * (attempt + 1))
+                raise RuntimeError(f"docker pull failed for {image}: {last_err}")
+            except Exception:
+                _release_image(image=image, iid="", remove=False, disk_cond=disk_cond, active_images=active_images)
+                raise
+
+
+def _release_image(
+    *,
+    image: str,
+    iid: str,
+    remove: bool,
+    disk_cond: threading.Condition,
+    active_images: dict[str, int],
+) -> None:
+    with disk_cond:
+        remaining = active_images.get(image, 1) - 1
+        if remaining <= 0:
+            active_images.pop(image, None)
+            if remove:
+                subprocess.run(["docker", "rmi", "-f", image], capture_output=True, check=False)
+                if iid:
+                    fallback = default_image_name(iid)
+                    if fallback != image:
+                        subprocess.run(["docker", "rmi", "-f", fallback], capture_output=True, check=False)
+        else:
+            active_images[image] = remaining
+        disk_cond.notify_all()
 
 
 def _first_error_code(result: dict[str, Any]) -> str | None:
@@ -483,8 +830,16 @@ def _build_summary(
     patch: str,
     dur_sec: float,
     resolved: bool | None,
+    evaluation_status: str = "OK",
+    attempts: list[dict[str, Any]] | None = None,
 ) -> InstanceRolloutSummary:
-    inp, out, cache = extract_token_totals(result)
+    attempt_tuple = tuple(attempts or ())
+    if attempt_tuple:
+        inp = sum(int(a.get("input_tokens") or 0) for a in attempt_tuple)
+        cache = sum(int(a.get("cached_tokens") or 0) for a in attempt_tuple)
+        out = sum(int(a.get("output_tokens") or 0) for a in attempt_tuple)
+    else:
+        inp, out, cache = extract_token_totals(result)
     tools = sum(int(t.get("toolCallCount") or 0) for t in (result.get("turns") or []) if isinstance(t, dict))
     return InstanceRolloutSummary(
         instance_id=iid,
@@ -499,12 +854,26 @@ def _build_summary(
         output_tokens=out,
         error_code=_first_error_code(result),
         resolved=resolved,
+        evaluation_status=evaluation_status,
+        attempt_count=max(1, len(attempt_tuple)),
+        attempts=attempt_tuple,
     )
 
 
+def _summary_to_json(summary: InstanceRolloutSummary) -> dict[str, Any]:
+    out = dict(summary.__dict__)
+    out["attempts"] = list(summary.attempts)
+    return out
+
+
 def _summary_from_cached(meta_path: Path, eval_report_path: Path) -> InstanceRolloutSummary:
-    d = json.loads(meta_path.read_text(encoding="utf-8"))
+    raw = json.loads(meta_path.read_text(encoding="utf-8"))
     resolved = _read_resolved(eval_report_path)
     if resolved is not None:
-        d["resolved"] = resolved
-    return InstanceRolloutSummary(**d)
+        raw["resolved"] = resolved
+        raw.setdefault("evaluation_status", "OK")
+    if isinstance(raw.get("attempts"), list):
+        raw["attempts"] = tuple(raw["attempts"])
+    valid_keys = {f.name for f in fields(InstanceRolloutSummary)}
+    filtered = {k: v for k, v in raw.items() if k in valid_keys}
+    return InstanceRolloutSummary(**filtered)

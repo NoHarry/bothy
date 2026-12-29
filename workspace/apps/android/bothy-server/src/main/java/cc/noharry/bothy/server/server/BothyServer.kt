@@ -27,6 +27,7 @@ import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.agent.appserver.protocol.transport.BoundedMessageChannel
 import cc.noharry.agent.appserver.protocol.transport.MessageChannel
 import cc.noharry.agent.device.appserver.DeviceToolsPlugin
+import cc.noharry.agent.kit.compaction.TieredCompactionStrategy
 import cc.noharry.agent.model.WireModelClientFactory
 import cc.noharry.bothy.protocol.ON_DEVICE_PROFILE_ID
 import cc.noharry.bothy.server.BuildConfig
@@ -37,7 +38,9 @@ import cc.noharry.bothy.server.model.BothyHttpSupport
 import cc.noharry.bothy.server.model.BothyModels
 import cc.noharry.bothy.server.model.ProviderConfig
 import cc.noharry.bothy.server.model.buildConfigValues
+import cc.noharry.bothy.server.mcp.BothyMcpPlugin
 import cc.noharry.bothy.server.tools.PAGES_RULE
+import cc.noharry.bothy.server.tools.BothyWorkspacePlugin
 import cc.noharry.bothy.server.tools.bothyTools
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -189,6 +192,8 @@ object BothyServer {
         httpTransport = BothyHttpSupport.httpTransport(app),
         systemInstructions = BothyPersona.identity,
         toolProviders = base.toolProviders,
+        compactionStrategy = base.compactionStrategy ?: TieredCompactionStrategy(),
+        maxHistoryChars = base.maxHistoryChars,
         plugins = base.plugins,
     )
 
@@ -218,6 +223,8 @@ object BothyServer {
         val activeIds = java.util.concurrent.CopyOnWriteArrayList<String>()
         val list = mutableListOf<AppServerPlugin>(
             CoreModelsPlugin,
+            BothyWorkspacePlugin(app),
+            BothyMcpPlugin(app),
             AndroidUsePlugin,
             DeviceToolsPlugin,
             CardsPlugin(app, hooks = { BothyCards(it) }),

@@ -34,6 +34,8 @@ data class WorkspaceResourcesConfig(
     val bothyHome: Path? = null,
     val processIdPrefix: String? = null,
     val trackWorkspaceMutationsWithoutCheckpoints: Boolean = false,
+    val preserveDetachedDaemons: Boolean = false,
+    val allowExternalReadOnly: Boolean = false,
     val onManagedMutations: (threadId: String, mutations: List<ManagedFileMutation>) -> Unit = { _, _ -> },
     val onIndeterminateMutation: (threadId: String) -> Unit = {},
 )
@@ -115,7 +117,19 @@ class WorkspaceResources private constructor(
             val canonicalRoot = guard.canonicalRoot
             val vfsSource = DesktopProjectVfsSource(guard)
             val subdirInstructions = SubdirectoryInstructionsLoader(guard)
-            val wsProvider = DesktopWorkspaceToolProvider(guard, config.agentsFallbackMd, subdirectoryInstructions = subdirInstructions)
+            val extraProtected = buildSet {
+                config.bothyHome?.let { home ->
+                    val normHome = home.toAbsolutePath().normalize()
+                    if (!canonicalRoot.startsWith(normHome)) add(normHome)
+                }
+            }
+            val wsProvider = DesktopWorkspaceToolProvider(
+                guard,
+                config.agentsFallbackMd,
+                subdirectoryInstructions = subdirInstructions,
+                allowExternalReadOnly = config.allowExternalReadOnly,
+                extraExternalProtectedRoots = extraProtected,
+            )
             val patchProvider = if (config.enablePatchTool) {
                 ApplyPatchToolProvider(
                     pathGuard = guard,
@@ -150,6 +164,7 @@ class WorkspaceResources private constructor(
                 workspaceRoot = canonicalRoot,
                 allowedParentEnvKeys = config.allowedParentEnvKeys,
                 sandboxMode = config.sandboxMode,
+                preserveDetachedDaemons = config.preserveDetachedDaemons,
                 quickIndexExcludedRoots = config.protectedRoots,
                 trackWorkspaceMutationsWithoutCheckpoints = config.trackWorkspaceMutationsWithoutCheckpoints,
             )

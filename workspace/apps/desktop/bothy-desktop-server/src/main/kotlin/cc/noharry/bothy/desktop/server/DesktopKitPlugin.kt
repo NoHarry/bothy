@@ -58,6 +58,9 @@ internal class DesktopKitPlugin(
     private val webToolProvider: DesktopWebToolProvider? = DesktopWebToolProvider.create(),
     private val userHome: Path = DesktopConfigLoader.userHome(),
     private val agentsManager: DesktopAgentsManager? = null,
+    private val enableAskUserTool: Boolean = true,
+    private val enableSubagentTools: Boolean = true,
+    private val enableSwarmTools: Boolean = true,
 ) : AppServerPlugin {
     override val pluginId: String = "desktop-kit"
 
@@ -72,7 +75,12 @@ internal class DesktopKitPlugin(
 
     override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
         if (codingVerificationEnabled) {
-            registrar.addCompletionHookFactory { CodingVerificationHook.forTurn(totalBudgetMillis = budget.maxWallClockMillis, maxRounds = budget.maxModelRounds) }
+            registrar.addCompletionHookFactory {
+                CodingVerificationHook.forTurn(
+                    totalBudgetMillis = budget.maxWallClockMillis,
+                    maxRounds = budget.maxModelRounds,
+                )
+            }
             registrar.addFeatureFlag("coding-verification")
         }
         registerContextAndCompaction(registrar)
@@ -81,7 +89,10 @@ internal class DesktopKitPlugin(
         registrar.addToolProvider(todoToolProvider)
         webToolProvider?.let(registrar::addToolProvider)
         registrar.addToolProvider(DesktopSkillToolProvider(skillManager))
-        registrar.addToolProvider(DesktopAskUserToolProvider(runtimeBridge::askQuestion))
+        if (enableAskUserTool) {
+            registrar.addToolProvider(DesktopAskUserToolProvider(runtimeBridge::askQuestion))
+            registrar.addFeatureFlag("ask-user")
+        }
         registrar.addExtensionRoute(buildStatusRoute())
         CORE_FEATURE_FLAGS.forEach(registrar::addFeatureFlag)
     }
@@ -104,6 +115,7 @@ internal class DesktopKitPlugin(
         registrar.addContextContributor(skillManager.asContextContributor())
         registrar.addContextContributor(todoToolProvider.asContextContributor())
         registrar.addContextContributor(buildPlanModeContributor())
+        // TurnEnvironmentFactory binds each turn's own isolated CodingVerificationHook snapshot automatically.
         registrar.setCompactionStrategy(TieredCompactionStrategy())
     }
 
@@ -123,20 +135,24 @@ internal class DesktopKitPlugin(
     )
 
     private fun registerDelegationTools(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
-        runtimeBridge.subagentHost?.let { host ->
-            registrar.addToolProvider(SubagentToolProvider(
-                host = host, childBindingFactory = runtimeBridge::subagentChildBinding, hostCeiling = hostCeiling,
-                presetBindingFactory = { p, pt, c, ct, policy ->
-                    val resolved = DesktopAgentsLoader.resolveAgentProfile(bothyHome, pathGuard, policy.basePreset, hostCeiling)
-                    worktreeManager?.provisionForSubagent(p, c, resolved)
-                    runtimeBridge.subagentChildBindingForPreset(p, pt, c, ct, resolved)
-                },
-            ))
-            registrar.addFeatureFlag("subagents")
+        if (enableSubagentTools) {
+            runtimeBridge.subagentHost?.let { host ->
+                registrar.addToolProvider(SubagentToolProvider(
+                    host = host, childBindingFactory = runtimeBridge::subagentChildBinding, hostCeiling = hostCeiling,
+                    presetBindingFactory = { p, pt, c, ct, policy ->
+                        val resolved = DesktopAgentsLoader.resolveAgentProfile(bothyHome, pathGuard, policy.basePreset, hostCeiling)
+                        worktreeManager?.provisionForSubagent(p, c, resolved)
+                        runtimeBridge.subagentChildBindingForPreset(p, pt, c, ct, resolved)
+                    },
+                ))
+                registrar.addFeatureFlag("subagents")
+            }
         }
-        swarmToolProviderSupplier()?.let { rawSwarm ->
-            registrar.addToolProvider(ProfileInjectingSwarmToolProvider(rawSwarm, bothyHome, pathGuard, store, onSwarmActivityStarted))
-            registrar.addFeatureFlag("swarm")
+        if (enableSwarmTools) {
+            swarmToolProviderSupplier()?.let { rawSwarm ->
+                registrar.addToolProvider(ProfileInjectingSwarmToolProvider(rawSwarm, bothyHome, pathGuard, store, onSwarmActivityStarted))
+                registrar.addFeatureFlag("swarm")
+            }
         }
     }
 
@@ -209,7 +225,7 @@ internal class DesktopKitPlugin(
 
     companion object {
         private val CORE_FEATURE_FLAGS = listOf(
-            "desktop-kit", "coding", "memory", "compaction", "board", "todo", "skills", "web", "ask-user", "plan-mode",
+            "desktop-kit", "coding", "memory", "compaction", "board", "todo", "skills", "web", "plan-mode",
         )
         private val STALL_TRIGGER_TOOLS = setOf(
             SwarmToolProvider.TOOL_SWARM_ADD,

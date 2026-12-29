@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import cc.noharry.agent.androiduse.appserver.AndroidUsePlugin
 import cc.noharry.agent.appserver.AndroidAppServerHost
+import cc.noharry.agent.appserver.android.SafWorkspaceBridge
 import cc.noharry.agent.appserver.a2ui.CardsPlugin
 import cc.noharry.agent.appserver.core.AppServerConfig
 import cc.noharry.agent.appserver.memory.MemoryPlugin
@@ -14,7 +15,15 @@ import cc.noharry.agent.appserver.protocol.InitializeParams
 import cc.noharry.agent.appserver.protocol.SessionListParams
 import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.agent.device.appserver.DeviceToolsPlugin
+import cc.noharry.agent.kit.workspace.VirtualWorkspaceAdapter
 import cc.noharry.agent.store.SessionStore
+import cc.noharry.agent.vfs.VfsFileSource
+import cc.noharry.agent.vfs.VfsFileSystem
+import cc.noharry.agent.vfs.VfsMount
+import cc.noharry.agent.vfs.VfsMountMode
+import cc.noharry.agent.vfs.VfsPath
+import cc.noharry.agent.vfs.VfsWorkspaceManifest
+import cc.noharry.agent.vfs.saf.SafVfsSource
 import cc.noharry.bothy.mobile.core.MOBILE_INITIAL_APPROVAL_MODE
 import cc.noharry.bothy.mobile.core.MOBILE_MEMORY_PAGE
 import cc.noharry.bothy.mobile.core.MOBILE_PAGES_RULE
@@ -57,7 +66,10 @@ internal fun installMobileHost(app: Application): AndroidAppServerHost {
         fileStore = AndroidRawConfigFileStore(File(app.filesDir, "bothy-mobile-config.json")),
         secretStore = AndroidNoBackupSecretStore(File(app.noBackupFilesDir, "bothy-mobile-secrets")),
     )
-    val frontierPlugin = MobileFrontierPlugin(planModeSupplier = planModeSupplier)
+    val frontierPlugin = MobileFrontierPlugin(
+        planModeSupplier = planModeSupplier,
+        workspaceAdapterProvider = { buildAndroidMobileWorkspaceAdapter(app) },
+    )
     val catalogPlugin = MobileCatalogPlugin(
         pluginIdsSupplier = { MOBILE_PLUGIN_IDS },
         registerAppInFront = false,
@@ -202,4 +214,26 @@ private class AndroidNoBackupSecretStore(private val dir: File) : MobileSecretSt
         val safe = account.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         return File(dir, "$safe.key")
     }
+}
+
+private fun buildAndroidMobileWorkspaceAdapter(app: Application): VirtualWorkspaceAdapter {
+    val base = File(app.filesDir, "bothy-mobile-workspace")
+    val privateWorkspace = File(base, "workspace").apply { mkdirs() }
+    val scratchDir = File(base, "scratch").apply { mkdirs() }
+    val safSource = SafWorkspaceBridge.selectedWorkspace(app)?.let { SafVfsSource.fromTreeUri(app, it.uri) }
+    val workspaceSource = safSource ?: VfsFileSource(privateWorkspace)
+    val scratchSource = VfsFileSource(scratchDir)
+    val manifest = VfsWorkspaceManifest(
+        schemaVersion = 1,
+        vfsContractVersion = "1.0",
+        bundleVersion = null,
+        workspaceRoot = VfsPath("/"),
+        mounts = listOf(
+            VfsMount("workspace", "mobile://workspace", VfsPath("/workspace"), VfsMountMode.READ_WRITE, 10),
+            VfsMount("scratch", "mobile://scratch", VfsPath("/scratch"), VfsMountMode.READ_WRITE, 20),
+        ),
+    )
+    return VirtualWorkspaceAdapter(VfsFileSystem(manifest) { uri ->
+        if (uri == "mobile://scratch") scratchSource else workspaceSource
+    })
 }

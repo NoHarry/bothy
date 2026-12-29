@@ -6,6 +6,7 @@ import cc.noharry.agent.appserver.models.CoreModelsPlugin
 import cc.noharry.agent.appserver.pages.PagesPlugin
 import cc.noharry.agent.appserver.plugin.AppServerPlugin
 import cc.noharry.agent.appserver.protocol.UsageData
+import cc.noharry.agent.kit.workspace.VirtualWorkspaceAdapter
 import cc.noharry.agent.spi.ToolProvider
 import cc.noharry.agent.store.SessionStore
 
@@ -58,10 +59,12 @@ fun createMobilePluginBundle(
     onUsageRead: suspend () -> UsageData = { UsageData() },
     planModeSupplier: () -> Boolean = { false },
     webFetchTransport: MobileWebFetchTransport? = null,
+    workspaceAdapterProvider: (() -> VirtualWorkspaceAdapter)? = null,
 ): MobilePluginBundle {
     val frontierPlugin = MobileFrontierPlugin(
         planModeSupplier = planModeSupplier,
         webFetchTransport = webFetchTransport ?: createDefaultMobileWebFetchTransport(),
+        workspaceAdapterProvider = workspaceAdapterProvider,
     )
     val cardsPlugin = CardsPlugin(bindableProviders = bindableProviders)
     val pagesPlugin = PagesPlugin(

@@ -50,22 +50,44 @@ internal object DesktopAgentsLoader {
         shell: Boolean,
         webFetch: Boolean = false,
         webSearch: Boolean = false,
+        enableAskUser: Boolean = true,
+        enableSubagents: Boolean = true,
+        enableSwarm: Boolean = true,
+        headless: Boolean = false,
     ): String {
         val tools = buildList {
             add("workspace inspection (`list_dir`, `glob`, `read_file`, `grep`)")
             if (patch) add("file editing (`write_file`, `edit_file`, `apply_patch`)")
             if (shell) add("shell/process tools (`exec_command`, `write_stdin`, `poll_process`, `kill_process`, `list_processes`)")
             if (webFetch) add(if (webSearch) "web research (`web_fetch`, `web_search`)" else "web fetch (`web_fetch`)")
+            if (enableAskUser) add("interactive clarification (`ask_user`)")
+            add("task checklist (`update_todo`)")
+            if (enableSubagents) add("subagent (`spawn_subagent`, `await_subagent`, `list_subagents`, `close_subagent`)")
+            if (enableSwarm) add("swarm collaboration (`swarm_add`, `swarm_wait`, `post_message`, `read_board`, `swarm_status`, `swarm_close`)")
         }.joinToString(", ")
         return buildString {
             append("Core runtime rules:\n")
             append("- Workspace root: `$ws`.\n")
-            append("- Available built-in tools: $tools, interactive clarification (`ask_user`), task checklist (`update_todo`), plus subagent (`spawn_subagent`, `await_subagent`, `list_subagents`, `close_subagent`) and swarm collaboration (`swarm_add`, `swarm_wait`, `post_message`, `read_board`, `swarm_status`, `swarm_close`) when registered. Advertise and rely only on tools available in this session.\n")
+            append("- Available built-in tools: $tools. Advertise and rely only on tools available in this session.\n")
             append("- Paths accept project-relative paths, `/workspace/...`, or contained absolute paths.\n")
-            append("- Live task tracking: for multi-step tasks (3+ steps), use `update_todo` to maintain a concise ordered checklist pinned at the top of the UI, keeping at most one item `in_progress` and marking completed steps promptly.\n")
-            append("- Proactive delegation: use `spawn_subagent` (batching independent calls in one turn) for parallel codebase research, independent multi-file subtasks, or independent review so the main context stays focused. Use `await_subagent` only for `spawn_subagent` children (never for `swarm_add` members).\n")
-            append("- Swarm mode (`/swarm`): act as coordinator (`@coordinator`). Decompose the task immediately on Turn 1 and spawn 2+ focused parallel members via `swarm_add` with non-overlapping ownership, wait cleanly with `swarm_wait` (never shell `sleep` loops), inspect updates via `read_board`, synthesize results, and `swarm_close` finished members. Always honor explicit user constraints (e.g. if the user asks to skip tests, do not run tests).\n")
-            append("- Verify changes proportionally before finishing: for code edits, run targeted checks/tests when appropriate; for simple file operations, confirming the state directly is sufficient. Never claim checks or tests passed without running them.")
+            append("- Batch independent tool calls: when multiple read/search/check calls do not depend on each other, issue them together in one response; wait for results before dependent actions.\n")
+            append("- Prefer focused inspection: scope `grep` with `path`/`include`/`files_only`, read needed line ranges together, and keep shell output bounded.\n")
+            if (shell) {
+                append("- Long-running builds and tests: wait for completion via `exec_command` / `poll_process` (default `wait_mode=\"until_exit\"`); avoid short poll loops or shell `sleep` loops.\n")
+            }
+            if (headless) {
+                append("- Task tracking: `update_todo` is optional in non-interactive runs; use it only when coordinating complex multi-phase work.\n")
+            } else {
+                append("- Live task tracking: for multi-step tasks (3+ steps), use `update_todo` to maintain a concise ordered checklist, keeping at most one item `in_progress` and marking completed steps promptly.\n")
+            }
+            if (enableSubagents) {
+                append("- Proactive delegation: use `spawn_subagent` (batching independent calls in one turn) for parallel codebase research, independent multi-file subtasks, or independent review so the main context stays focused. Use `await_subagent` only for `spawn_subagent` children (never for `swarm_add` members).\n")
+            }
+            if (enableSwarm) {
+                append("- Swarm mode (`/swarm`): act as coordinator (`@coordinator`). Decompose the task immediately on Turn 1 and spawn 2+ focused parallel members via `swarm_add` with non-overlapping ownership, wait cleanly with `swarm_wait` (never shell `sleep` loops), inspect updates via `read_board`, synthesize results, and `swarm_close` finished members. Always honor explicit user constraints (e.g. if the user asks to skip tests, do not run tests).\n")
+            }
+            append("- Act and converge on evidence: once core requirements are clear, build or edit a minimal working candidate early and let real tests or differential checks guide any deeper investigation—avoid speculative dives into unrelated internals. For optimization tasks, stop iterating once measured gains plateau or fall within noise.\n")
+            append("- Verify changes proportionally and stop when sufficient: for code edits, run targeted checks/tests when appropriate; for simple file operations, confirming the state directly is sufficient. Once the relevant evidence passes with no material uncertainty, conclude rather than running redundant follow-up checks; investigate further when a check fails or real uncertainty remains. Never claim checks or tests passed without running them.")
         }
     }
 
@@ -88,6 +110,10 @@ internal object DesktopAgentsLoader {
         enableShellTools: Boolean = true,
         nativeWebFetchEnabled: Boolean = false,
         webSearchEnabled: Boolean = false,
+        enableAskUser: Boolean = true,
+        enableSubagents: Boolean = true,
+        enableSwarm: Boolean = true,
+        headless: Boolean = false,
     ): ResolvedDesktopAgents = resolve(
         configFile,
         WorkspacePathGuard(workspaceDir),
@@ -96,6 +122,10 @@ internal object DesktopAgentsLoader {
         enableShellTools,
         nativeWebFetchEnabled,
         webSearchEnabled,
+        enableAskUser,
+        enableSubagents,
+        enableSwarm,
+        headless,
     )
 
     fun resolve(
@@ -106,12 +136,26 @@ internal object DesktopAgentsLoader {
         enableShellTools: Boolean = true,
         nativeWebFetchEnabled: Boolean = false,
         webSearchEnabled: Boolean = false,
+        enableAskUser: Boolean = true,
+        enableSubagents: Boolean = true,
+        enableSwarm: Boolean = true,
+        headless: Boolean = false,
     ): ResolvedDesktopAgents {
         val globalPath = globalAgentsPath(configFile)
         val globalOnDisk = readOptionalGlobalAgents(globalPath)
         val effectiveGlobal = globalOnDisk ?: defaultGlobalAgentsMd(enablePatchTool, enableShellTools)
         val wsFiles = readWorkspaceInstructionChain(pathGuard, globalPath)
-        val grounding = coreRuntimeGrounding(pathGuard.canonicalRoot, enablePatchTool, enableShellTools, nativeWebFetchEnabled, webSearchEnabled)
+        val grounding = coreRuntimeGrounding(
+            pathGuard.canonicalRoot,
+            enablePatchTool,
+            enableShellTools,
+            nativeWebFetchEnabled,
+            webSearchEnabled,
+            enableAskUser = enableAskUser,
+            enableSubagents = enableSubagents,
+            enableSwarm = enableSwarm,
+            headless = headless,
+        )
         val layered = composeLayeredBlock(effectiveGlobal, wsFiles, MAX_LAYERED_BLOCK_BYTES)
         val full = explicitSystemPrompt?.takeIf { it.isNotBlank() }
             ?: composeFullInstructions(grounding, effectiveGlobal, wsFiles)

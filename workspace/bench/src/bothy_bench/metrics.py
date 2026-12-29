@@ -187,6 +187,18 @@ def normalize_metrics_export_v1(raw: dict[str, Any], *, export_bytes: int | None
         "total_input": int(_first_present(raw_sub, "total_input", "totalInput", default=0)),
         "total_output": int(_first_present(raw_sub, "total_output", "totalOutput", default=0)),
     }
+    raw_comp = raw.get("compaction") or {}
+    compaction = {
+        "checkpoint_count": int(_first_present(raw_comp, "checkpoint_count", "checkpointCount", default=0)),
+        "modes": dict(raw_comp.get("modes") or {}),
+        "total_before_chars": int(_first_present(raw_comp, "total_before_chars", "totalBeforeChars", default=0)),
+        "total_after_chars": int(_first_present(raw_comp, "total_after_chars", "totalAfterChars", default=0)),
+        "avg_compression_ratio": float(_first_present(raw_comp, "avg_compression_ratio", "avgCompressionRatio", default=0.0)),
+        "summarizer_input_tokens": int(_first_present(raw_comp, "summarizer_input_tokens", "summarizerInputTokens", default=0)),
+        "summarizer_output_tokens": int(_first_present(raw_comp, "summarizer_output_tokens", "summarizerOutputTokens", default=0)),
+        "post_compaction_rounds": int(_first_present(raw_comp, "post_compaction_rounds", "postCompactionRounds", default=0)),
+        "post_compaction_cache_hit_rate": float(_first_present(raw_comp, "post_compaction_cache_hit_rate", "postCompactionCacheHitRate", default=0.0)),
+    }
     cache_hit_rate = float(_first_present(raw, "cache_hit_rate", "cacheHitRate", default=totals.get("cacheHitRate") or 0.0))
     model_calls = int(_first_present(raw, "model_calls", "modelCalls", default=totals.get("modelRounds") or 0))
     compaction_calls = int(
@@ -215,6 +227,7 @@ def normalize_metrics_export_v1(raw: dict[str, Any], *, export_bytes: int | None
         "latency": latency,
         "tools": tools,
         "subagents": subagents,
+        "compaction": compaction,
         "lifecycle": lifecycle,
         "forensics": forensics,
         "rounds": list(raw.get("rounds") or []),
@@ -289,6 +302,10 @@ def summarize_for_score_metadata(metrics: dict[str, Any] | None) -> dict[str, An
         "tool_calls": int(tools.get("total_calls") or 0),
         "search_tools_calls": int(tools.get("search_tools_calls") or 0),
         "compaction_calls": int(metrics.get("compaction_calls") or 0),
+        "compaction_checkpoints": int((metrics.get("compaction") or {}).get("checkpoint_count") or 0),
+        "compaction_modes": dict((metrics.get("compaction") or {}).get("modes") or {}),
+        "compaction_summarizer_input_tokens": int((metrics.get("compaction") or {}).get("summarizer_input_tokens") or 0),
+        "post_compaction_cache_hit_rate": float((metrics.get("compaction") or {}).get("post_compaction_cache_hit_rate") or 0.0),
         "ttft_ms_p50": latency.get("ttft_ms_p50"),
         "wall_seconds": latency.get("wall_seconds"),
         "export_bytes": int(metrics.get("export_bytes") or metrics.get("db_bytes") or 0),

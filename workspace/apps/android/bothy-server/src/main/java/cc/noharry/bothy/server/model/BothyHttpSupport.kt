@@ -39,11 +39,16 @@ import okio.Buffer
 internal object BothyHttpSupport {
     private const val TAG = "BothyHttpSupport"
     private const val DEFAULT_CONNECT_TIMEOUT_S = 15L
+    private const val DEFAULT_WRITE_TIMEOUT_S = 60L
     private const val DEFAULT_READ_TIMEOUT_S = 300L
+    private const val DEFAULT_PING_INTERVAL_S = 30L
     private const val STREAM_CHUNK_SIZE = 8192L
 
     @Volatile
     private var cachedTrustManager: X509TrustManager? = null
+
+    @Volatile
+    private var sharedTransport: HttpTransport? = null
 
     fun okHttpClientBuilder(
         context: Context,
@@ -53,7 +58,8 @@ internal object BothyHttpSupport {
         val builder = OkHttpClient.Builder()
             .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
-            .writeTimeout(DEFAULT_CONNECT_TIMEOUT_S, TimeUnit.SECONDS)
+            .writeTimeout(DEFAULT_WRITE_TIMEOUT_S, TimeUnit.SECONDS)
+            .pingInterval(DEFAULT_PING_INTERVAL_S, TimeUnit.SECONDS)
         trustManagerFor(context)?.let { tm ->
             val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
             builder.sslSocketFactory(ssl.socketFactory, tm)
@@ -67,7 +73,17 @@ internal object BothyHttpSupport {
         readTimeoutSeconds: Long = DEFAULT_READ_TIMEOUT_S,
     ): OkHttpClient = okHttpClientBuilder(context, connectTimeoutSeconds, readTimeoutSeconds).build()
 
-    fun httpTransport(context: Context): HttpTransport = BothyOkHttpTransport(okHttpClient(context))
+    fun httpTransport(context: Context): HttpTransport {
+        sharedTransport?.let { return it }
+        return synchronized(this) {
+            sharedTransport ?: BothyOkHttpTransport(
+                okHttpClientBuilder(context.applicationContext ?: context)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build(),
+            ).also { sharedTransport = it }
+        }
+    }
 
     private fun trustManagerFor(context: Context): X509TrustManager? {
         cachedTrustManager?.let { return it }
@@ -103,26 +119,40 @@ internal object BothyHttpSupport {
         override val supportsStreaming: Boolean = true
 
         override suspend fun execute(request: HttpRequest): HttpResponse = withContext(Dispatchers.IO) {
-            cancellable(client.newCall(request.toOkHttp())) { call ->
-                call.execute().use { resp ->
-                    HttpResponse(resp.code, resp.headers.toMultimap(), resp.body?.bytes() ?: ByteArray(0))
+            try {
+                cancellable(client.newCall(request.toOkHttp())) { call ->
+                    call.execute().use { resp ->
+                        HttpResponse(resp.code, resp.headers.toMultimap(), resp.body?.bytes() ?: ByteArray(0))
+                    }
                 }
+            } catch (err: Throwable) {
+                if (err !is CancellationException) {
+                    Log.w(TAG, "HTTP execute failed ${request.method} ${request.url}: ${err.javaClass.name}: ${err.message}")
+                }
+                throw err
             }
         }
 
         override fun stream(request: HttpRequest): Flow<HttpEvent> = flow {
-            cancellable(client.newCall(request.toOkHttp())) { call ->
-                call.execute().use { resp ->
-                    emit(HttpEvent.Response(resp.code, resp.headers.toMultimap()))
-                    val source = resp.body?.source() ?: return@use
-                    val buf = Buffer()
-                    while (source.read(buf, STREAM_CHUNK_SIZE) != -1L) {
-                        val bytes = buf.readByteArray()
-                        if (bytes.isNotEmpty()) emit(HttpEvent.Data(bytes))
+            try {
+                cancellable(client.newCall(request.toOkHttp())) { call ->
+                    call.execute().use { resp ->
+                        emit(HttpEvent.Response(resp.code, resp.headers.toMultimap()))
+                        val source = resp.body?.source() ?: return@use
+                        val buf = Buffer()
+                        while (source.read(buf, STREAM_CHUNK_SIZE) != -1L) {
+                            val bytes = buf.readByteArray()
+                            if (bytes.isNotEmpty()) emit(HttpEvent.Data(bytes))
+                        }
                     }
                 }
+                emit(HttpEvent.Done)
+            } catch (err: Throwable) {
+                if (err !is CancellationException) {
+                    Log.w(TAG, "HTTP stream failed ${request.method} ${request.url}: ${err.javaClass.name}: ${err.message}")
+                }
+                throw err
             }
-            emit(HttpEvent.Done)
         }.flowOn(Dispatchers.IO)
 
         private suspend fun <T> cancellable(call: Call, block: suspend (Call) -> T): T = coroutineScope {

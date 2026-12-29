@@ -44,7 +44,7 @@ class DesktopProcessToolProvider(
     override val providerConcurrency: ProviderConcurrencyDeclaration =
         ProviderConcurrencyDeclaration.threadSafe(4)
 
-    override val catalogCacheIdentity: String = "bothy-desktop-exec-v6"
+    override val catalogCacheIdentity: String = "bothy-desktop-exec-v7"
     override val remotePrefetchEnabled: Boolean get() = false
 
     override fun localToolNames(request: ToolPrefetchRequest): List<String> =
@@ -71,7 +71,7 @@ class DesktopProcessToolProvider(
                 TOOL_WRITE_STDIN -> handleWriteStdin(owner, args)
                 TOOL_POLL -> handlePoll(owner, args)
                 TOOL_KILL -> handleKill(owner, args)
-                TOOL_LIST -> handleList(owner)
+                TOOL_LIST -> handleList(owner, args)
                 else -> domainRejected(
                     code = ProcessErrorCodes.INVALID_ARGUMENT,
                     message = "Unknown desktop process tool '$toolName'.",
@@ -156,11 +156,20 @@ class DesktopProcessToolProvider(
     private suspend fun handlePoll(owner: String, args: JsonObject): ToolCallResult {
         val sid = args.str("session_id")
             ?: return domainRejected(ProcessErrorCodes.INVALID_ARGUMENT, "Missing required parameter 'session_id'.")
+        val waitMode = when (args.str("wait_mode")?.trim()?.lowercase()) {
+            null, "", "until_exit" -> ProcessWaitMode.UNTIL_EXIT
+            "until_output" -> ProcessWaitMode.UNTIL_OUTPUT
+            else -> return domainRejected(
+                ProcessErrorCodes.INVALID_ARGUMENT,
+                "Invalid wait_mode '${args.str("wait_mode")}'; expected 'until_exit' or 'until_output'.",
+            )
+        }
         val snap = manager.poll(
             ownerSessionId = owner,
             sessionId = sid,
             waitMillis = args.long("wait_ms"),
             cursor = args.str("cursor"),
+            waitMode = waitMode,
         )
         return snapshotResult(snap)
     }
@@ -185,6 +194,12 @@ class DesktopProcessToolProvider(
                 retryable = false,
                 commitStatus = RuntimeCommitStatus.UNKNOWN,
                 outcomeKind = ToolOutcomeKind.INDETERMINATE,
+                modelContent = encodeCompactSnapshot(
+                    snap = snap,
+                    ok = false,
+                    code = ProcessErrorCodes.TERMINATION_UNVERIFIED,
+                    message = "Process tree termination could not be verified.",
+                ),
             )
         }
         return ToolCallResult(
@@ -193,73 +208,91 @@ class DesktopProcessToolProvider(
             retryable = false,
             commitStatus = null,
             outcomeKind = ToolOutcomeKind.COMPLETED,
+            modelContent = encodeCompactSnapshot(snap = snap, ok = true),
         )
     }
 
-    private fun handleList(owner: String): ToolCallResult {
-        val body = buildJsonObject {
-            put("ok", true)
-            put(
-                "sessions",
-                buildJsonArray {
-                    manager.listSessions(owner).forEach { s ->
-                        add(
-                            buildJsonObject {
-                                put("session_id", s.sessionId)
-                                put("command", s.command)
-                                put("cwd", s.cwd)
-                                put("status", s.status)
-                                s.exitCode?.let { put("exit_code", it) }
-                                put("elapsed_ms", s.elapsedMs)
-                            },
-                        )
-                    }
-                },
-            )
-        }.toString()
+    private fun handleList(owner: String, args: JsonObject): ToolCallResult {
+        val includeExited = args.bool("include_exited") ?: false
+        val all = manager.listSessions(owner)
+        val exitedCount = all.count { it.status != "running" && it.status != "termination_unverified" }
+        val visible = if (includeExited) all else all.filter { it.status == "running" || it.status == "termination_unverified" }
         return ToolCallResult(
             success = true,
-            resultJson = body,
+            resultJson = encodeProcessListJson(includeExited, exitedCount, visible),
             retryable = false,
             commitStatus = null,
             outcomeKind = ToolOutcomeKind.COMPLETED,
+            modelContent = encodeCompactProcessList(includeExited, exitedCount, visible),
         )
     }
 
+    private fun encodeProcessListJson(
+        includeExited: Boolean,
+        exitedCount: Int,
+        visible: List<ProcessSummary>,
+    ): String = buildJsonObject {
+        put("ok", true)
+        put("include_exited", includeExited)
+        put("exited_count", exitedCount)
+        put(
+            "sessions",
+            buildJsonArray {
+                visible.forEach { s ->
+                    val cmdPreview = if (s.command.length <= 160) s.command else s.command.take(157) + "..."
+                    add(
+                        buildJsonObject {
+                            put("session_id", s.sessionId)
+                            put("command", cmdPreview)
+                            put("cwd", s.cwd)
+                            put("status", s.status)
+                            s.exitCode?.let { put("exit_code", it) }
+                            put("elapsed_ms", s.elapsedMs)
+                        },
+                    )
+                }
+            },
+        )
+    }.toString()
+
+    private fun encodeCompactProcessList(
+        includeExited: Boolean,
+        exitedCount: Int,
+        visible: List<ProcessSummary>,
+    ): String = if (visible.isEmpty()) {
+        "(no active processes; exited=$exitedCount)"
+    } else {
+        buildString {
+            visible.forEachIndexed { idx, s ->
+                if (idx > 0) append('\n')
+                val codePart = s.exitCode?.let { " code=$it" }.orEmpty()
+                val preview = if (s.command.length <= 120) s.command else s.command.take(117) + "..."
+                append(s.sessionId).append(' ').append(s.status).append(codePart)
+                    .append(' ').append(s.elapsedMs).append("ms: ").append(preview)
+            }
+            if (!includeExited && exitedCount > 0) append("\n(exited=$exitedCount)")
+        }
+    }
+
     private fun snapshotResult(snap: ProcessSnapshot): ToolCallResult = when {
-        snap.stdinDelivery == StdinDelivery.NOT_STARTED -> ToolCallResult(
-            success = false,
-            resultJson = encodeSnapshot(
-                snap = snap,
-                ok = false,
-                code = ProcessErrorCodes.STDIN_NOT_DELIVERED,
-                message = "Input was not delivered because the process is no longer accepting stdin or timed out before write started.",
-            ),
-            retryable = false,
+        snap.stdinDelivery == StdinDelivery.NOT_STARTED -> snapshotErrorResult(
+            snap = snap,
+            code = ProcessErrorCodes.STDIN_NOT_DELIVERED,
+            message = "Input was not delivered because the process is no longer accepting stdin or timed out before write started.",
             commitStatus = RuntimeCommitStatus.NOT_COMMITTED,
             outcomeKind = ToolOutcomeKind.DOMAIN_REJECTED,
         )
-        snap.stdinDelivery == StdinDelivery.UNCERTAIN_AFTER_START -> ToolCallResult(
-            success = false,
-            resultJson = encodeSnapshot(
-                snap = snap,
-                ok = false,
-                code = ProcessErrorCodes.STDIN_UNCERTAIN,
-                message = "Input write started but did not finish cleanly; the process may have received partial bytes.",
-            ),
-            retryable = false,
+        snap.stdinDelivery == StdinDelivery.UNCERTAIN_AFTER_START -> snapshotErrorResult(
+            snap = snap,
+            code = ProcessErrorCodes.STDIN_UNCERTAIN,
+            message = "Input write started but did not finish cleanly; the process may have received partial bytes.",
             commitStatus = RuntimeCommitStatus.UNKNOWN,
             outcomeKind = ToolOutcomeKind.INDETERMINATE,
         )
-        snap.status == "termination_unverified" -> ToolCallResult(
-            success = false,
-            resultJson = encodeSnapshot(
-                snap = snap,
-                ok = false,
-                code = ProcessErrorCodes.TERMINATION_UNVERIFIED,
-                message = "Process tree termination could not be verified.",
-            ),
-            retryable = false,
+        snap.status == "termination_unverified" -> snapshotErrorResult(
+            snap = snap,
+            code = ProcessErrorCodes.TERMINATION_UNVERIFIED,
+            message = "Process tree termination could not be verified.",
             commitStatus = RuntimeCommitStatus.UNKNOWN,
             outcomeKind = ToolOutcomeKind.INDETERMINATE,
         )
@@ -269,7 +302,70 @@ class DesktopProcessToolProvider(
             retryable = false,
             commitStatus = null,
             outcomeKind = ToolOutcomeKind.COMPLETED,
+            modelContent = encodeCompactSnapshot(snap = snap, ok = true),
         )
+    }
+
+    private fun snapshotErrorResult(
+        snap: ProcessSnapshot,
+        code: String,
+        message: String,
+        commitStatus: RuntimeCommitStatus,
+        outcomeKind: ToolOutcomeKind,
+    ): ToolCallResult = ToolCallResult(
+        success = false,
+        resultJson = encodeSnapshot(snap = snap, ok = false, code = code, message = message),
+        retryable = false,
+        commitStatus = commitStatus,
+        outcomeKind = outcomeKind,
+        modelContent = encodeCompactSnapshot(snap = snap, ok = false, code = code, message = message),
+    )
+
+    private fun encodeCompactSnapshot(
+        snap: ProcessSnapshot,
+        ok: Boolean,
+        code: String? = null,
+        message: String? = null,
+    ): String = buildString {
+        append('[').append(snap.sessionId).append(' ').append(snap.status)
+        snap.exitCode?.let { append(" code=").append(it) }
+        append(' ').append(snap.elapsedMs).append("ms")
+        if (snap.cwd.isNotBlank() && snap.cwd != ".") append(" cwd=").append(snap.cwd)
+        if (snap.status == "running" || snap.hasMore) append(" cursor=").append(snap.nextCursor)
+        if (snap.hasMore) append(" has_more=true")
+        if (snap.stdoutLost > 0L) append(" stdout_lost=").append(snap.stdoutLost)
+        if (snap.stderrLost > 0L) append(" stderr_lost=").append(snap.stderrLost)
+        snap.stdinDelivery?.let { append(" stdin=").append(it.name) }
+        if (snap.status == "termination_unverified") append(" termination_unverified=true")
+        if (!snap.exitStatusReliable) append(" exit_status_reliable=false")
+        append(']')
+        if (!ok || !code.isNullOrBlank() || !message.isNullOrBlank()) {
+            append("\nerror: ")
+            if (!code.isNullOrBlank()) append(code).append(": ")
+            append(message ?: "failed")
+        }
+        snap.sandboxWarning?.let { append("\nsandbox_warning: ").append(it) }
+        if (snap.stdout.isNotEmpty()) {
+            append('\n').append(snap.stdout)
+        }
+        if (snap.stderr.isNotEmpty()) {
+            append("\n--- stderr ---\n").append(snap.stderr)
+        }
+        snap.stdoutTail?.let { append("\n--- stdout_tail ---\n").append(it) }
+        snap.stderrTail?.let { append("\n--- stderr_tail ---\n").append(it) }
+        if (snap.mutatedFiles.isNotEmpty()) {
+            append("\n[mutated: ").append(snap.mutatedFiles.joinToString(", ")).append(']')
+        }
+        if (snap.activeBackgroundSessions.isNotEmpty()) {
+            append("\n[active_background: ")
+                .append(snap.activeBackgroundSessions.joinToString(", ") { "${it.sessionId}(${it.elapsedMs}ms)" })
+                .append(']')
+        }
+        if (snap.status == "running") {
+            append("\n[running: poll_process(session_id='").append(snap.sessionId)
+                .append("', wait_ms=120000, cursor='").append(snap.nextCursor)
+                .append("') to wait for exit, wait_mode='until_output' for interactive prompts, or write_stdin/kill_process]")
+        }
     }
 
     private fun encodeSnapshot(
@@ -288,14 +384,12 @@ class DesktopProcessToolProvider(
         put("cwd", snap.cwd)
         put("exited", snap.exitCode != null)
         put("exit_code", snap.exitCode)
-        put(
-            "command_succeeded",
-            when {
-                snap.status == "running" -> null
-                snap.status == "exited" && snap.exitCode == 0 -> true
-                else -> false
-            },
-        )
+        val succeeded = when {
+            snap.status == "running" -> null
+            snap.status == "exited" && snap.exitCode == 0 -> true
+            else -> false
+        }
+        put("command_succeeded", succeeded)
         put("stdout", snap.stdout)
         put("stderr", snap.stderr)
         snap.stdoutTail?.let { put("stdout_tail", it) }
@@ -314,9 +408,13 @@ class DesktopProcessToolProvider(
         put("sandboxed", snap.sandboxed)
         put("sandbox_backend", snap.sandboxBackend)
         snap.sandboxWarning?.let { put("sandbox_warning", it) }
-        if (snap.workspaceMutationTracked || snap.workspaceMutated != null) {
-            put("workspace_mutated", snap.workspaceMutated)
-        }
+        putSnapshotWorkspaceAndBackgroundFields(snap)
+    }.toString()
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putSnapshotWorkspaceAndBackgroundFields(snap: ProcessSnapshot) {
+        if (snap.workspaceMutationTracked || snap.workspaceMutated != null) put("workspace_mutated", snap.workspaceMutated)
+        snap.sourceMutated?.let { put("source_mutated", it) }
+        if (snap.status == "exited" || !snap.exitStatusReliable) put("exit_status_reliable", snap.exitStatusReliable)
         if (snap.mutatedFiles.isNotEmpty()) {
             val filesJson = buildJsonArray { snap.mutatedFiles.forEach { add(JsonPrimitive(it)) } }
             put("mutated_files", filesJson)
@@ -341,10 +439,10 @@ class DesktopProcessToolProvider(
         if (snap.status == "running") {
             put(
                 "hint",
-                "Process '${snap.sessionId}' is still running. Call poll_process(session_id='${snap.sessionId}', wait_ms=15000, cursor='${snap.nextCursor}') to wait for completion, write_stdin if waiting for input, or kill_process before starting overlapping runs.",
+                "Process '${snap.sessionId}' is still running. Call poll_process(session_id='${snap.sessionId}', wait_ms=120000, cursor='${snap.nextCursor}') to wait for completion (pass wait_mode='until_output' for interactive prompts), write_stdin if waiting for input, or kill_process before starting overlapping runs.",
             )
         }
-    }.toString()
+    }
 
     private fun domainRejected(
         code: String,
@@ -428,8 +526,8 @@ class DesktopProcessToolProvider(
               "properties": {
                 "command": { "type": "string", "description": "Shell command to execute. Runs with the workspace root as default working directory (no need to prepend 'cd <workspace> &&')." },
                 "cwd": { "type": "string", "description": "Optional working directory override (defaults to workspace root; accepts workspace-relative, '/workspace/...', or contained absolute path)." },
-                "yield_ms": { "type": "integer", "description": "Milliseconds to wait before returning a live session_id if still running (default 45000; pass a smaller value only for interactive prompts or background daemons)." },
-                "timeout_ms": { "type": "integer", "description": "Hard timeout in milliseconds before terminating the process tree (default 120000, max 3600000 for long-running background/dev-server commands)." },
+                "yield_ms": { "type": "integer", "description": "Milliseconds to wait before returning a live session_id if still running (default 120000, max 300000; pass a smaller value only for interactive prompts or background daemons)." },
+                "timeout_ms": { "type": "integer", "description": "Hard timeout in milliseconds before terminating the process tree (default 300000, max 3600000 for long-running background/dev-server commands)." },
                 "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional extra environment variables." }
               },
               "required": ["command"],
@@ -458,7 +556,8 @@ class DesktopProcessToolProvider(
               "type": "object",
               "properties": {
                 "session_id": { "type": "string" },
-                "wait_ms": { "type": "integer", "description": "Milliseconds to wait for process exit or idle output (default 15000, max 60000)." },
+                "wait_ms": { "type": "integer", "description": "Milliseconds to wait (default 30000, max 300000; pass 120000-300000 when waiting on long builds or test suites)." },
+                "wait_mode": { "type": "string", "enum": ["until_exit", "until_output"], "description": "Wait policy: 'until_exit' (default, waits for process exit or wait_ms without returning on quiet gaps — ideal for builds/tests) or 'until_output' (returns promptly after output goes quiet for interactive prompts/daemons)." },
                 "cursor": { "type": "string", "description": "Opaque cursor from previous next_cursor to read subsequent output; omit to read from 0:0." }
               },
               "required": ["session_id"],
@@ -478,7 +577,7 @@ class DesktopProcessToolProvider(
             }
         """.trimIndent()
 
-        private val LIST_SCHEMA = """{"type":"object","properties":{},"additionalProperties":false}"""
+        private val LIST_SCHEMA = """{"type":"object","properties":{"include_exited":{"type":"boolean","description":"Include recently exited sessions in addition to currently active processes (default false)."}},"additionalProperties":false}"""
 
         private val DESCRIPTORS = listOf(
             ToolDescriptor(

@@ -40,6 +40,7 @@ data class DesktopBudgetConfig(
     val maxModelRounds: Int? = null, val maxToolCallsPerTurn: Int? = null, val maxWallClockMillis: Long? = null,
     val contextWindowTokens: Long? = null, val compactionThresholdRatio: Double = 0.8,
     val explicitContextWindowTokens: Long? = null,
+    val codingSoftBudgetTokens: Long? = null,
 )
 
 data class DesktopHostConfig(
@@ -48,6 +49,9 @@ data class DesktopHostConfig(
     val sandboxMode: ProtocolSandboxMode = ProtocolSandboxMode.AUTO, val systemPrompt: String? = null,
     val runContext: String? = null, val enableShellTools: Boolean = true, val enablePatchTool: Boolean = true,
     val enableWebTools: Boolean = true,
+    val enableAskUserTool: Boolean = true,
+    val enableSwarmTools: Boolean = true,
+    val enableSubagentTools: Boolean = true,
     val mcpHttpServers: List<DesktopMcpHttpConfig> = emptyList(), val mcpStdioServers: List<DesktopMcpStdioConfig> = emptyList(),
     val allowedParentEnvKeys: Set<String> = emptySet(), val headless: Boolean = false,
     val configFile: Path? = null, val providers: Map<String, ConfiguredProviderSpec> = emptyMap(),

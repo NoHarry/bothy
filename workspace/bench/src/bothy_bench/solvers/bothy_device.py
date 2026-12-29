@@ -82,6 +82,7 @@ class BothyProtocolClient:
         self.model_editor: dict[str, Any] = {}
         self.mcp_providers: list[dict[str, Any]] = []
         self.has_mcp_snapshot: bool = False
+        self.uses_bothy_state: bool = False
         self._mcp_generation: int = 0
         self._mcp_changed = asyncio.Event()
 
@@ -105,15 +106,26 @@ class BothyProtocolClient:
             self.initialize_result = await self.request(
                 "initialize",
                 {
-                    "clientInfo": {"name": "bothy-bench", "version": "0.1.0"},
-                    "capabilities": {"approvals": approvals},
+                    "clientName": "bothy-bench",
+                    "clientVersion": "0.1.0",
+                    "capabilities": ["approvals"] if approvals else [],
                 },
             )
+            await self.notify("initialized", {})
+            if "snapshot" not in self.initialize_result:
+                try:
+                    domain = await self.request("bothy/state", {}, timeout=10.0)
+                    if isinstance(domain, dict):
+                        self.uses_bothy_state = True
+                        if isinstance(domain.get("configEditor"), dict):
+                            self.model_editor = domain["configEditor"]
+                        self.initialize_result = _merge_bothy_domain_snapshot(self.initialize_result, domain)
+                except Exception:
+                    pass
             if self._mcp_generation == 0:
                 self.has_mcp_snapshot = "mcp" in _index_sections(self.initialize_result)
                 self.mcp_providers = _extract_mcp_providers(self.initialize_result)
                 self._mcp_changed.clear()
-            await self.notify("initialized", {})
             return self.initialize_result
         except BaseException:
             await self.close()
@@ -217,6 +229,16 @@ class BothyProtocolClient:
                             self.mcp_providers = list(section.get("mcpProviders") or section.get("servers") or [])
                             self._mcp_generation += 1
                             self._mcp_changed.set()
+                    elif msg["method"] == "bothy/domainChanged":
+                        domain = params.get("domain")
+                        if isinstance(domain, dict):
+                            if isinstance(domain.get("configEditor"), dict):
+                                self.model_editor = domain["configEditor"]
+                            if isinstance(domain.get("mcpProviders"), list):
+                                self.has_mcp_snapshot = True
+                                self.mcp_providers = list(domain["mcpProviders"])
+                                self._mcp_generation += 1
+                                self._mcp_changed.set()
                     await self._notifications.put((str(msg["method"]), params))
                 elif "id" in msg:
                     fut = self._pending.pop(msg["id"], None)
@@ -241,6 +263,37 @@ def _launch_bothy_activity(serial: str | None, package: str = BOTHY_PACKAGE) -> 
     _adb(serial, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1", check=False)
 
 
+def _merge_bothy_domain_snapshot(init_res: dict[str, Any], domain: dict[str, Any]) -> dict[str, Any]:
+    """Project Protocol v3 `bothy/state` domain snapshot into canonical sections expected by device helpers."""
+    sections = [
+        {
+            "type": "model",
+            "providerLabel": domain.get("providerLabel"),
+            "configEditor": domain.get("configEditor") or {},
+        },
+        {
+            "type": "mcp",
+            "mcpProviders": list(domain.get("mcpProviders") or []),
+        },
+        {
+            "type": "preferences",
+            "preferences": {
+                "androidUse": domain.get("androidUse") or {},
+                "basicTools": list(domain.get("basicTools") or []),
+            },
+        },
+        {
+            "type": "memory",
+            "memory": domain.get("memory") or {},
+        },
+    ]
+    merged = dict(init_res)
+    merged.setdefault("serverInfo", {"name": init_res.get("serverName"), "version": init_res.get("serverVersion")})
+    merged["snapshot"] = {"sections": sections}
+    merged["bothyDomain"] = domain
+    return merged
+
+
 def _index_sections(init_res: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     return {
         s["type"]: s
@@ -262,6 +315,37 @@ def _android_use_already_off(sections: dict[str, dict[str, Any]]) -> bool:
     return view.get("enabled") is False and str(view.get("state") or "").upper() == "OFF"
 
 
+async def _ensure_android_use_accessibility_connected(
+    client: Any,
+    serial: str | None,
+    package: str,
+    timeout_seconds: float = 6.0,
+) -> None:
+    """Ensure AndroidUseAccessibilityService is enabled and connected when want_on=True."""
+    service = f"{package}/cc.noharry.agent.androiduse.AndroidUseAccessibilityService"
+    try:
+        domain = await client.request("bothy/state", {}, timeout=5.0)
+        if str(((domain or {}).get("androidUse") or {}).get("state") or "").upper() == "CONNECTED":
+            return
+    except Exception:
+        pass
+    cur = _adb(serial, "shell", "settings", "get", "secure", "enabled_accessibility_services", check=False).strip()
+    parts = [p for p in cur.split(":") if p and p != "null"]
+    if service not in parts:
+        parts.append(service)
+        _adb(serial, "shell", "settings", "put", "secure", "enabled_accessibility_services", ":".join(parts), check=False)
+    _adb(serial, "shell", "settings", "put", "secure", "accessibility_enabled", "1", check=False)
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        try:
+            domain = await client.request("bothy/state", {}, timeout=5.0)
+            if str(((domain or {}).get("androidUse") or {}).get("state") or "").upper() == "CONNECTED":
+                return
+        except Exception:
+            break
+        await asyncio.sleep(0.3)
+
+
 async def _configure_android_use(
     client: Any,
     init_res: dict[str, Any],
@@ -281,6 +365,8 @@ async def _configure_android_use(
             await asyncio.sleep(foreground_settle_seconds)
     try:
         await client.request("tools/setAndroidUse", {"on": want_on})
+        if want_on and getattr(client, "uses_bothy_state", False):
+            await _ensure_android_use_accessibility_connected(client, serial, package)
         return client, init_res
     except (ConnectionError, OSError):
         if want_on:
@@ -452,6 +538,20 @@ async def _save_temp_mcp_server(
             before_ids=before_ids,
             url=url,
         )
+        if assigned_id is None and getattr(client, "uses_bothy_state", False):
+            try:
+                domain = await client.request("bothy/state", {}, timeout=5.0)
+                if isinstance(domain, dict) and isinstance(domain.get("mcpProviders"), list):
+                    client.has_mcp_snapshot = True
+                    client.mcp_providers = list(domain["mcpProviders"])
+                    assigned_id = _match_saved_mcp_id_from_providers(
+                        client.mcp_providers,
+                        preexisting_ids=preexisting_ids,
+                        before_ids=before_ids,
+                        url=url,
+                    )
+            except Exception:
+                pass
         if assigned_id is None and isinstance(mcp_changed, asyncio.Event) and wait_seconds > 0:
             deadline = time.monotonic() + wait_seconds
             while assigned_id is None:
@@ -1199,6 +1299,15 @@ def bothy_device_solver(
                     select_params["variant"] = variant
                 await client.request("model/select", select_params)
                 editor = {**editor, **select_params}
+                if getattr(client, "uses_bothy_state", False):
+                    pinned = str(init_res.get("canonicalEndpoint") or "").rstrip("/")
+                    refreshed_domain = await client.request("bothy/state", {}, timeout=10.0)
+                    new_base = str(((refreshed_domain or {}).get("configEditor") or {}).get("baseUrl") or "").rstrip("/")
+                    if pinned and new_base and pinned != new_base:
+                        await client.close()
+                        client = BothyProtocolClient(port=port)
+                        init_res = await client.connect(approvals=True, on_approval=handle_server_request)
+                        editor = {**((_index_sections(init_res).get("model") or {}).get("configEditor") or {}), **select_params}
 
             started = await client.request("session/create", {})
             session_id = str(started.get("sessionId") or (started.get("session") or {}).get("sessionId") or "")

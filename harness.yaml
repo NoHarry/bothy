@@ -239,6 +239,7 @@ architecture:
         - "cc.noharry.agent.spi."
         - "cc.noharry.agent.store."
         - "cc.noharry.agent.transport."
+        - "cc.noharry.agent.vfs."
         - "cc.noharry.bothy.voice."
         - "cc.noharry.bothy.llm."
     # Standalone Android server for Bothy Mobile (Compose Multiplatform Android): wraps shared :bothy-mobile-core,
@@ -252,9 +253,11 @@ architecture:
         - "cc.noharry.agent.androiduse."
         - "cc.noharry.agent.appserver."
         - "cc.noharry.agent.device."
+        - "cc.noharry.agent.kit."
         - "cc.noharry.agent.session."
         - "cc.noharry.agent.spi."
         - "cc.noharry.agent.store."
+        - "cc.noharry.agent.vfs."
     # Embedded iOS KMP runtime bridge (IosAppServerHost + .flog + IosKeychainStore), assembled into BothyMobileUi.xcframework by bothy-ios-framework.
     - name: "bothy_mobile_core_ios"
       path: "workspace/apps/android/bothy-mobile-core/src/iosMain"
@@ -271,8 +274,10 @@ architecture:
       import_prefix: "cc.noharry.bothy.mobile.core.jvm"
       external_import_prefixes:
         - "cc.noharry.agent.appserver."
+        - "cc.noharry.agent.kit."
         - "cc.noharry.agent.spi."
         - "cc.noharry.agent.store."
+        - "cc.noharry.agent.vfs."
     # Unified pure-KMP client state machine, localization, preferences, and transports: depends strictly on agent-app-protocol.
     - name: "bothy_client"
       path: "workspace/apps/android/bothy-client/src"
@@ -295,6 +300,7 @@ architecture:
         - "cc.noharry.agent.session."
         - "cc.noharry.agent.spi."
         - "cc.noharry.agent.store."
+        - "cc.noharry.agent.vfs."
     # Bothy's part of the protocol (voice, checks, on-device model, connectors), on the app server's protocol:
     # imports neither side.
     - name: "bothy_protocol"

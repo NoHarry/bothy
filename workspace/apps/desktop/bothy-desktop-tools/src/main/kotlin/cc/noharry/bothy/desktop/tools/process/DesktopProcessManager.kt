@@ -13,6 +13,7 @@ import cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
@@ -101,9 +102,9 @@ data class DesktopProcessPolicy(
     val workspaceRoot: Path,
     /** Combined character page budget across stdout + stderr per response (kept safely below SDK 32 KiB offload limit). */
     val maxOutputChars: Int = 16_000,
-    val defaultYieldMillis: Long = 45_000L,
-    val maxYieldMillis: Long = 120_000L,
-    val defaultTimeoutMillis: Long = 120_000L,
+    val defaultYieldMillis: Long = 120_000L,
+    val maxYieldMillis: Long = 300_000L,
+    val defaultTimeoutMillis: Long = 300_000L,
     val maxTimeoutMillis: Long = 3_600_000L,
     val maxConcurrentSessions: Int = 16,
     val maxRetainedExitedSessions: Int = 64,
@@ -112,6 +113,7 @@ data class DesktopProcessPolicy(
     val sandboxMode: SandboxMode = SandboxMode.AUTO,
     val sandboxAllowNetwork: Boolean = true,
     val useLinuxSubreaper: Boolean = true,
+    val preserveDetachedDaemons: Boolean = false,
     val quickIndexExcludedRoots: Set<Path> = emptySet(),
     val trackWorkspaceMutationsWithoutCheckpoints: Boolean = false,
 ) {
@@ -123,6 +125,15 @@ data class DesktopProcessPolicy(
 }
 
 enum class StdinDelivery { DELIVERED, NOT_STARTED, UNCERTAIN_AFTER_START }
+
+/** Waiting behavior for [DesktopProcessManager.poll]. */
+enum class ProcessWaitMode {
+    /** Wait until process exit, [waitMillis], or process deadline; ignores intermittent quiet gaps and page boundaries. */
+    UNTIL_EXIT,
+
+    /** Return promptly once output arrives and goes quiet for 500ms or fills a page (for interactive prompts/daemons). */
+    UNTIL_OUTPUT,
+}
 
 data class ProcessSnapshot(
     val sessionId: String,
@@ -149,6 +160,8 @@ data class ProcessSnapshot(
     val sandboxBackend: String = "off",
     val sandboxWarning: String? = null,
     val workspaceMutated: Boolean? = null,
+    val sourceMutated: Boolean? = null,
+    val exitStatusReliable: Boolean = true,
     val workspaceMutationTracked: Boolean = false,
     val mutatedFiles: List<String> = emptyList(),
     val activeBackgroundSessions: List<ProcessSummary> = emptyList(),
@@ -262,13 +275,14 @@ class DesktopProcessManager(
         sessionId: String,
         waitMillis: Long? = null,
         cursor: String? = null,
+        waitMode: ProcessWaitMode = ProcessWaitMode.UNTIL_EXIT,
     ): ProcessSnapshot {
         val session = requireOwnedSession(ownerSessionId, sessionId)
         val parsedCursor = OutputCursor.parse(cursor)
         session.validateCursor(parsedCursor)
-        val effWait = (waitMillis ?: 15_000L).coerceIn(0L, 60_000L)
+        val effWait = (waitMillis ?: 30_000L).coerceIn(0L, policy.maxYieldMillis)
         if (effWait > 0L) {
-            waitBrieflyReadOnly(session, effWait, parsedCursor, hasExplicitCursor = !cursor.isNullOrBlank())
+            waitBrieflyReadOnly(session, effWait, parsedCursor, hasExplicitCursor = !cursor.isNullOrBlank(), waitMode = waitMode)
         } else if (!session.process.isAlive) {
             session.awaitReadersBriefly()
         }
@@ -395,7 +409,7 @@ class DesktopProcessManager(
                 builder = pb,
                 holdFile = null,
                 leaseTag = leaseTag,
-                useSubreaper = policy.useLinuxSubreaper,
+                useSubreaper = policy.useLinuxSubreaper && !policy.preserveDetachedDaemons,
                 bwrapSandbox = preparedSandbox.sandboxed && preparedSandbox.backendName == "bwrap",
             )
             val proc = spawnResult.process
@@ -534,38 +548,45 @@ class DesktopProcessManager(
         return snapshotAt(session, readCursor)
     }
 
-    /** Pure read-only wait: waits for new output or process exit/watchdog completion without ever killing anything. */
+    /** Pure read-only wait: waits for process exit/deadline (`UNTIL_EXIT`) or idle output (`UNTIL_OUTPUT`) without killing anything. */
     private suspend fun waitBrieflyReadOnly(
         session: ManagedSession,
         waitMillis: Long,
         cursor: OutputCursor,
         hasExplicitCursor: Boolean,
+        waitMode: ProcessWaitMode,
     ) {
-        val unreadOut = (session.stdout.producedEnd() - cursor.stdoutOffset).coerceAtLeast(0L)
-        val unreadErr = (session.stderr.producedEnd() - cursor.stderrOffset).coerceAtLeast(0L)
-        val unreadTotal = unreadOut + unreadErr
-        val hasUnreadNow = hasExplicitCursor && unreadTotal > 0L
-        val pageFull = hasExplicitCursor && unreadTotal >= policy.maxOutputChars.toLong()
         val waitEndNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis)
         val untilNanos = minOf(waitEndNanos, session.deadlineAtNanos)
-        if (!pageFull) {
-            var lastTotal = session.stdout.totalBytes() + session.stderr.totalBytes()
-            var lastChangeNanos = if (hasUnreadNow) System.nanoTime() else 0L
-            val quietThresholdNanos = TimeUnit.MILLISECONDS.toNanos(500L)
+        if (waitMode == ProcessWaitMode.UNTIL_EXIT) {
             while (session.process.isAlive && System.nanoTime() < untilNanos) {
-                val curTotal = session.stdout.totalBytes() + session.stderr.totalBytes()
-                val now = System.nanoTime()
-                if (curTotal > lastTotal) {
-                    lastTotal = curTotal
-                    lastChangeNanos = now
-                } else if (lastChangeNanos > 0L && now - lastChangeNanos >= quietThresholdNanos) {
-                    // Output arrived (before or during this poll) and went quiet (e.g., interactive prompt); return promptly.
-                    break
-                }
-                val liveUnread = (session.stdout.producedEnd() - cursor.stdoutOffset).coerceAtLeast(0L) +
-                    (session.stderr.producedEnd() - cursor.stderrOffset).coerceAtLeast(0L)
-                if (hasExplicitCursor && liveUnread >= policy.maxOutputChars.toLong()) break
                 delay(40L)
+            }
+        } else {
+            val unreadOut = (session.stdout.producedEnd() - cursor.stdoutOffset).coerceAtLeast(0L)
+            val unreadErr = (session.stderr.producedEnd() - cursor.stderrOffset).coerceAtLeast(0L)
+            val unreadTotal = unreadOut + unreadErr
+            val hasUnreadNow = hasExplicitCursor && unreadTotal > 0L
+            val pageFull = hasExplicitCursor && unreadTotal >= policy.maxOutputChars.toLong()
+            if (!pageFull) {
+                var lastTotal = session.stdout.totalBytes() + session.stderr.totalBytes()
+                var lastChangeNanos = if (hasUnreadNow) System.nanoTime() else 0L
+                val quietThresholdNanos = TimeUnit.MILLISECONDS.toNanos(500L)
+                while (session.process.isAlive && System.nanoTime() < untilNanos) {
+                    val curTotal = session.stdout.totalBytes() + session.stderr.totalBytes()
+                    val now = System.nanoTime()
+                    if (curTotal > lastTotal) {
+                        lastTotal = curTotal
+                        lastChangeNanos = now
+                    } else if (lastChangeNanos > 0L && now - lastChangeNanos >= quietThresholdNanos) {
+                        // Output arrived (before or during this poll) and went quiet (e.g., interactive prompt); return promptly.
+                        break
+                    }
+                    val liveUnread = (session.stdout.producedEnd() - cursor.stdoutOffset).coerceAtLeast(0L) +
+                        (session.stderr.producedEnd() - cursor.stderrOffset).coerceAtLeast(0L)
+                    if (hasExplicitCursor && liveUnread >= policy.maxOutputChars.toLong()) break
+                    delay(40L)
+                }
             }
         }
         if (!session.process.isAlive) {
@@ -584,6 +605,20 @@ class DesktopProcessManager(
         if (session.cleanupCompleted.get() && (session.terminationVerified || !session.kernelContained)) {
             return@synchronized
         }
+        // When detached daemons are preserved (e.g. non-checkpoint headless runs), a command that exited naturally
+        // must NOT reap detached background services (nginx, postgres, nohup ...) via killTree/leaseTag.
+        if (policy.preserveDetachedDaemons && reason == "exited" && !session.process.isAlive) {
+            session.terminationVerified = false
+            session.cleanupCompleted.set(true)
+            session.releaseWriterHold()
+            if (currentReason == null || currentReason == "termination_unverified") {
+                session.terminalReason.set(reason)
+            }
+            session.cancelPendingStdin()
+            session.finishedAtNanos.compareAndSet(0L, System.nanoTime())
+            session.awaitReadersBriefly()
+            return@synchronized
+        }
         val rawVerified = ProcessTreeKiller.killTree(
             session.process,
             holdFile = session.holdFile,
@@ -591,9 +626,8 @@ class DesktopProcessManager(
             expectedStartInstantMillis = session.processStartInstantMillis,
         )
         // Without OS kernel subtree containment (e.g. macOS or Linux without subreaper), termination of detached
-        // descendants cannot be certified; report terminationVerified=false, mark cleanupCompleted to avoid
-        // repeating killTree on recycled PIDs, and persist cross-process uncontained taint (P0).
-        val verified = rawVerified && session.kernelContained
+        // descendants cannot be certified unless detached-daemon preservation mode intentionally disabled subreaper.
+        val verified = rawVerified && (session.kernelContained || policy.preserveDetachedDaemons)
         session.terminationVerified = verified
         if (verified || (rawVerified && !session.kernelContained)) {
             session.cleanupCompleted.set(true)
@@ -609,14 +643,65 @@ class DesktopProcessManager(
         session.awaitReadersBriefly()
     }
 
+    private data class OutputBudgetSlice(
+        val outWin: OutputWindow,
+        val errWin: OutputWindow,
+        val stdoutTail: String?,
+        val stderrTail: String?,
+    )
+
+    private data class SnapshotMutationInfo(
+        val workspaceMutated: Boolean?,
+        val sourceMutated: Boolean?,
+        val mutatedFiles: List<String>,
+    )
+
     /** Pure non-destructive observation at [cursor] enforcing a combined JSON-encoded page budget across stdout, stderr, and tail previews. */
     private fun snapshotAt(session: ManagedSession, cursor: OutputCursor): ProcessSnapshot {
+        val slice = readBudgetedOutputs(session, cursor)
+        val status = session.currentStatus()
+        val exitCode = if (status == "running") null else session.exitCodeOrNull()
+        val hasMore = slice.outWin.hasMore || slice.errWin.hasMore
+        val lostAny = slice.outWin.lostChars > 0L || slice.errWin.lostChars > 0L
+        val mutation = computeSnapshotMutation(session, status)
+        val exitStatusReliable = !(status == "exited" && exitCode == 0 && HeadlessQuickIndex.hasTopLevelPipe(session.command))
+        return ProcessSnapshot(
+            sessionId = session.id,
+            command = session.command,
+            cwd = session.cwdDisplay,
+            status = status,
+            exitCode = exitCode,
+            stdout = slice.outWin.text,
+            stderr = slice.errWin.text,
+            nextCursor = OutputCursor(slice.outWin.nextOffset, slice.errWin.nextOffset).format(),
+            hasMore = hasMore,
+            stdoutLost = slice.outWin.lostChars,
+            stderrLost = slice.errWin.lostChars,
+            outputComplete = slice.outWin.complete && slice.errWin.complete,
+            truncated = hasMore || lostAny,
+            elapsedMs = session.elapsedMs(),
+            terminationVerified = status != "running" && session.terminationVerified,
+            stdoutTotalBytes = session.stdout.totalBytes(),
+            stderrTotalBytes = session.stderr.totalBytes(),
+            stdoutTail = slice.stdoutTail,
+            stderrTail = slice.stderrTail,
+            sandboxed = session.sandboxed,
+            sandboxBackend = session.sandboxBackend,
+            sandboxWarning = session.sandboxWarning,
+            workspaceMutated = mutation.workspaceMutated,
+            sourceMutated = mutation.sourceMutated,
+            exitStatusReliable = exitStatusReliable,
+            workspaceMutationTracked = checkpointManager != null || session.hasWorkspaceTracking(),
+            mutatedFiles = mutation.mutatedFiles,
+            activeBackgroundSessions = listOtherActiveSessions(session),
+        )
+    }
+
+    private fun readBudgetedOutputs(session: ManagedSession, cursor: OutputCursor): OutputBudgetSlice {
         val totalEncodedBudget = policy.maxOutputChars
         val reserveForTails = minOf(TAIL_PREVIEW_STDOUT_CHARS + TAIL_PREVIEW_STDERR_CHARS, totalEncodedBudget / 4)
         val mainBudget = maxOf(totalEncodedBudget - reserveForTails, 32)
-        val errShare = maxOf(mainBudget / 3, 16)
-        val outFirstBudget = maxOf(mainBudget - errShare, 16)
-        // Read stdout first with its share, then give stderr all remaining encoded budget, then top up stdout if stderr used less.
+        val outFirstBudget = maxOf(mainBudget - maxOf(mainBudget / 3, 16), 16)
         val outInitial = session.stdout.readFrom(cursor.stdoutOffset, outFirstBudget, maxEncodedChars = outFirstBudget)
         val errBudget = maxOf(mainBudget - outInitial.encodedLength, 16)
         val errWin = session.stderr.readFrom(cursor.stderrOffset, errBudget, maxEncodedChars = errBudget)
@@ -626,11 +711,6 @@ class DesktopProcessManager(
         } else {
             outInitial
         }
-        val status = session.currentStatus()
-        val exitCode = if (status == "running") null else session.exitCodeOrNull()
-        val nextCursor = OutputCursor(outWin.nextOffset, errWin.nextOffset).format()
-        val hasMore = outWin.hasMore || errWin.hasMore
-        val lostAny = outWin.lostChars > 0L || errWin.lostChars > 0L
         val remainingTailBudget = (totalEncodedBudget - outWin.encodedLength - errWin.encodedLength).coerceAtLeast(0)
         val outTailBudget = if (outWin.hasMore && remainingTailBudget >= 64) {
             minOf(TAIL_PREVIEW_STDOUT_CHARS, if (errWin.hasMore) (remainingTailBudget * 2) / 3 else remainingTailBudget)
@@ -640,25 +720,41 @@ class DesktopProcessManager(
         } else 0
         val stdoutTail = if (outTailBudget > 0) session.stdout.readTail(outTailBudget, maxEncodedChars = outTailBudget).takeIf { it.isNotEmpty() } else null
         val stderrTail = if (errTailBudget > 0) session.stderr.readTail(errTailBudget, maxEncodedChars = errTailBudget).takeIf { it.isNotEmpty() } else null
+        return OutputBudgetSlice(outWin, errWin, stdoutTail, stderrTail)
+    }
+
+    private fun computeSnapshotMutation(session: ManagedSession, status: String): SnapshotMutationInfo {
         val resolvedTerminal = status != "running" && status != "termination_unverified"
-        val mutationDiff = if (resolvedTerminal) {
+        val diff = if (resolvedTerminal) {
             session.computeFinalWorkspaceDiff(checkpointManager, pathGuard, policy.quickIndexExcludedRoots)
         } else {
             null
         }
-        val observedMutated: Boolean? = when {
-            !resolvedTerminal -> null
-            mutationDiff == null -> null
-            mutationDiff.mutated -> true
-            mutationDiff.complete -> false
+        val observedMutated = when {
+            !resolvedTerminal || diff == null -> null
+            diff.mutated -> true
+            diff.complete -> false
             else -> null
         }
-        val otherActive = sessions.values
+        val nonEphemeral = diff?.allPaths?.filter { !HeadlessQuickIndex.isEphemeralPath(it) }.orEmpty()
+        val sourceMutated = when {
+            !resolvedTerminal || diff == null -> null
+            diff.mutated -> nonEphemeral.isNotEmpty()
+            diff.complete -> false
+            else -> null
+        }
+        val reported = if (nonEphemeral.isNotEmpty()) nonEphemeral.take(20) else diff?.allPaths?.take(20).orEmpty()
+        return SnapshotMutationInfo(observedMutated, sourceMutated, reported)
+    }
+
+    private fun listOtherActiveSessions(session: ManagedSession): List<ProcessSummary> =
+        sessions.values
             .filter { it.ownerSessionId == session.ownerSessionId && it.id != session.id && it.active() }
             .sortedBy { it.sequence }
             .map { s ->
                 ProcessSummary(
-                    sessionId = s.id, ownerSessionId = s.ownerSessionId,
+                    sessionId = s.id,
+                    ownerSessionId = s.ownerSessionId,
                     command = s.command,
                     cwd = s.cwdDisplay,
                     status = s.currentStatus(),
@@ -666,35 +762,6 @@ class DesktopProcessManager(
                     elapsedMs = s.elapsedMs(),
                 )
             }
-        return ProcessSnapshot(
-            sessionId = session.id,
-            command = session.command,
-            cwd = session.cwdDisplay,
-            status = status,
-            exitCode = exitCode,
-            stdout = outWin.text,
-            stderr = errWin.text,
-            nextCursor = nextCursor,
-            hasMore = hasMore,
-            stdoutLost = outWin.lostChars,
-            stderrLost = errWin.lostChars,
-            outputComplete = outWin.complete && errWin.complete,
-            truncated = hasMore || lostAny,
-            elapsedMs = session.elapsedMs(),
-            terminationVerified = status != "running" && session.terminationVerified,
-            stdoutTotalBytes = session.stdout.totalBytes(),
-            stderrTotalBytes = session.stderr.totalBytes(),
-            stdoutTail = stdoutTail,
-            stderrTail = stderrTail,
-            sandboxed = session.sandboxed,
-            sandboxBackend = session.sandboxBackend,
-            sandboxWarning = session.sandboxWarning,
-            workspaceMutated = observedMutated,
-            workspaceMutationTracked = checkpointManager != null || session.hasWorkspaceTracking(),
-            mutatedFiles = mutationDiff?.allPaths?.take(20).orEmpty(),
-            activeBackgroundSessions = otherActive,
-        )
-    }
 
     private fun pruneOldExitedSessionsLocked() {
         val exited = sessions.values.filter { !it.active() }.sortedBy { it.sequence }
@@ -720,7 +787,7 @@ class DesktopProcessManager(
 
     private fun shellCommand(command: String): List<String> {
         val os = System.getProperty("os.name").orEmpty().lowercase()
-        return if ("win" in os) listOf("cmd.exe", "/c", command) else listOf("/bin/sh", "-c", command)
+        return if ("win" in os) listOf("cmd.exe", "/c", command) else listOf(preferredUnixShell, "-c", command)
     }
 
     private data class StdinWriteOp(
@@ -909,5 +976,10 @@ class DesktopProcessManager(
     companion object {
         private const val TAIL_PREVIEW_STDOUT_CHARS = 3_000
         private const val TAIL_PREVIEW_STDERR_CHARS = 1_500
+        internal val preferredUnixShell: String by lazy {
+            listOf("/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash")
+                .firstOrNull { Files.isExecutable(Path.of(it)) }
+                ?: "/bin/sh"
+        }
     }
 }

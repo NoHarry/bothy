@@ -89,6 +89,7 @@ object DesktopSpecRunner {
             maxWallClockMillis = obj.optLong("maxWallClockMillis"),
             contextWindowTokens = DesktopPolicyParsers.inferContextWindowTokens(protocol, modelId, obj.optLong("contextWindowTokens")),
             compactionThresholdRatio = obj["compactionThresholdRatio"]?.jsonPrimitive?.doubleOrNull ?: 0.8,
+            codingSoftBudgetTokens = obj.optLong("codingSoftBudgetTokens"),
         )
         val cfg = DesktopHostConfig(
             workspaceDir = workspaceDir, storageDir = storageDir, model = model, budget = budget,
@@ -98,6 +99,9 @@ object DesktopSpecRunner {
             enableShellTools = obj.optStrictBool("enableShellTools") ?: false,
             enablePatchTool = obj.optStrictBool("enablePatchTool") ?: false,
             enableWebTools = obj.optStrictBool("enableWebTools") ?: false,
+            enableAskUserTool = obj.optStrictBool("enableAskUserTool") ?: false,
+            enableSwarmTools = obj.optStrictBool("enableSwarmTools") ?: false,
+            enableSubagentTools = obj.optStrictBool("enableSubagentTools") ?: false,
             mcpHttpServers = parseHttpMcp(obj["mcpServers"]), mcpStdioServers = parseStdioMcp(obj["mcpStdioServers"]),
             allowedParentEnvKeys = parseStringSet(obj["allowedParentEnvKeys"]), headless = true,
             strictVerification = obj.optStrictBool("strictVerification"),
@@ -174,8 +178,8 @@ object DesktopSpecRunner {
                             toolCount++
                             trace += buildJsonObject {
                                 put("kind", "tool_completed"); put("tool", item.item.tool.orEmpty()); put("status", item.item.status)
-                                item.item.argumentsJson?.let { put("argumentsJson", it.take(8_192)) }
-                                item.item.output?.let { put("output", it.take(8_192)) }
+                                item.item.argumentsJson?.let { put("argumentsJson", encodeBoundedTraceJson(it)) }
+                                item.item.output?.let { put("output", encodeBoundedTraceJson(it)) }
                             }
                         }
                     }
@@ -260,6 +264,33 @@ object DesktopSpecRunner {
             calls, o.optInt("inputTokens") ?: 120, o.optInt("outputTokens") ?: 40, o.optInt("cacheReadTokens") ?: 0,
         )
     }.orEmpty()
+
+    private const val MAX_TRACE_PAYLOAD_CHARS = 16_384
+    private const val TRACE_PREVIEW_CHARS = 4_096
+    private val PRESERVED_TRACE_SCALAR_KEYS = listOf(
+        "ok", "code", "status", "exit_code", "command_succeeded", "running", "exited",
+        "workspace_mutated", "source_mutated", "exit_status_reliable",
+        "truncated", "truncation_reason", "scanned_bytes", "session_id", "path", "command",
+    )
+
+    internal fun encodeBoundedTraceJson(raw: String, maxChars: Int = MAX_TRACE_PAYLOAD_CHARS): String {
+        if (raw.length <= maxChars) return raw
+        val parsed = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        return buildJsonObject {
+            put("_truncated", true)
+            put("originalChars", raw.length)
+            if (parsed != null) {
+                for (key in PRESERVED_TRACE_SCALAR_KEYS) {
+                    val v = parsed[key]
+                    if (v is JsonPrimitive) {
+                        val content = if (v.isString && v.content.length > 512) JsonPrimitive(v.content.take(512) + "...") else v
+                        put(key, content)
+                    }
+                }
+            }
+            put("preview", raw.take(minOf(TRACE_PREVIEW_CHARS, (maxChars - 512).coerceAtLeast(256))))
+        }.toString()
+    }
 
     private fun parseStringSet(el: JsonElement?): Set<String> = (el as? JsonArray)?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
     private fun JsonObject.reqStr(k: String): String = optStr(k) ?: throw IllegalArgumentException("Missing required field '$k'.")
