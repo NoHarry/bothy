@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from datetime import datetime
 import json
 from pathlib import Path
 import random
@@ -33,6 +34,8 @@ class TrialMetrics:
     output: int
     requests: int
     duration_sec: float
+    summarizer_input: int = 0
+    summarizer_output: int = 0
 
     @property
     def raw_tokens(self) -> int:
@@ -63,6 +66,10 @@ class JobEfficiencySummary:
     rps: float | None
     cost_cny_per_task: float
     trials: tuple[TrialMetrics, ...]
+    tau_p50_m: float = 0.0
+    tau_p90_m: float = 0.0
+    total_summarizer_tokens: int = 0
+    mean_duration_sec: float = 0.0
 
 
 def _load_json(path: Path) -> dict[str, Any] | None:
@@ -75,11 +82,15 @@ def _load_json(path: Path) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
-def _extract_tokens_and_requests(trial_dir: Path, trial_result: dict[str, Any]) -> tuple[int, int, int, int]:
+def _extract_tokens_and_requests(trial_dir: Path, trial_result: dict[str, Any]) -> tuple[int, int, int, int, int, int]:
     agent_res = trial_result.get("agent_result") or {}
+    meta = agent_res.get("metadata") or {}
     total_in = int(agent_res.get("n_input_tokens") or 0)
     cache = int(agent_res.get("n_cache_tokens") or 0)
     out = int(agent_res.get("n_output_tokens") or 0)
+    s_in = int(meta.get("bothy_summarizer_input_tokens") or 0)
+    s_out = int(meta.get("bothy_summarizer_output_tokens") or 0)
+    already_incl = bool(meta.get("bothy_includes_summarizer_usage"))
     reqs = 0
     metrics = _load_json(trial_dir / "agent" / "metrics-export.v1.json")
     if metrics:
@@ -88,13 +99,32 @@ def _extract_tokens_and_requests(trial_dir: Path, trial_result: dict[str, Any]) 
             total_in = int(toks.get("input") or 0)
             cache = int(toks.get("cache_read") or toks.get("cacheRead") or 0)
             out = int(toks.get("output") or 0) + int(toks.get("reasoning") or 0)
+            already_incl = False
+        comp = metrics.get("compaction") or {}
+        if isinstance(comp, dict):
+            s_in = max(s_in, int(comp.get("summarizerInputTokens") or comp.get("summarizer_input_tokens") or 0))
+            s_out = max(s_out, int(comp.get("summarizerOutputTokens") or comp.get("summarizer_output_tokens") or 0))
         reqs = int(metrics.get("model_calls") or metrics.get("modelCalls") or 0)
+    if not already_incl and (s_in > 0 or s_out > 0):
+        total_in += s_in
+        out += s_out
     if reqs == 0:
         traj = _load_json(trial_dir / "agent" / "trajectory.json")
         if traj and isinstance(traj.get("steps"), list):
             reqs = sum(1 for s in traj["steps"] if isinstance(s, dict) and s.get("source") == "agent")
     uncached = max(0, total_in - cache)
-    return uncached, cache, out, reqs
+    return uncached, cache, out, reqs, s_in, s_out
+
+
+def _percentile(values: list[float], p: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = (len(ordered) - 1) * p
+    lo = int(idx)
+    hi = min(lo + 1, len(ordered) - 1)
+    frac = idx - lo
+    return ordered[lo] * (1.0 - frac) + ordered[hi] * frac
 
 
 def _parse_trial_dir(trial_dir: Path, pass_threshold: float) -> TrialMetrics | None:
@@ -106,8 +136,14 @@ def _parse_trial_dir(trial_dir: Path, pass_threshold: float) -> TrialMetrics | N
     reward_vals = [float(v) for v in rewards.values() if isinstance(v, (int, float))]
     reward = sum(reward_vals) / len(reward_vals) if reward_vals else 0.0
     errored = res.get("exception_info") is not None
-    uncached, cache, out, reqs = _extract_tokens_and_requests(trial_dir, res)
-    dur = float(((res.get("agent_execution") or {}).get("duration_sec")) or 0.0)
+    uncached, cache, out, reqs, s_in, s_out = _extract_tokens_and_requests(trial_dir, res)
+    ae = res.get("agent_execution") or {}
+    dur = float(ae.get("duration_sec") or 0.0)
+    if dur <= 0.0 and ae.get("started_at") and ae.get("finished_at"):
+        try:
+            dur = max(0.0, (datetime.fromisoformat(ae["finished_at"]) - datetime.fromisoformat(ae["started_at"])).total_seconds())
+        except ValueError:
+            dur = 0.0
     return TrialMetrics(
         task_name=task_name,
         reward=reward,
@@ -118,6 +154,8 @@ def _parse_trial_dir(trial_dir: Path, pass_threshold: float) -> TrialMetrics | N
         output=out,
         requests=reqs,
         duration_sec=dur,
+        summarizer_input=s_in,
+        summarizer_output=s_out,
     )
 
 
@@ -143,8 +181,11 @@ def summarize_job(
     r = sum(t.cache_read for t in trials)
     o = sum(t.output for t in trials)
     raw = u + r + o
-    tau = sum(t.weighted_tau(alpha_u, alpha_c, alpha_o) for t in trials)
+    taus = [t.weighted_tau(alpha_u, alpha_c, alpha_o) for t in trials]
+    tau = sum(taus)
     reqs = sum(t.requests for t in trials)
+    s_tot = sum(t.summarizer_input + t.summarizer_output for t in trials)
+    mean_dur = (sum(t.duration_sec for t in trials) / n) if n else 0.0
     cny_total = (u * rates_cny_per_m[0] + r * rates_cny_per_m[1] + o * rates_cny_per_m[2]) / 1_000_000.0
     return JobEfficiencySummary(
         label=label or job_dir.name,
@@ -166,6 +207,10 @@ def summarize_job(
         rps=(reqs / w) if w else None,
         cost_cny_per_task=(cny_total / n) if n else 0.0,
         trials=trials,
+        tau_p50_m=_percentile(taus, 0.50) / 1_000_000.0,
+        tau_p90_m=_percentile(taus, 0.90) / 1_000_000.0,
+        total_summarizer_tokens=s_tot,
+        mean_duration_sec=mean_dur,
     )
 
 
@@ -217,18 +262,36 @@ def _classify_gate(lo: float, hi: float, margin: float, cheaper: bool, not_costl
     return "not_an_optimization"
 
 
+def per_task_tau_wins(summaries: list[JobEfficiencySummary]) -> dict[str, int]:
+    """Count per-task lowest-tau wins among tasks passed by all compared runs."""
+    if len(summaries) < 2:
+        return {}
+    maps = [{t.task_name: t for t in s.trials} for s in summaries]
+    common = sorted(set.intersection(*(set(m) for m in maps))) if maps else []
+    wins = {s.label: 0 for s in summaries}
+    for task in common:
+        passing = [(s.label, m[task].weighted_tau()) for s, m in zip(summaries, maps) if m[task].passed]
+        if len(passing) == len(summaries):
+            winner = min(passing, key=lambda x: x[1])[0]
+            wins[winner] += 1
+    return wins
+
+
 def format_markdown_table(summaries: list[JobEfficiencySummary]) -> str:
     """Render a MiniMax Table 15 style Markdown leaderboard comparison table."""
+    wins = per_task_tau_wins(summaries)
     lines = [
-        "| Run | Tasks | Pass (W) | Mean Q | Cache Hit | Raw/Task (M) | τ/Task (M) | TPS (M/pass) | RPS | ¥/Task |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Run | Tasks | Pass (W) | Err | Mean Q | Cache Hit | Raw/Task (M) | τ/Task (M) | τ P50 (M) | τ P90 (M) | TPS (M/pass) | RPS | SumTok (K) | Avg Dur | τ Wins | ¥/Task |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for s in summaries:
         tps = f"{s.tps_m:.2f}" if s.tps_m is not None else "—"
         rps = f"{s.rps:.1f}" if s.rps is not None else "—"
+        win_str = str(wins[s.label]) if s.label in wins else "—"
         lines.append(
-            f"| {s.label} | {s.n_planned} | {s.n_passed} | {s.mean_q*100:.1f}% | {s.cache_hit_rate*100:.1f}% | "
-            f"{s.raw_per_task_m:.2f} | {s.tau_per_task_m:.2f} | {tps} | {rps} | ¥{s.cost_cny_per_task:.2f} |"
+            f"| {s.label} | {s.n_planned} | {s.n_passed} | {s.n_errored} | {s.mean_q*100:.1f}% | {s.cache_hit_rate*100:.1f}% | "
+            f"{s.raw_per_task_m:.2f} | {s.tau_per_task_m:.2f} | {s.tau_p50_m:.2f} | {s.tau_p90_m:.2f} | "
+            f"{tps} | {rps} | {s.total_summarizer_tokens/1000.0:.1f} | {s.mean_duration_sec:.0f}s | {win_str} | ¥{s.cost_cny_per_task:.2f} |"
         )
     return "\n".join(lines)
 

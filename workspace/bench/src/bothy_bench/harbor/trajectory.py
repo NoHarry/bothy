@@ -32,8 +32,18 @@ def load_bothy_result(logs_dir: Path, filename: str = "bothy-result.json") -> di
     return data if isinstance(data, dict) else None
 
 
+def extract_summarizer_tokens(result: dict[str, Any]) -> tuple[int, int]:
+    """Return compaction LLM summarizer (input_tokens, output_tokens) recorded in metrics."""
+    compaction = ((result.get("metrics") or {}).get("compaction")) or {}
+    if not isinstance(compaction, dict):
+        return 0, 0
+    s_in = int(compaction.get("summarizerInputTokens") or compaction.get("summarizer_input_tokens") or 0)
+    s_out = int(compaction.get("summarizerOutputTokens") or compaction.get("summarizer_output_tokens") or 0)
+    return max(0, s_in), max(0, s_out)
+
+
 def extract_token_totals(result: dict[str, Any]) -> tuple[int, int, int]:
-    """Return (input_tokens_incl_cache, output_tokens, cache_read_tokens)."""
+    """Return (input_tokens_incl_cache_and_summarizer, output_tokens_incl_summarizer, cache_read_tokens)."""
     turns = result.get("turns") or []
     inp = sum(int((t.get("usage") or {}).get("inputTokens") or 0) for t in turns if isinstance(t, dict))
     out = sum(
@@ -49,7 +59,20 @@ def extract_token_totals(result: dict[str, Any]) -> tuple[int, int, int]:
             inp = int(tokens.get("input") or 0)
             cache = int(tokens.get("cache_read") or tokens.get("cacheRead") or 0)
             out = int(tokens.get("output") or 0) + int(tokens.get("reasoning") or 0)
-    return max(inp, cache), out, cache
+    s_in, s_out = extract_summarizer_tokens(result)
+    return max(inp, cache) + s_in, out + s_out, cache
+
+
+def _parse_tool_arguments(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {"value": parsed}
+    except json.JSONDecodeError:
+        return {"raw": raw}
 
 
 def build_atif_trajectory(
@@ -63,6 +86,7 @@ def build_atif_trajectory(
 ) -> Trajectory:
     """Build a schema-valid Harbor ATIF 2.0 Trajectory from Bothy's result JSON."""
     inp, out, cache = extract_token_totals(result)
+    s_in, s_out = extract_summarizer_tokens(result)
     steps: list[Step] = []
     step_id = 1
     if instruction:
@@ -81,7 +105,13 @@ def build_atif_trajectory(
             total_completion_tokens=out,
             total_cached_tokens=cache,
             total_steps=len(steps),
-            extra={"duration_ms": result.get("durationMs"), "status": result.get("status")},
+            extra={
+                "duration_ms": result.get("durationMs"),
+                "status": result.get("status"),
+                "summarizer_input_tokens": s_in,
+                "summarizer_output_tokens": s_out,
+                "includes_summarizer_usage": True,
+            },
         ),
     )
 
@@ -99,6 +129,7 @@ def _append_turn_steps(
         call_id = f"{turn.get('turnId', 't')}-call-{idx}"
         tool_name = str(event.get("tool") or "unknown_tool")
         output = str(event.get("output") or "")
+        arguments = _parse_tool_arguments(event.get("argumentsJson") if "argumentsJson" in event else event.get("arguments"))
         steps.append(
             Step(
                 step_id=step_id,
@@ -106,7 +137,7 @@ def _append_turn_steps(
                 model_name=model_name,
                 reasoning_effort=reasoning_effort,
                 message=f"Executed tool `{tool_name}` ({event.get('status', 'ok')}).",
-                tool_calls=[ToolCall(tool_call_id=call_id, function_name=tool_name, arguments={})],
+                tool_calls=[ToolCall(tool_call_id=call_id, function_name=tool_name, arguments=arguments)],
                 observation=Observation(results=[ObservationResult(source_call_id=call_id, content=output)]),
             )
         )
@@ -147,6 +178,7 @@ def write_post_run_artifacts(
     if result is None:
         return False
     inp, out, cache = extract_token_totals(result)
+    s_in, s_out = extract_summarizer_tokens(result)
     context.n_input_tokens = inp
     context.n_output_tokens = out
     context.n_cache_tokens = cache
@@ -156,6 +188,9 @@ def write_post_run_artifacts(
         "bothy_session_id": result.get("sessionId"),
         "bothy_duration_ms": result.get("durationMs"),
         "bothy_runtime_version": result.get("runtimeVersion"),
+        "bothy_summarizer_input_tokens": s_in,
+        "bothy_summarizer_output_tokens": s_out,
+        "bothy_includes_summarizer_usage": True,
     }
     metrics_payload = result.get("metrics")
     if isinstance(metrics_payload, dict):

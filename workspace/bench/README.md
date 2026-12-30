@@ -70,7 +70,7 @@ uv run inspect view   # interactive trajectory explorer
 
 ## Harbor Integration (Terminal-Bench & LHTB 2.0)
 
-`bothy_bench.harbor:BothyHarborAgent` implements Harbor's `BaseInstalledAgent` so Bothy runs headlessly (`DesktopSpecRunner`) inside any Linux x64 task container with zero Node.js or system Java requirement (bundles `@noharry/bothy` JARs + `@noharry/bothy-jre-linux-x64`) and exports both `metrics-export.v1.json` and ATIF 2.0 `trajectory.json`.
+`bothy_bench.harbor:BothyHarborAgent` implements Harbor's `BaseInstalledAgent` so Bothy runs headlessly (`DesktopSpecRunner`) inside any Linux x64 task container with zero Node.js or system Java requirement (bundles `@noharry/bothy` JARs + `@noharry/bothy-jre-linux-x64`) and exports both `metrics-export.v1.json` and ATIF 2.0 `trajectory.json` (including compaction summarizer token accounting, preserved tool call `argumentsJson`, and `report.py` P50/P90 $\tau$ & per-task win breakdowns). Optional `--ak coding_soft_budget_tokens=<N>` overrides the context soft budget for forced-compaction benchmarks; frozen holdout manifests live under `manifests/` (e.g. `manifests/tb21_holdout20.v1.json`).
 
 ```bash
 # Smoke-test 2 tasks on Terminal-Bench or LHTB 2.0 (requires Docker or cloud env such as --env modal/daytona)

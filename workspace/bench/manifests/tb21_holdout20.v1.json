@@ -1,0 +1,245 @@
+{
+  "schema_version": "tb21-holdout.v1",
+  "seed": 20261229,
+  "n_tasks": 20,
+  "dataset_dir": "/home/louhanyu/.gemini/antigravity/brain/47ab95e3-b5e5-4c19-aec6-6abafbe3214e/scratch/tb21-holdout20",
+  "model": "deepseek-v4.1-flash:1214",
+  "provider": "ollama-cloud",
+  "reasoning_effort": "max",
+  "n_concurrent": 2,
+  "frozen_commits": {
+    "bothy": "371b374",
+    "kmp_agent_runtime": "58b17ad"
+  },
+  "frozen_bothy_jars_sha256": {
+    "agent-app-protocol-jvm-1.0.0-SNAPSHOT.jar": "019fdae0ba5b524235a5fe8508f9645d0fe03cb875526ca6e18240d77957cc29",
+    "agent-kit-jvm-1.0.0-SNAPSHOT.jar": "049f7eb6ce1c0423ede60520b85b4057b45d4b9bb9887308dab544cabe00b42e",
+    "agent-runtime-jvm-1.0.0-SNAPSHOT.jar": "6aa8fbd95e14ab9374b793543d2034de3f6073573b0fbab5ad65e9c1c4c3dbe4",
+    "bothy-desktop-process-0.1.0-SNAPSHOT.jar": "fa6df02a1fbe704bf90b8caf435fc9d6b4e14391d673cf7125992bed9ab4f14a",
+    "bothy-desktop-protocol-0.1.0-SNAPSHOT.jar": "e4a3548588778c034aaea939fe109236f2e573f6ff284656e38103c9d499aa4d",
+    "bothy-desktop-server-0.1.0-SNAPSHOT.jar": "b1953700706525fe719110350d25705206d61561f920cb3d005a7f719ebf1676",
+    "bothy-desktop-tools-0.1.0-SNAPSHOT.jar": "596003d9f97dd2a221c8674a6e710e9bee7d1a7a804b81f4bf1154a868c9e15d"
+  },
+  "tasks": [
+    {
+      "name": "overfull-hbox",
+      "split": "tb21-cd",
+      "difficulty": "easy",
+      "category": "debugging",
+      "cpus": 2,
+      "memory_mb": 4096,
+      "agent_timeout_sec": 750.0,
+      "sha256": "c84c7ceeb2e63bb357a25ed1bcfb43506ca7f09a78c2715e942bc41678cd71c5",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "circuit-fibsqrt",
+      "split": "tb21-cd",
+      "difficulty": "hard",
+      "category": "software-engineering",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 3600.0,
+      "sha256": "0f575629016d13851c22a9f9e2361a60862d6484d3bf277b1f5cb6ee336d0521",
+      "dockerfile_from": "FROM python:3.13-slim-bookworm"
+    },
+    {
+      "name": "make-doom-for-mips",
+      "split": "tb21-cd",
+      "difficulty": "hard",
+      "category": "software-engineering",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 900.0,
+      "sha256": "47af9fdd6cbee2f0fd0ce29dd2b716d3904d60df74de2aa6b4a23e977a9696b9",
+      "dockerfile_from": "FROM python:3.13-slim-bookworm"
+    },
+    {
+      "name": "regex-chess",
+      "split": "tb21-cd",
+      "difficulty": "hard",
+      "category": "software-engineering",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 3600.0,
+      "sha256": "6dd294f1fef4d1cc0ce9ec4c05010ec515e7f904c86548d21b5d93b35f5f083e",
+      "dockerfile_from": "FROM python:3.13-slim-bookworm"
+    },
+    {
+      "name": "build-pov-ray",
+      "split": "tb21-cd",
+      "difficulty": "medium",
+      "category": "software-engineering",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 12000.0,
+      "sha256": "89825e2bee51ee8e7fe73fa2c23166246cf5db82d7adac517a750f410943b4d8",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "git-leak-recovery",
+      "split": "tb21-cd",
+      "difficulty": "medium",
+      "category": "software-engineering",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 900.0,
+      "sha256": "305c9f38a3c262a587fd615f7c2bedd08e040559613737c92c316fb96ec65d1f",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "pypi-server",
+      "split": "tb21-cd",
+      "difficulty": "medium",
+      "category": "software-engineering",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 900.0,
+      "sha256": "be434791c1f5a4ca059a2760476b086aea783851f94dd6683b28e645b958eb63",
+      "dockerfile_from": "FROM python:3.13-slim-bookworm"
+    },
+    {
+      "name": "bn-fit-modify",
+      "split": "tb21-ds",
+      "difficulty": "hard",
+      "category": "scientific-computing",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 3600.0,
+      "sha256": "736671f7ea77f56f23e2c37b06f011a8fa574289e993e5d5f31155c9aacdf046",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "dna-assembly",
+      "split": "tb21-ds",
+      "difficulty": "hard",
+      "category": "scientific-computing",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 1800.0,
+      "sha256": "a7ce04e49d7edf035d8f097b0c042c971877de0714dca2afad0a7d2e9e0a995d",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "adaptive-rejection-sampler",
+      "split": "tb21-ds",
+      "difficulty": "medium",
+      "category": "scientific-computing",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 900.0,
+      "sha256": "8259527847e8a9d8987a6f435fa47249a83c0df6d3549735ecaf0a588f16d870",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "count-dataset-tokens",
+      "split": "tb21-ds",
+      "difficulty": "medium",
+      "category": "model-training",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 900.0,
+      "sha256": "ea8d73e168924adce030ab381db3a7756acc3b35d77e442cf3fa916175087608",
+      "dockerfile_from": "FROM python:3.13-slim-bookworm"
+    },
+    {
+      "name": "mteb-leaderboard",
+      "split": "tb21-ds",
+      "difficulty": "medium",
+      "category": "data-science",
+      "cpus": 1,
+      "memory_mb": 8192,
+      "agent_timeout_sec": 3600.0,
+      "sha256": "9c9b4cc53f0e50a846ef4413f93a5068e6f5c30a2ce50d806c032c0b8ef53b8f",
+      "dockerfile_from": "FROM python:3.10-slim-bookworm"
+    },
+    {
+      "name": "mteb-retrieve",
+      "split": "tb21-ds",
+      "difficulty": "medium",
+      "category": "data-science",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 1800.0,
+      "sha256": "961e665b912e34cce41a19cbf9e2bc8aefb880260f32782c22b99f5f1dc1ab1d",
+      "dockerfile_from": "FROM python:3.10-slim-bookworm"
+    },
+    {
+      "name": "extract-moves-from-video",
+      "split": "tb21-fr",
+      "difficulty": "hard",
+      "category": "file-operations",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 1800.0,
+      "sha256": "d9767b1fc4528f421df0a8d1bfb280e9546563b92fa0a4df35eaf6a5658e4abe",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "regex-log",
+      "split": "tb21-fr",
+      "difficulty": "medium",
+      "category": "data-processing",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 900.0,
+      "sha256": "58b1b58cd65671cfeef6c2dea62ca7219905d0bd4d7f719e1919f380ec555dc4",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "feal-linear-cryptanalysis",
+      "split": "tb21-ss",
+      "difficulty": "hard",
+      "category": "mathematics",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 1800.0,
+      "sha256": "fdf8b8bedb4e2a9665f4e56f50d5479d3cece76a34da6d0fe2a05148376e9196",
+      "dockerfile_from": "FROM python:3.13-slim-bookworm"
+    },
+    {
+      "name": "password-recovery",
+      "split": "tb21-ss",
+      "difficulty": "hard",
+      "category": "security",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 900.0,
+      "sha256": "efaee4d3221811eedfdf7294ed737fe605ea7acc3aefc69c319e94ca2dcd0850",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "git-multibranch",
+      "split": "tb21-ss",
+      "difficulty": "medium",
+      "category": "system-administration",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 900.0,
+      "sha256": "a466096aff054e157888f2cd381712e9b5fb9511dd960694a1067d129b1e5174",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "mailman",
+      "split": "tb21-ss",
+      "difficulty": "medium",
+      "category": "system-administration",
+      "cpus": 1,
+      "memory_mb": 2048,
+      "agent_timeout_sec": 1800.0,
+      "sha256": "b09463d613e02d40cd1e0b623acb4af9a23020b521b9bb216e60a57bcee36a46",
+      "dockerfile_from": "FROM ubuntu:24.04"
+    },
+    {
+      "name": "qemu-startup",
+      "split": "tb21-ss",
+      "difficulty": "medium",
+      "category": "system-administration",
+      "cpus": 1,
+      "memory_mb": 4096,
+      "agent_timeout_sec": 900.0,
+      "sha256": "0010cd1661377652840e299b0e24e32e643323b5cb8d293a3b18aa0edaa59c62",
+      "dockerfile_from": "FROM debian:bullseye-slim"
+    }
+  ]
+}

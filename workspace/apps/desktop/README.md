@@ -61,3 +61,5 @@ a running turn. Piped chat exits with a failure status if any turn failed.
 
 Linux uses JNA and `/proc/self/fd` for pinned filesystem operations and `setsid` for process groups. POSIX hosts without
 `setsid` need `/usr/bin/python3` for subprocess launch. Use the `DesktopLauncher` facade for embedded TUI startup.
+Headless Harbor benchmark runs (`workspace/bench/src/bothy_bench/harbor/`) consume the installed TUI lib jars and expose
+`coding_soft_budget_tokens` plus compaction summarizer token accounting for cross-harness comparisons.

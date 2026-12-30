@@ -71,6 +71,7 @@ class BothyHarborOptions(InstalledAgentOptions):
     max_tool_calls_per_turn: int | None = Field(default=None, ge=1, description="Optional max tool calls (unbounded if omitted).")
     max_wall_clock_ms: int | None = Field(default=None, ge=10_000, description="Optional wall-clock budget in ms (unbounded if omitted).")
     context_window_tokens: int | None = Field(default=None, ge=1024, description="Optional context window override.")
+    coding_soft_budget_tokens: int | None = Field(default=None, ge=1024, description="Optional coding soft history budget override for compaction triggering.")
     strict_verification: bool = Field(default=True, description="Enable CodingVerificationHook in headless mode.")
     enable_web_tools: bool = Field(default=False, description="Enable web_search/web_fetch (keep False for leaderboards).")
     canonical_model_name: str | None = Field(
@@ -245,6 +246,8 @@ class BothyHarborAgent(BaseInstalledAgent):
             spec["reasoningEffort"] = self.options.reasoning_effort
         if self.options.context_window_tokens is not None:
             spec["contextWindowTokens"] = self.options.context_window_tokens
+        if self.options.coding_soft_budget_tokens is not None:
+            spec["codingSoftBudgetTokens"] = self.options.coding_soft_budget_tokens
         return spec
 
     def _resolve_protocol_and_model(self) -> tuple[str, str]:

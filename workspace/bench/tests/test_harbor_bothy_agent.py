@@ -251,3 +251,87 @@ def test_token_extraction_falls_back_to_metrics_when_turn_usage_zero(tmp_path: P
     assert ctx.n_output_tokens == 400
     traj = Trajectory.model_validate_json((logs_dir / "trajectory.json").read_text(encoding="utf-8"))
     assert traj.agent.model_name == "DeepSeek-V4.1-Flash-1214"
+
+
+def test_trajectory_includes_summarizer_usage_and_tool_arguments_without_double_counting(tmp_path: Path) -> None:
+    from bothy_bench.harbor.report import format_markdown_table, summarize_job
+
+    job_dir = tmp_path / "job"
+    trial_dir = job_dir / "task-a__1"
+    logs_dir = trial_dir / "agent"
+    logs_dir.mkdir(parents=True)
+    (logs_dir / "bothy-result.json").write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "status": "COMPLETED",
+                "sessionId": "s-comp",
+                "durationMs": 5000,
+                "turns": [
+                    {
+                        "turnId": "t-1",
+                        "ok": True,
+                        "status": "COMPLETED",
+                        "usage": {"inputTokens": 10000, "cacheReadTokens": 8000, "outputTokens": 500, "reasoningTokens": 0},
+                        "trace": [
+                            {
+                                "kind": "tool_completed",
+                                "tool": "exec_command",
+                                "status": "COMPLETED",
+                                "argumentsJson": '{"command":"pytest -q","cwd":"."}',
+                                "output": '{"ok":true}',
+                            }
+                        ],
+                        "finalResponse": "All passed.",
+                    }
+                ],
+                "metrics": {
+                    "modelCalls": 3,
+                    "tokens": {"input": 10000, "cacheRead": 8000, "output": 500, "reasoning": 0},
+                    "compaction": {"checkpointCount": 1, "summarizerInputTokens": 1500, "summarizerOutputTokens": 200},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    agent = BothyHarborAgent(logs_dir=logs_dir, model_name="anthropic/deepseek-v4.1-flash:1214")
+    ctx = AgentContext()
+    agent.populate_context_post_run(ctx)
+
+    # Summarizer usage is included once in AgentContext & ATIF trajectory, and tool arguments are preserved.
+    assert ctx.n_input_tokens == 11500
+    assert ctx.n_cache_tokens == 8000
+    assert ctx.n_output_tokens == 700
+    assert ctx.metadata["bothy_includes_summarizer_usage"] is True
+    assert ctx.metadata["bothy_summarizer_input_tokens"] == 1500
+    assert ctx.metadata["bothy_summarizer_output_tokens"] == 200
+    traj = Trajectory.model_validate_json((logs_dir / "trajectory.json").read_text(encoding="utf-8"))
+    assert traj.steps[0].tool_calls is not None
+    assert traj.steps[0].tool_calls[0].arguments == {"command": "pytest -q", "cwd": "."}
+
+    # report.py must NOT double-count summarizer tokens when already included in result.json!
+    (trial_dir / "result.json").write_text(
+        json.dumps(
+            {
+                "task_name": "task-a",
+                "verifier_result": {"rewards": {"reward": 1.0}},
+                "agent_execution": {"duration_sec": 5.0},
+                "agent_result": {
+                    "n_input_tokens": ctx.n_input_tokens,
+                    "n_cache_tokens": ctx.n_cache_tokens,
+                    "n_output_tokens": ctx.n_output_tokens,
+                    "metadata": ctx.metadata,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary = summarize_job(job_dir, label="bothy")
+    assert summary.total_uncached == 3500  # (10000 - 8000) + 1500
+    assert summary.total_cache_read == 8000
+    assert summary.total_output == 700
+    assert summary.total_summarizer_tokens == 1700
+    assert summary.tau_p50_m > 0
+    assert summary.tau_p90_m == summary.tau_p50_m
+    md = format_markdown_table([summary])
+    assert "τ P50 (M)" in md and "SumTok (K)" in md
