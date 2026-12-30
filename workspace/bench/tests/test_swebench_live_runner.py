@@ -12,6 +12,13 @@ from bothy_bench.swebench_live.artifacts import (
     summarize_rollouts,
 )
 from bothy_bench.swebench_live.prompt import build_compliant_prompt
+from bothy_bench.swebench_live.scheduler import (
+    DiskBudgetGate,
+    GIB,
+    estimate_unpacked_bytes,
+    format_schedule_summary,
+    order_instances_for_pull,
+)
 from bothy_bench.swebench_live.runner import (
     SweBenchLiveConfig,
     _disk_thresholds_bytes,
@@ -167,3 +174,57 @@ def test_disk_thresholds_and_active_image_protection() -> None:
         "sha256:img3",
         protected,
     )
+
+
+def test_order_instances_clusters_repos_and_places_giants_last() -> None:
+    instances = [
+        {"instance_id": "stanfordnlp__dspy-1801", "repo": "stanfordnlp/dspy"},
+        {"instance_id": "pallets__flask-5626", "repo": "pallets/flask"},
+        {"instance_id": "cyclotruc__gitingest-134", "repo": "cyclotruc/gitingest"},
+        {"instance_id": "keras-team__keras-20880", "repo": "keras-team/keras"},
+        {"instance_id": "cyclotruc__gitingest-94", "repo": "cyclotruc/gitingest"},
+    ]
+    sizes = {
+        "stanfordnlp__dspy-1801": int(16.5 * 1e9),
+        "pallets__flask-5626": int(0.5 * 1e9),
+        "cyclotruc__gitingest-134": int(0.46 * 1e9),
+        "cyclotruc__gitingest-94": int(0.45 * 1e9),
+        "keras-team__keras-20880": int(3.2 * 1e9),
+    }
+    ordered = order_instances_for_pull(instances, sizes)
+    ids = [r["instance_id"] for r in ordered]
+    # Small tier first, largest same-repo batch (gitingest x2) clustered consecutively, giant dspy last.
+    assert ids[:2] == ["cyclotruc__gitingest-94", "cyclotruc__gitingest-134"]
+    assert ids[2] == "pallets__flask-5626"
+    assert ids[3] == "keras-team__keras-20880"
+    assert ids[4] == "stanfordnlp__dspy-1801"
+    summary = format_schedule_summary(ordered, sizes)
+    assert "small(<5G)=3" in summary and "med(5-15G)=1" in summary and "giant(>25G)=1" in summary
+
+
+def test_disk_budget_gate_prevents_concurrent_giant_oversubscription() -> None:
+    import threading
+
+    lock = threading.Lock()
+    cond = threading.Condition(lock)
+    active: dict[str, int] = {}
+    free_bytes = 55 * GIB
+    gate = DiskBudgetGate(
+        disk_cond=cond,
+        active_images=active,
+        total_bytes_fn=lambda: 145 * GIB,
+        free_bytes_fn=lambda: free_bytes,
+    )
+    assert estimate_unpacked_bytes(0) == 4 * GIB
+    # Admit one 40 GiB giant image cleanly when 55 GiB is free (55 >= 40 + 8).
+    gate.reserve_for_pull("img-dspy-1", 40 * GIB, allow_prune=False, prune_fn=lambda _: None)
+    assert gate.in_flight_pull_bytes() == 40 * GIB
+    # A second 20 GiB image must NOT be admitted while 40 GiB pull is in-flight (effective free = 15 < 20 + 8).
+    assert not gate.can_admit_locked(20 * GIB, free_bytes)
+    # A tiny 2 GiB image CAN still fit alongside it (effective free = 15 >= 2 + 8)!
+    assert gate.can_admit_locked(2 * GIB, free_bytes)
+    gate.mark_pull_finished("img-dspy-1")
+    assert gate.in_flight_pull_bytes() == 0
+    # Even a 50 GiB giant image solo when nothing is active never deadlocks.
+    active.clear()
+    assert gate.can_admit_locked(50 * GIB, free_bytes)

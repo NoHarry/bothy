@@ -85,7 +85,7 @@ PYTHONPATH=src harbor run \
 
 ## SWE-bench-Live Runner (`Lite` / `MultiLang`)
 
-`bothy_bench.swebench_live` runs Bothy headlessly inside official `SWE-bench-Live` Docker images with strict SWE-bench protocol compliance (`problem_statement`-only prompt, pre-rollout `.git` future-history sanitizer, `enableWebTools: false`, unbounded single Pass@1 rollout, resumable `preds.json`, full auditable `trajectory.txt` with tool call arguments, MiniMax-style efficiency metrics, and unmodified official `evaluation.evaluation` grading).
+`bothy_bench.swebench_live` runs Bothy headlessly inside official `SWE-bench-Live` Docker images with strict SWE-bench protocol compliance (`problem_statement`-only prompt, pre-rollout `.git` future-history sanitizer, `enableWebTools: false`, unbounded single Pass@1 rollout, resumable `preds.json`, full auditable `trajectory.txt` with tool call arguments, MiniMax-style efficiency metrics, Registry v2 size-aware repo-clustered pull ordering + live `DiskBudgetGate` disk reservation, and unmodified official `evaluation.evaluation` grading).
 
 See [HANDOFF_SWEBENCH_LIVE.md](HANDOFF_SWEBENCH_LIVE.md) for full Linux server setup, checkpoint resume, and `SWE-bench-Live/submission` PR packaging instructions.
 

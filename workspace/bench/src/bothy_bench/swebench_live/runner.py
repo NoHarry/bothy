@@ -28,6 +28,13 @@ from .fingerprint import (
 )
 from .manifest import load_manifest, select_instances_from_manifest, validate_instance_id
 from .prompt import build_compliant_prompt
+from .scheduler import (
+    DiskBudgetGate,
+    estimate_unpacked_bytes,
+    fetch_image_compressed_sizes,
+    format_schedule_summary,
+    order_instances_for_pull,
+)
 
 _TRANSIENT_ERRORS = frozenset(
     {
@@ -275,7 +282,8 @@ def run_swebench_live(cfg: SweBenchLiveConfig) -> dict[str, Any]:
     lock = threading.Lock()
     disk_cond = threading.Condition(lock)
     active_images: dict[str, int] = {}
-    pull_slots = 4 if shutil.disk_usage("/").total >= 250 * 1024**3 else 2
+    disk_gate = DiskBudgetGate(disk_cond=disk_cond, active_images=active_images)
+    pull_slots = min(4, max(1, cfg.workers))
     pull_sem = threading.Semaphore(pull_slots)
     repo_locks: dict[str, threading.Lock] = {}
     preds_records = _load_existing_records(cfg.output_dir)
@@ -297,6 +305,12 @@ def run_swebench_live(cfg: SweBenchLiveConfig) -> dict[str, Any]:
             pending.append(inst)
 
     if pending:
+        sizes_by_id = fetch_image_compressed_sizes(
+            pending,
+            image_name_fn=lambda row: str(row.get("docker_image") or default_image_name(str(row["instance_id"]))),
+        )
+        pending = order_instances_for_pull(pending, sizes_by_id)
+        print(f"[bothy-swebench-live] schedule: {format_schedule_summary(pending, sizes_by_id)}", flush=True)
         with ThreadPoolExecutor(max_workers=cfg.workers) as pool:
             futs = {
                 pool.submit(
@@ -307,6 +321,8 @@ def run_swebench_live(cfg: SweBenchLiveConfig) -> dict[str, Any]:
                     lock,
                     disk_cond,
                     active_images,
+                    disk_gate,
+                    estimate_unpacked_bytes(sizes_by_id.get(str(inst["instance_id"]), 0)),
                     pull_sem,
                     repo_locks,
                     preds_records,
@@ -381,6 +397,8 @@ def _process_one_instance(
     lock: threading.Lock,
     disk_cond: threading.Condition,
     active_images: dict[str, int],
+    disk_gate: DiskBudgetGate,
+    est_unpacked_bytes: int,
     pull_sem: threading.Semaphore,
     repo_locks: dict[str, threading.Lock],
     preds_records: dict[str, dict[str, Any]],
@@ -405,7 +423,10 @@ def _process_one_instance(
             result = json.loads(res_cached.read_text(encoding="utf-8"))
             patch = str((preds_records[iid] or {}).get("model_patch") or "")
             dur_sec = float(result.get("durationMs") or 0) / 1000.0
-            _acquire_and_pull_image(image, pull_sem, repo_lock, disk_cond, active_images, allow_prune=cfg.remove_image_after_eval)
+            _acquire_and_pull_image(
+                image, pull_sem, repo_lock, disk_cond, active_images,
+                disk_gate=disk_gate, est_unpacked_bytes=est_unpacked_bytes, allow_prune=cfg.remove_image_after_eval,
+            )
             acquired_image = True
             resolved, eval_status = _maybe_evaluate_single(iid=iid, image=image, patch=patch, cfg=cfg, traj_dir=traj_dir, eval_report_path=eval_report_path)
             summary = _build_summary(iid=iid, repo=repo, result=result, patch=patch, dur_sec=dur_sec, resolved=resolved, evaluation_status=eval_status)
@@ -415,7 +436,10 @@ def _process_one_instance(
         # STRICT COMPLIANCE: only `problem_statement` and `docker_image` are passed to rollout.
         prompt = build_compliant_prompt(str(inst["problem_statement"]), workspace_dir="/testbed")
         traj_dir.mkdir(parents=True, exist_ok=True)
-        _acquire_and_pull_image(image, pull_sem, repo_lock, disk_cond, active_images, allow_prune=cfg.remove_image_after_eval)
+        _acquire_and_pull_image(
+            image, pull_sem, repo_lock, disk_cond, active_images,
+            disk_gate=disk_gate, est_unpacked_bytes=est_unpacked_bytes, allow_prune=cfg.remove_image_after_eval,
+        )
         acquired_image = True
         result, patch, dur_sec, attempts = _run_with_retries(iid=iid, image=image, prompt=prompt, cfg=cfg, api_key=api_key, traj_dir=traj_dir)
         _write_rollout_artifacts(iid=iid, cfg=cfg, prompt=prompt, result=result, patch=patch, traj_dir=traj_dir)
@@ -741,9 +765,12 @@ def _acquire_and_pull_image(
     disk_cond: threading.Condition,
     active_images: dict[str, int],
     *,
+    disk_gate: DiskBudgetGate | None = None,
+    est_unpacked_bytes: int = 4 * 1024**3,
     allow_prune: bool = True,
     retries: int = 3,
 ) -> None:
+    gate = disk_gate or DiskBudgetGate(disk_cond=disk_cond, active_images=active_images)
     with repo_lock:
         with disk_cond:
             inspect = subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False)
@@ -751,33 +778,30 @@ def _acquire_and_pull_image(
                 active_images[image] = active_images.get(image, 0) + 1
                 return
         with pull_sem:
-            usage = shutil.disk_usage("/")
-            prune_threshold, wait_threshold = _disk_thresholds_bytes(usage.total)
-            while True:
-                if allow_prune and shutil.disk_usage("/").free < prune_threshold:
-                    _prune_inactive_swebench_images({image}, disk_cond, active_images)
-                with disk_cond:
-                    free_now = shutil.disk_usage("/").free
-                    if free_now >= wait_threshold or not active_images:
-                        active_images[image] = active_images.get(image, 0) + 1
-                        break
-                    disk_cond.wait(timeout=10.0)
+            gate.reserve_for_pull(
+                image,
+                est_unpacked_bytes,
+                allow_prune=allow_prune,
+                prune_fn=lambda protected: _prune_inactive_swebench_images(protected, disk_cond, active_images),
+            )
             last_err = ""
             try:
                 for attempt in range(retries):
                     try:
-                        proc = subprocess.run(["docker", "pull", image], timeout=600, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                        proc = subprocess.run(["docker", "pull", image], timeout=1200, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
                         if proc.returncode == 0:
                             return
                         last_err = (proc.stderr or proc.stdout or "").strip()
                     except subprocess.TimeoutExpired:
-                        last_err = "docker pull timed out after 600s"
+                        last_err = "docker pull timed out after 1200s"
                     if attempt + 1 < retries:
                         time.sleep(3 * (attempt + 1))
                 raise RuntimeError(f"docker pull failed for {image}: {last_err}")
             except Exception:
                 _release_image(image=image, iid="", remove=False, disk_cond=disk_cond, active_images=active_images)
                 raise
+            finally:
+                gate.mark_pull_finished(image)
 
 
 def _release_image(
