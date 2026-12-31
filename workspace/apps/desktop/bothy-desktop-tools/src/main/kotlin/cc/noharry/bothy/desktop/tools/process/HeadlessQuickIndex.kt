@@ -4,6 +4,9 @@ import cc.noharry.bothy.desktop.tools.fs.QuickFileStat
 import cc.noharry.bothy.desktop.tools.fs.WorkspaceMutationDiff
 import cc.noharry.bothy.desktop.tools.fs.WorkspacePathGuard
 import java.nio.file.Path
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Lightweight bounded quick-index scanner used by [DesktopProcessManager] in headless mode
@@ -11,15 +14,25 @@ import java.nio.file.Path
  * still detected and reported via `mutated_files` / `mutatedPaths`.
  */
 internal object HeadlessQuickIndex {
-    private const val MAX_TRACKED_FILES = 12_000
+    internal const val MAX_TRACKED_FILES = 12_000
+    internal const val DEFAULT_MAX_SCAN_DURATION_MILLIS = 300L
+    internal const val DEGRADED_COOLDOWN_MILLIS = 60_000L
+    private val degradedUntilNanos = ConcurrentHashMap<Path, Long>()
     private val SKIPPED_DIRS = setOf(
-        ".git", "node_modules", ".gradle", "__pycache__", ".venv", "venv",
+        ".git", ".hg", ".svn", "node_modules", ".gradle", "__pycache__", ".venv", "venv",
         ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tox", ".nox",
         "htmlcov", ".cache", ".kotlin", ".turbo", ".next", ".parcel-cache",
         ".vite", ".eslintcache", ".nyc_output",
+        "build", "target", "dist", "out", ".idea", ".vscode", ".cxx", ".dart_tool",
+        ".build", "deriveddata", "pods", ".terraform", "bazel-out", "bazel-bin",
+        "cmake-build-debug", "cmake-build-release",
     )
     private val EPHEMERAL_FILE_NAMES = setOf(".coverage", ".ds_store", "coverage.xml")
     private val EPHEMERAL_SUFFIXES = listOf(".pyc", ".pyo", ".class")
+
+    internal fun clearCooldownForTests() {
+        degradedUntilNanos.clear()
+    }
 
     fun isEphemeralPath(rawPath: String): Boolean {
         val normalized = rawPath.trim().replace('\\', '/').trimStart('/')
@@ -75,15 +88,44 @@ internal object HeadlessQuickIndex {
         return false
     }
 
+    fun captureWithCooldown(
+        pathGuard: WorkspacePathGuard,
+        excludedRoots: Set<Path> = emptySet(),
+        maxDurationMillis: Long = DEFAULT_MAX_SCAN_DURATION_MILLIS,
+        maxTrackedFiles: Int = MAX_TRACKED_FILES,
+        cooldownMillis: Long = DEGRADED_COOLDOWN_MILLIS,
+        clockNanos: () -> Long = System::nanoTime,
+    ): Pair<Map<String, QuickFileStat>, Boolean>? {
+        val now = clockNanos()
+        val until = degradedUntilNanos[pathGuard.canonicalRoot]
+        if (until != null && now - until < 0L) return null
+        val captured = capture(pathGuard, excludedRoots, maxDurationMillis, maxTrackedFiles, clockNanos)
+        if (!captured.second) {
+            if (cooldownMillis > 0L) {
+                degradedUntilNanos[pathGuard.canonicalRoot] = clockNanos() + TimeUnit.MILLISECONDS.toNanos(cooldownMillis)
+            }
+            return null
+        }
+        if (until != null) degradedUntilNanos.remove(pathGuard.canonicalRoot, until)
+        return captured
+    }
+
     fun capture(
         pathGuard: WorkspacePathGuard,
         excludedRoots: Set<Path> = emptySet(),
+        maxDurationMillis: Long = DEFAULT_MAX_SCAN_DURATION_MILLIS,
+        maxTrackedFiles: Int = MAX_TRACKED_FILES,
+        clockNanos: () -> Long = System::nanoTime,
     ): Pair<Map<String, QuickFileStat>, Boolean> {
         val out = LinkedHashMap<String, QuickFileStat>()
         var complete = true
+        val startNanos = clockNanos()
+        val budgetNanos = if (maxDurationMillis > 0L) TimeUnit.MILLISECONDS.toNanos(maxDurationMillis) else Long.MAX_VALUE
+        var seen = 0
         val stack = ArrayDeque<Pair<Path, String>>()
         stack.addLast(pathGuard.canonicalRoot to "")
         while (stack.isNotEmpty()) {
+            if (budgetNanos != Long.MAX_VALUE && clockNanos() - startNanos >= budgetNanos) return out to false
             val (dir, relDir) = stack.removeLast()
             val listing = pathGuard.listDirectoryChecked(dir)
             if (listing == null) {
@@ -92,14 +134,18 @@ internal object HeadlessQuickIndex {
             }
             if (!listing.complete) complete = false
             for (entry in listing.entries) {
+                if (budgetNanos != Long.MAX_VALUE && (++seen and 63) == 0 && clockNanos() - startNanos >= budgetNanos) {
+                    return out to false
+                }
+                if (entry.isDirectory && entry.name.lowercase(Locale.ROOT) in SKIPPED_DIRS) continue
                 val child = dir.resolve(entry.name)
                 if (pathGuard.isProtectedPath(child) || excludedRoots.any { child.startsWith(it) }) continue
                 val rel = if (relDir.isEmpty()) entry.name else "$relDir/${entry.name}"
                 if (entry.isDirectory) {
-                    if (entry.name !in SKIPPED_DIRS) stack.addLast(child to rel)
+                    stack.addLast(child to rel)
                 } else {
                     if (isEphemeralPath(rel)) continue
-                    if (out.size >= MAX_TRACKED_FILES) return out to false
+                    if (out.size >= maxTrackedFiles) return out to false
                     out[rel] = QuickFileStat(entry.sizeBytes ?: 0L, entry.modifiedAtMillis ?: 0L, null)
                 }
             }
@@ -112,8 +158,15 @@ internal object HeadlessQuickIndex {
         beforeComplete: Boolean,
         pathGuard: WorkspacePathGuard,
         excludedRoots: Set<Path> = emptySet(),
+        maxDurationMillis: Long = DEFAULT_MAX_SCAN_DURATION_MILLIS,
+        maxTrackedFiles: Int = MAX_TRACKED_FILES,
+        cooldownMillis: Long = DEGRADED_COOLDOWN_MILLIS,
+        clockNanos: () -> Long = System::nanoTime,
     ): WorkspaceMutationDiff {
-        val (after, afterComplete) = capture(pathGuard, excludedRoots)
+        val (after, afterComplete) = capture(pathGuard, excludedRoots, maxDurationMillis, maxTrackedFiles, clockNanos)
+        if (!afterComplete && cooldownMillis > 0L) {
+            degradedUntilNanos[pathGuard.canonicalRoot] = clockNanos() + TimeUnit.MILLISECONDS.toNanos(cooldownMillis)
+        }
         val added = mutableListOf<String>()
         val modified = mutableListOf<String>()
         val deleted = mutableListOf<String>()

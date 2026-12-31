@@ -5,9 +5,12 @@ import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 data class QuickFileStat(val size: Long, val mtimeMillis: Long, val permissions: String? = null)
 data class GuardedDirectoryListing(val entries: List<GuardedEntry>, val complete: Boolean)
@@ -98,8 +101,11 @@ class WorkspaceCheckpointManager(
 ) {
     internal val store = WorkspaceCheckpointStore(pathGuard.canonicalRoot, bothyHome)
     private val profileBytes: ByteArray = WorkspaceCheckpointStore.profileDigest(canonicalOrNormalized(checkpointRoot))
+    private class CooldownDeadline(val untilNanos: Long)
+
     private val activeBaselines = ConcurrentHashMap<String, TurnBaseline>()
     private val closed = AtomicBoolean(false)
+    private val quickIndexDegraded = AtomicReference<CooldownDeadline?>(null)
 
     init {
         val normStore = canonicalOrNormalized(checkpointRoot)
@@ -129,9 +135,29 @@ class WorkspaceCheckpointManager(
     }
     fun recordUnattributedActivity(threadId: String? = null) = recordShellActivity(threadId)
 
-    fun captureQuickIndex(): Pair<Map<String, QuickFileStat>, Boolean> {
+    internal fun captureQuickIndexWithCooldown(
+        maxDurationMillis: Long = DEFAULT_QUICK_INDEX_DURATION_MILLIS,
+        cooldownMillis: Long = QUICK_INDEX_COOLDOWN_MILLIS,
+        clockNanos: () -> Long = System::nanoTime,
+    ): Pair<Map<String, QuickFileStat>, Boolean>? {
+        val now = clockNanos()
+        val active = quickIndexDegraded.get()
+        if (active != null && now - active.untilNanos < 0L) return null
+        val captured = captureQuickIndex(maxDurationMillis, clockNanos)
+        if (!captured.second) {
+            if (cooldownMillis > 0L) quickIndexDegraded.set(CooldownDeadline(clockNanos() + TimeUnit.MILLISECONDS.toNanos(cooldownMillis)))
+            return null
+        }
+        if (active != null) quickIndexDegraded.compareAndSet(active, null)
+        return captured
+    }
+
+    fun captureQuickIndex(
+        maxDurationMillis: Long = DEFAULT_QUICK_INDEX_DURATION_MILLIS,
+        clockNanos: () -> Long = System::nanoTime,
+    ): Pair<Map<String, QuickFileStat>, Boolean> {
         val result = LinkedHashMap<String, QuickFileStat>(); var truncated = false; var permOk = true; val isWin = Platform.isWindows()
-        val walkOk = walkWorkspace { rel, path, entry ->
+        val walkOk = walkWorkspace(maxDurationMillis = maxDurationMillis, clockNanos = clockNanos) { rel, path, entry ->
             if (result.size >= maxTrackedFiles) { truncated = true; return@walkWorkspace false }
             val perms = if (isWin) null else runCatching { pathGuard.permissions(path)?.let(PosixFilePermissions::toString) }.getOrNull()
             if (!isWin && perms == null) permOk = false
@@ -140,8 +166,15 @@ class WorkspaceCheckpointManager(
         return result to (walkOk && !truncated && permOk)
     }
 
-    fun diffQuickIndex(before: Map<String, QuickFileStat>, beforeComplete: Boolean = true): WorkspaceMutationDiff {
-        val (after, afterComplete) = captureQuickIndex()
+    fun diffQuickIndex(
+        before: Map<String, QuickFileStat>,
+        beforeComplete: Boolean = true,
+        maxDurationMillis: Long = DEFAULT_QUICK_INDEX_DURATION_MILLIS,
+        cooldownMillis: Long = QUICK_INDEX_COOLDOWN_MILLIS,
+        clockNanos: () -> Long = System::nanoTime,
+    ): WorkspaceMutationDiff {
+        val (after, afterComplete) = captureQuickIndex(maxDurationMillis, clockNanos)
+        if (!afterComplete && cooldownMillis > 0L) quickIndexDegraded.set(CooldownDeadline(clockNanos() + TimeUnit.MILLISECONDS.toNanos(cooldownMillis)))
         val added = mutableListOf<String>(); val modified = mutableListOf<String>(); val deleted = mutableListOf<String>()
         for ((p, stat) in after) {
             val prev = before[p]
@@ -445,31 +478,43 @@ class WorkspaceCheckpointManager(
         return created
     }
 
-    private fun walkWorkspace(onFile: (relativePath: String, absolutePath: Path, entry: GuardedEntry) -> Boolean): Boolean {
+    private fun walkWorkspace(
+        maxDurationMillis: Long = 0L,
+        clockNanos: () -> Long = System::nanoTime,
+        onFile: (relativePath: String, absolutePath: Path, entry: GuardedEntry) -> Boolean,
+    ): Boolean {
+        val excludedPaths = computeExcludedPaths()
+        val startNanos = clockNanos()
+        val budgetNanos = if (maxDurationMillis > 0L) TimeUnit.MILLISECONDS.toNanos(maxDurationMillis) else Long.MAX_VALUE
+        var seen = 0
         var allOk = true; val stack = ArrayDeque<Path>().apply { add(pathGuard.canonicalRoot) }
         while (stack.isNotEmpty()) {
+            if (budgetNanos != Long.MAX_VALUE && clockNanos() - startNanos >= budgetNanos) return false
             val dir = stack.removeLast()
             val listing = runCatching { pathGuard.listDirectoryChecked(dir) }.getOrNull() ?: run { allOk = false; continue }
             if (!listing.complete) allOk = false
             for (entry in listing.entries) {
+                if (budgetNanos != Long.MAX_VALUE && (++seen and 63) == 0 && clockNanos() - startNanos >= budgetNanos) return false
+                if (entry.isDirectory && entry.name.lowercase(Locale.ROOT) in SKIPPED_DIRS) continue
                 val child = dir.resolve(entry.name)
-                if (isExcluded(child)) continue
-                if (entry.isDirectory) { if (entry.name !in SKIPPED_DIRS) stack.add(child) }
+                if (isExcluded(child, excludedPaths)) continue
+                if (entry.isDirectory) stack.add(child)
                 else if (!onFile(pathGuard.relativeDisplay(child), child, entry)) return false
             }
         }
         return allOk
     }
 
-    private fun isExcluded(path: Path): Boolean {
+    private fun computeExcludedPaths(): Set<Path> = buildSet {
+        add(canonicalOrNormalized(checkpointRoot)); add(store.stateDir.toAbsolutePath().normalize())
+        add(bothyHome.toAbsolutePath().normalize().resolve("run")); add(canonicalOrNormalized(bothyHome).resolve("run"))
+        excludedRoots.forEach { add(canonicalOrNormalized(it)) }
+    }.filterTo(HashSet()) { it.startsWith(pathGuard.canonicalRoot) && it != pathGuard.canonicalRoot }
+
+    private fun isExcluded(path: Path, precomputed: Set<Path> = computeExcludedPaths()): Boolean {
         val norm = path.toAbsolutePath().normalize()
         if (pathGuard.isProtectedPath(norm)) return true
-        val all = buildSet {
-            add(canonicalOrNormalized(checkpointRoot)); add(store.stateDir.toAbsolutePath().normalize())
-            add(bothyHome.toAbsolutePath().normalize().resolve("run")); add(canonicalOrNormalized(bothyHome).resolve("run"))
-            excludedRoots.forEach { add(canonicalOrNormalized(it)) }
-        }
-        return all.any { it.startsWith(pathGuard.canonicalRoot) && it != pathGuard.canonicalRoot && (norm == it || norm.startsWith(it)) }
+        return precomputed.any { norm == it || norm.startsWith(it) }
     }
 
     private fun ensureOpen() { if (closed.get()) throw IOException("WorkspaceCheckpointManager is closed.") }
@@ -506,7 +551,16 @@ class WorkspaceCheckpointManager(
     }
 
     companion object {
-        private val SKIPPED_DIRS = setOf(".git", ".hg", ".svn", "node_modules", "build", "target", ".gradle", ".idea", ".vscode", "__pycache__", ".venv", "venv")
+        internal const val DEFAULT_QUICK_INDEX_DURATION_MILLIS = 300L
+        internal const val QUICK_INDEX_COOLDOWN_MILLIS = 60_000L
+        private val SKIPPED_DIRS = setOf(
+            ".git", ".hg", ".svn", "node_modules", "build", "target", "dist", "out",
+            ".gradle", ".idea", ".vscode", ".cxx", ".dart_tool", ".build", ".kotlin",
+            ".turbo", ".next", ".parcel-cache", ".vite", ".cache",
+            "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+            "deriveddata", "pods", ".terraform", "bazel-out", "bazel-bin",
+            "cmake-build-debug", "cmake-build-release",
+        )
 
         fun protectedStorageRoots(canonicalWorkspaceRoot: Path, lexicalStorageDir: Path, canonicalStorageDir: Path, bothyHome: Path = WorkspaceCheckpointStore.defaultBothyHome()): Set<Path> = buildSet {
             add(lexicalStorageDir.toAbsolutePath().normalize()); add(canonicalStorageDir.toAbsolutePath().normalize())

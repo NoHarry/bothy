@@ -109,6 +109,7 @@ data class DesktopProcessPolicy(
     val maxConcurrentSessions: Int = 16,
     val maxRetainedExitedSessions: Int = 64,
     val allowedParentEnvKeys: Set<String> = emptySet(),
+    val envInheritMode: EnvironmentInheritanceMode = EnvironmentInheritanceMode.ALL_MINUS_SECRETS,
     val baseExtraEnv: Map<String, String> = emptyMap(),
     val sandboxMode: SandboxMode = SandboxMode.AUTO,
     val sandboxAllowNetwork: Boolean = true,
@@ -395,9 +396,9 @@ class DesktopProcessManager(
         val leaseTag = "proc-${java.util.UUID.randomUUID()}"
         try {
             checkpointManager?.recordShellActivity(ownerSessionId)
-            val preWorkspace = checkpointManager?.let { mgr -> runCatching { mgr.captureQuickIndex() }.getOrNull() }
+            val preWorkspace = checkpointManager?.let { mgr -> runCatching { mgr.captureQuickIndexWithCooldown() }.getOrNull() }
                 ?: if (policy.trackWorkspaceMutationsWithoutCheckpoints) {
-                    runCatching { HeadlessQuickIndex.capture(pathGuard, policy.quickIndexExcludedRoots) }.getOrNull()
+                    runCatching { HeadlessQuickIndex.captureWithCooldown(pathGuard, policy.quickIndexExcludedRoots) }.getOrNull()
                 } else null
             val (pb, preparedSandbox) = prepareProcessLaunch(
                 command = command,
@@ -477,22 +478,17 @@ class DesktopProcessManager(
         workDir: Path,
         extraEnv: Map<String, String>,
     ): Pair<ProcessBuilder, PreparedSandboxCommand> {
-        if (command.indexOf('\u0000') >= 0) {
-            throw ProcessValidationException(
-                code = ProcessErrorCodes.INVALID_ARGUMENT,
-                message = "Command must not contain NUL characters.",
-            )
+        if ('\u0000' in command) {
+            throw ProcessValidationException(ProcessErrorCodes.INVALID_ARGUMENT, "Command must not contain NUL characters.")
         }
         val env = ProcessEnvironmentSanitizer.buildEnvironment(
             allowedParentKeys = policy.allowedParentEnvKeys,
             extraEnv = policy.baseExtraEnv + extraEnv,
+            inheritMode = policy.envInheritMode,
         )
         for ((k, v) in env) {
-            if (k.indexOf('\u0000') >= 0 || v.indexOf('\u0000') >= 0) {
-                throw ProcessValidationException(
-                    code = ProcessErrorCodes.INVALID_ARGUMENT,
-                    message = "Environment variable '$k' contains invalid NUL character.",
-                )
+            if ('\u0000' in k || '\u0000' in v) {
+                throw ProcessValidationException(ProcessErrorCodes.INVALID_ARGUMENT, "Environment variable '$k' contains invalid NUL character.")
             }
         }
         val prepared = sandbox.prepare(
@@ -505,18 +501,11 @@ class DesktopProcessManager(
             ),
             mode = policy.sandboxMode,
         )
-        if (prepared.command.isEmpty() || prepared.command.any { it.indexOf('\u0000') >= 0 } ||
-            prepared.workingDirectory.indexOf('\u0000') >= 0
-        ) {
-            throw ProcessValidationException(
-                code = ProcessErrorCodes.INVALID_ARGUMENT,
-                message = "Prepared command or working directory contains invalid NUL character.",
-            )
+        if (prepared.command.isEmpty() || prepared.command.any { '\u0000' in it } || '\u0000' in prepared.workingDirectory) {
+            throw ProcessValidationException(ProcessErrorCodes.INVALID_ARGUMENT, "Prepared command or working directory contains invalid NUL character.")
         }
         if (prepared.sandboxed && prepared.backendName == "bwrap" && !ProcessTreeKiller.hasIsolatedPython3()) {
-            throw SandboxUnavailableException(
-                "Strict/bwrap sandbox requires isolated python3 (-I -S) for secure environment injection.",
-            )
+            throw SandboxUnavailableException("Strict/bwrap sandbox requires isolated python3 (-I -S) for secure environment injection.")
         }
         val pb = ProcessBuilder(prepared.command)
         pb.directory(Path.of(prepared.workingDirectory).toFile())

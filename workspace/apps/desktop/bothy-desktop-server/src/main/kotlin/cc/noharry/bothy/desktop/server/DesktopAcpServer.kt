@@ -164,7 +164,7 @@ private fun createAcpWorkspaceResources(
         sandbox = sandbox,
         checkpointManager = null,
         bothyHome = canonicalHome,
-        trackWorkspaceMutationsWithoutCheckpoints = true,
+        trackWorkspaceMutationsWithoutCheckpoints = false,
     ),
 )
 

@@ -275,7 +275,7 @@ class DesktopProfileHost private constructor(
                 WorkspaceResourcesConfig(
                     "primary", canonicalWs, protectedRoots, agents.vfsFallbackAgentsMd, config.enablePatchTool, config.enableShellTools,
                     config.allowedParentEnvKeys, toToolSandboxMode(config.sandboxMode), sandbox, checkpointExt.manager, canonicalHome,
-                    trackWorkspaceMutationsWithoutCheckpoints = config.headless,
+                    trackWorkspaceMutationsWithoutCheckpoints = false,
                     preserveDetachedDaemons = config.headless && enforcedSandbox != ServerSandboxMode.STRICT,
                     allowExternalReadOnly = enforcedSandbox == ServerSandboxMode.OFF,
                     onManagedMutations = checkpointExt::recordManagedMutations,

@@ -17,6 +17,7 @@ import cc.noharry.agent.mcp.McpStatus
 import cc.noharry.agent.mcp.McpSubscriptionRequest
 import cc.noharry.bothy.desktop.process.ProcessTreeKiller
 import cc.noharry.bothy.desktop.tools.process.BoundedOutputBuffer
+import cc.noharry.bothy.desktop.tools.process.EnvironmentInheritanceMode
 import cc.noharry.bothy.desktop.tools.process.ProcessEnvironmentSanitizer
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -175,6 +176,7 @@ class StdioMcpClient(
                 allowedParentKeys = config.allowedParentEnvKeys,
                 extraEnv = config.env,
                 nonInteractiveDefaults = false,
+                inheritMode = EnvironmentInheritanceMode.CORE_ALLOWLIST,
             ),
         )
         return ProcessTreeKiller.start(pb)
