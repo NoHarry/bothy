@@ -1,7 +1,7 @@
 # 日志来源改造迁移说明
 
-Bothy 使用 KMP Agent Runtime **1.0.0-SNAPSHOT**（由 `workspace/apps/android/gradle.properties` 的
-`agentRuntimeVersion` 指定，`-SNAPSHOT` 默认走 `mavenLocal()`，`minSdk = 26`，Format 4 CAS 日志 `log.db` + `<root>/blobs/`）。
+Bothy 使用 KMP Agent Runtime **1.0.2**（由 `workspace/apps/android/gradle.properties` 与
+`workspace/apps/desktop/gradle.properties` 的 `agentRuntimeVersion` 指定，正式版从 Maven Central 拉取，`minSdk = 26`）。
 
 ## 构建 Bothy
 
