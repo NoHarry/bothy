@@ -19,6 +19,8 @@ class TuiSwarmState(private val maxMessages: Int = DEFAULT_MAX_MESSAGES) {
     private var treeId: String = ""
     private var headSeq: Long = 0L
     private var stalled: Boolean = false
+    private var lastEventAtMillis: Long = 0L
+    private var lastSyncedAtMillis: Long = 0L
     private val membersById = LinkedHashMap<String, SwarmMemberDto>()
     private val memberSeqById = LinkedHashMap<String, Long>()
     private val tasksById = LinkedHashMap<String, BoardTaskDto>()
@@ -32,6 +34,8 @@ class TuiSwarmState(private val maxMessages: Int = DEFAULT_MAX_MESSAGES) {
             treeId = treeId,
             headSeq = headSeq,
             stalled = stalled,
+            lastEventAtMillis = lastEventAtMillis,
+            lastSyncedAtMillis = lastSyncedAtMillis,
             members = membersById.values.toList(),
             tasks = tasksById.values.toList(),
             messages = messagesBySeq.values.sortedBy { it.seq },
@@ -48,6 +52,8 @@ class TuiSwarmState(private val maxMessages: Int = DEFAULT_MAX_MESSAGES) {
         treeId = ""
         headSeq = 0L
         stalled = false
+        lastEventAtMillis = 0L
+        lastSyncedAtMillis = 0L
         membersById.clear()
         memberSeqById.clear()
         tasksById.clear()
@@ -57,23 +63,35 @@ class TuiSwarmState(private val maxMessages: Int = DEFAULT_MAX_MESSAGES) {
     }
 
     fun applyStatus(status: SwarmStatusResult) = synchronized(lock) {
-        sessionId = status.sessionId
+        if (sessionId.isNotBlank() && status.sessionId.isNotBlank() && status.sessionId != sessionId) return@synchronized
+        if (sessionId.isBlank()) sessionId = status.sessionId
         if (status.treeId.isNotBlank()) treeId = status.treeId
+        val now = System.currentTimeMillis()
+        lastSyncedAtMillis = now
+        var changed = false
         val isFreshOrEqual = status.boardHeadSeq >= headSeq
         if (isFreshOrEqual) {
+            if (status.boardHeadSeq > headSeq) changed = true
+            if (status.stalled != stalled) changed = true
             headSeq = status.boardHeadSeq
             stalled = status.stalled
         }
-        status.members.forEach { mergeMemberLocked(it, status.boardHeadSeq) }
-        status.tasks.forEach { mergeTaskLocked(it, status.boardHeadSeq) }
+        status.members.forEach { if (mergeMemberLocked(it, status.boardHeadSeq)) changed = true }
+        status.tasks.forEach { if (mergeTaskLocked(it, status.boardHeadSeq)) changed = true }
+        if (changed) lastEventAtMillis = now
     }
 
     fun applyBoard(board: SwarmBoardResult) = synchronized(lock) {
-        sessionId = board.sessionId
+        if (sessionId.isNotBlank() && board.sessionId.isNotBlank() && board.sessionId != sessionId) return@synchronized
+        if (sessionId.isBlank()) sessionId = board.sessionId
         if (board.treeId.isNotBlank()) treeId = board.treeId
+        val now = System.currentTimeMillis()
+        lastSyncedAtMillis = now
+        var changed = board.headSeq > headSeq
         if (board.headSeq > headSeq) headSeq = board.headSeq
-        board.tasks.forEach { mergeTaskLocked(it, board.headSeq) }
-        board.messages.forEach(::upsertMessageLocked)
+        board.tasks.forEach { if (mergeTaskLocked(it, board.headSeq)) changed = true }
+        board.messages.forEach { if (upsertMessageLocked(it)) changed = true }
+        if (changed) lastEventAtMillis = now
     }
 
     fun applyBoardUpdated(notice: BoardUpdatedNotification): Boolean = synchronized(lock) {
@@ -83,6 +101,7 @@ class TuiSwarmState(private val maxMessages: Int = DEFAULT_MAX_MESSAGES) {
         var changed = false
         notice.message?.let { msg -> if (upsertMessageLocked(msg)) changed = true }
         notice.task?.let { task -> if (mergeTaskLocked(task, notice.headSeq)) changed = true }
+        if (changed) lastEventAtMillis = System.currentTimeMillis()
         changed
     }
 
@@ -92,6 +111,7 @@ class TuiSwarmState(private val maxMessages: Int = DEFAULT_MAX_MESSAGES) {
         if (notice.headSeq > headSeq) headSeq = notice.headSeq
         val applied = mergeMemberLocked(notice.member, notice.headSeq)
         if (applied && notice.member.state == SwarmMemberStateDto.RUNNING) stalled = false
+        if (applied) lastEventAtMillis = System.currentTimeMillis()
         applied
     }
 
@@ -114,7 +134,7 @@ class TuiSwarmState(private val maxMessages: Int = DEFAULT_MAX_MESSAGES) {
         if (existing != null && !shouldAcceptMember(existing, existingSeq, incoming, incomingSeq)) return false
         membersById[incoming.memberId] = incoming
         memberSeqById[incoming.memberId] = maxOf(existingSeq, incomingSeq)
-        return true
+        return existing != incoming
     }
 
     private fun shouldAcceptMember(
@@ -144,7 +164,7 @@ class TuiSwarmState(private val maxMessages: Int = DEFAULT_MAX_MESSAGES) {
         }
         tasksById[incoming.taskId] = incoming
         taskSeqById[incoming.taskId] = maxOf(existingSeq, incomingSeq)
-        return true
+        return existing != incoming
     }
 
     private fun upsertMessageLocked(msg: BoardMessageDto): Boolean {
@@ -187,6 +207,8 @@ data class TuiSwarmSnapshot(
     val treeId: String = "",
     val headSeq: Long = 0L,
     val stalled: Boolean = false,
+    val lastEventAtMillis: Long = 0L,
+    val lastSyncedAtMillis: Long = 0L,
     val members: List<SwarmMemberDto> = emptyList(),
     val tasks: List<BoardTaskDto> = emptyList(),
     val messages: List<BoardMessageDto> = emptyList(),
@@ -199,6 +221,7 @@ data class TuiSwarmSnapshot(
                 it.state == SwarmMemberStateDto.PARKING
         }
     val parkedCount: Int get() = members.count { it.state == SwarmMemberStateDto.PARKED }
+    val blockedCount: Int get() = members.count { it.state == SwarmMemberStateDto.BLOCKED || it.state == SwarmMemberStateDto.FAILED }
 
     fun branchFor(member: SwarmMemberDto): String? =
         member.workspaceId?.let { wsId -> worktreeBranches[wsId] ?: wsId }

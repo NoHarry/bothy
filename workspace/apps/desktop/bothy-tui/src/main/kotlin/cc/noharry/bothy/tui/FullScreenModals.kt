@@ -168,26 +168,31 @@ internal class FullScreenModalRenderer(private val theme: TuiTheme) {
     private fun renderApproval(approval: FullScreenModal.Approval, modalWidth: Int, maxHeight: Int): Pair<List<String>, Pair<Int, Int>?> {
         val inner = modalWidth - 4
         val req = approval.request
-        val body = mutableListOf(kv("tool", "${theme.accentBold(sanitizeTerminalText(req.tool))}  ${theme.dim("[${sanitizeTerminalText(req.domain)}]")}"))
-        if (req.reason.isNotBlank()) body += kv("reason", theme.subtle(TuiTheme.truncatePlain(sanitizeTerminalText(req.reason), inner - 12)))
-        body += ""
-        compactArgs(req.argumentsJson).lineSequence().take((maxHeight - 10).coerceIn(2, 8)).forEach { line ->
-            body += theme.border("│ ") + theme.code(TuiTheme.truncatePlain(sanitizeTerminalText(line), inner - 3))
-        }
-        body += ""
         val choices = buildList {
             add("Allow once" to "y")
             if (approval.allowSessionRemember) add("Allow & remember '${sanitizeTerminalText(req.domain)}' for session" to "s")
             add("Deny" to "n")
         }
+        val compact = maxHeight < 13
+        val baseFixed = 2 + 1 + choices.size + (if (compact) 1 else 4) + (if (req.reason.isNotBlank() && maxHeight >= 9) 1 else 0)
+        val argBudget = (maxHeight - baseFixed).coerceIn(1, 8)
+        val body = mutableListOf(kv("tool", "${theme.accentBold(sanitizeTerminalText(req.tool))}  ${theme.dim("[${sanitizeTerminalText(req.domain)}]")}"))
+        if (req.reason.isNotBlank() && maxHeight >= 9) {
+            body += kv("reason", theme.subtle(TuiTheme.truncatePlain(sanitizeTerminalText(req.reason), inner - 12)))
+        }
+        if (!compact) body += ""
+        compactArgs(req.argumentsJson).lineSequence().take(argBudget).forEach { line ->
+            body += theme.border("│ ") + theme.code(TuiTheme.truncatePlain(sanitizeTerminalText(line), inner - 3))
+        }
+        if (!compact) body += ""
         choices.forEachIndexed { idx, (label, key) ->
             val sel = idx == approval.selectedIndex
             val prefix = if (sel) "❯ " else "  "
             val gap = (inner - TuiTheme.displayWidth("$prefix$label") - key.length).coerceAtLeast(1)
             body += if (sel) theme.selectedRow("$prefix$label${" ".repeat(gap)}$key") else "$prefix$label${" ".repeat(gap)}${theme.dim(key)}"
         }
-        body += ""
-        body += theme.dim("↑↓ choose · enter confirm · y allow · s session · n/esc deny")
+        if (!compact) body += ""
+        if (maxHeight >= 8) body += theme.dim("↑↓ choose · enter confirm · y allow · s session · n/esc deny")
         return theme.box(title = "Approval Required", lines = body, width = modalWidth) to null
     }
 

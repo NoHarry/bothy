@@ -56,7 +56,7 @@ internal class FullScreenTuiFlows(
             TuiSelectItem(id, if (id == "default") "default (auto)" else id, desc, active = model.reasoningEffort.equals(id, true) || (id == "default" && model.reasoningEffort == null))
         }
         model.modal = FullScreenModal.Picker(
-            title = "Reasoning Effort (${model.activeModel.ifBlank { model.displayProvider }})",
+            title = "Effort (${model.activeModel.ifBlank { model.displayProvider }})",
             subtitle = "Applied live on the next turn.",
             items = items,
             onConfirm = ::applyReasoningEffort,
@@ -380,10 +380,10 @@ internal class FullScreenTuiFlows(
                 postUi {
                     model.applyConfig(updated, updatePolicy = false)
                     model.applyWorkspaceStatus(ws)
-                    model.appendNotice("Reasoning effort → ${model.reasoningEffort ?: "auto"}", NoticeKind.OK)
+                    model.appendNotice("Effort → ${model.reasoningEffort ?: "auto"}", NoticeKind.OK)
                 }
             } catch (e: Exception) {
-                postUi { model.appendNotice("Reasoning update failed: ${e.message ?: e::class.simpleName}", NoticeKind.ERROR) }
+                postUi { model.appendNotice("Effort update failed: ${e.message ?: e::class.simpleName}", NoticeKind.ERROR) }
             }
         }
     }

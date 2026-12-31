@@ -27,6 +27,7 @@ internal data class TuiDockAgent(
     val failed: Boolean,
     val stateLabel: String,
     val isSwarm: Boolean,
+    val parked: Boolean = false,
 )
 
 /** Interactive action dispatched on a zero-drag mouse click in [FullScreenTuiApp]. */
@@ -123,7 +124,10 @@ internal class TuiTodoTracker {
  * Renders the Grok Build-style pinned top dock card containing clickable Agents tabs (Main + child
  * agents) and a collapsible live Tasks / Todo checklist, outputting exact 1-based [TuiHitZone]s.
  */
-internal class TuiTopDockRenderer(private val theme: TuiTheme) {
+internal class TuiTopDockRenderer(
+    private val theme: TuiTheme,
+    private val redactor: TuiRedactor = TuiRedactor(),
+) {
     fun collectAgents(swarm: TuiSwarmSnapshot, subagents: List<TuiSubagentRecord>): List<TuiDockAgent> {
         val out = ArrayList<TuiDockAgent>(swarm.members.size + subagents.size)
         val seenSessions = HashSet<String>()
@@ -131,16 +135,17 @@ internal class TuiTopDockRenderer(private val theme: TuiTheme) {
             seenSessions += m.sessionId
             val running = m.state == SwarmMemberStateDto.RUNNING || m.state == SwarmMemberStateDto.READY || m.state == SwarmMemberStateDto.PARKING
             val failed = m.state == SwarmMemberStateDto.FAILED || m.state == SwarmMemberStateDto.BLOCKED
+            val parked = m.state == SwarmMemberStateDto.PARKED
             out += TuiDockAgent(
-                id = m.memberId, sessionId = m.sessionId, label = "@${sanitizeTerminalText(m.name)}",
+                id = m.memberId, sessionId = m.sessionId, label = "@${sanitizeTerminalText(redactor.clean(m.name))}",
                 role = m.preset.lowercase(), running = running, failed = failed,
-                stateLabel = m.state.name.lowercase(), isSwarm = true,
+                stateLabel = m.state.name.lowercase(), isSwarm = true, parked = parked,
             )
         }
         for (sa in subagents) {
             if (sa.childSessionId in seenSessions) continue
             out += TuiDockAgent(
-                id = sa.childSessionId, sessionId = sa.childSessionId, label = sanitizeTerminalText(sa.label),
+                id = sa.childSessionId, sessionId = sa.childSessionId, label = sanitizeTerminalText(redactor.clean(sa.label)),
                 role = "subagent", running = sa.isRunning, failed = sa.status == "FAILED",
                 stateLabel = sa.status.lowercase(), isSwarm = false,
             )
@@ -159,25 +164,84 @@ internal class TuiTopDockRenderer(private val theme: TuiTheme) {
         cardWidth: Int,
         leftPad: Int,
         startRow: Int,
+        latestBoardMessage: BoardMessageDto? = null,
+        maxRows: Int = (screenHeight - 10).coerceAtLeast(0),
+        streamingCompact: Boolean = false,
+        inspectedBoardPostCount: Int = 0,
     ): TuiTopDockRender {
-        if (swarmPanelOpen || (agents.isEmpty() && todos.isEmpty())) return TuiTopDockRender(emptyList(), emptyList())
-        val inner = (cardWidth - 4).coerceAtLeast(36)
+        if (swarmPanelOpen || (agents.isEmpty() && todos.isEmpty()) || maxRows < 1) return TuiTopDockRender(emptyList(), emptyList())
         val pad = " ".repeat(leftPad)
         val rows = mutableListOf<String>()
         val hits = mutableListOf<TuiHitZone>()
         val hasAgents = agents.isNotEmpty()
         val hasTodos = todos.isNotEmpty()
-        val compactTodos = todoCollapsed || screenHeight < 18
+
+        // Ultra-slim 1-row hairline summary while streaming final prose so reading viewport stays huge.
+        if (streamingCompact && todoCollapsed && inspectedAgent == null) {
+            appendStreamingCompactStrip(rows, hits, agents, todos, cardWidth, pad, leftPad, startRow)
+            return TuiTopDockRender(rows, hits)
+        }
+        if (maxRows < 2) {
+            appendStreamingCompactStrip(rows, hits, agents, todos, cardWidth, pad, leftPad, startRow)
+            return TuiTopDockRender(rows, hits)
+        }
 
         if (hasAgents) {
-            appendAgentsSection(rows, hits, agents, inspectedAgent, swarmPanelOpen, inner, pad, leftPad, startRow)
+            val todoReserve = if (hasTodos && inspectedAgent == null) if (todoCollapsed) 1 else minOf(4, maxRows - 2).coerceAtLeast(1) else 0
+            val agentBudget = (maxRows - todoReserve).coerceAtLeast(2)
+            appendAgentsSection(rows, hits, agents, inspectedAgent, swarmPanelOpen, cardWidth, pad, leftPad, startRow, latestBoardMessage, hasTodos, inspectedBoardPostCount, agentBudget)
         }
-        if (hasTodos) {
-            appendTodoSection(rows, hits, todos, hasAgents, compactTodos, screenHeight, inner, pad, leftPad, startRow)
+        if (hasTodos && inspectedAgent == null && rows.size < maxRows) {
+            appendTodoSection(rows, hits, todos, hasAgents, todoCollapsed, screenHeight, cardWidth, pad, leftPad, startRow, latestBoardMessage, maxRows - rows.size)
         }
-        rows += pad + theme.border("╰" + "─".repeat(inner + 2) + "╯")
-        rows += "" // clean breathing row separating pinned dock from transcript
         return TuiTopDockRender(rows, hits)
+    }
+
+    private fun appendStreamingCompactStrip(
+        rows: MutableList<String>,
+        hits: MutableList<TuiHitZone>,
+        agents: List<TuiDockAgent>,
+        todos: List<TuiTodoItem>,
+        cardWidth: Int,
+        pad: String,
+        leftPad: Int,
+        startRow: Int,
+    ) {
+        val leftParts = buildList {
+            if (agents.isNotEmpty()) add(formatAgentsSummary(agents))
+            if (todos.isNotEmpty()) add("Tasks (${todos.count { it.status == "completed" }}/${todos.size})")
+        }.joinToString(" · ")
+        val rightLabel = when {
+            agents.isNotEmpty() && todos.isNotEmpty() -> "Ctrl+T tasks · Ctrl+B board"
+            agents.isNotEmpty() -> "Ctrl+B board"
+            else -> "Ctrl+T expand"
+        }
+        val rowIdx = startRow + rows.size
+        rows += buildHairlineHeader(pad, cardWidth, leftParts, rightLabel)
+        val rightW = TuiTheme.displayWidth(rightLabel)
+        val rightEnd = leftPad + cardWidth
+        val rightStart = (rightEnd - rightW - 2).coerceAtLeast(leftPad + 2)
+        if (agents.isNotEmpty()) {
+            hits += TuiHitZone(rowIdx, rightStart, rightEnd, TuiClickAction.ToggleBoard)
+        }
+        if (todos.isNotEmpty()) {
+            val taskEnd = if (agents.isNotEmpty()) (rightStart - 1).coerceAtLeast(leftPad + 2) else rightEnd
+            hits += TuiHitZone(rowIdx, leftPad + 1, taskEnd, TuiClickAction.ToggleTodoCollapse)
+        }
+    }
+
+    private fun formatAgentsSummary(agents: List<TuiDockAgent>): String {
+        val runCount = agents.count { it.running }
+        val parkedCount = agents.count { it.parked }
+        val blockedCount = agents.count { it.failed }
+        val doneCount = agents.count { !it.running && !it.parked && !it.failed }
+        val stats = buildList {
+            if (runCount > 0) add("$runCount running")
+            if (parkedCount > 0) add("$parkedCount parked")
+            if (blockedCount > 0) add("$blockedCount blocked")
+            if (doneCount > 0) add("$doneCount done")
+        }.joinToString(" · ")
+        return if (stats.isNotEmpty()) "Agents (${agents.size}) · $stats" else "Agents (${agents.size})"
     }
 
     private fun appendAgentsSection(
@@ -186,28 +250,44 @@ internal class TuiTopDockRenderer(private val theme: TuiTheme) {
         agents: List<TuiDockAgent>,
         inspectedAgent: TuiDockAgent?,
         swarmPanelOpen: Boolean,
-        inner: Int,
+        cardWidth: Int,
         pad: String,
         leftPad: Int,
         startRow: Int,
+        latestBoardMessage: BoardMessageDto?,
+        hasTodosBelow: Boolean,
+        inspectedBoardPostCount: Int,
+        rowBudget: Int,
     ) {
-        val runCount = agents.count { it.running }
-        val summary = if (runCount > 0) "Agents (${agents.size}) · $runCount active" else "Agents (${agents.size})"
-        val rightLabel = if (swarmPanelOpen) "click Main" else "Tab board"
+        val summary = if (inspectedAgent != null && !swarmPanelOpen) {
+            val postTag = if (inspectedBoardPostCount > 0) " · $inspectedBoardPostCount board post${if (inspectedBoardPostCount == 1) "" else "s"}" else ""
+            "Viewing ${inspectedAgent.label} (${inspectedAgent.role} · ${inspectedAgent.stateLabel})$postTag"
+        } else {
+            formatAgentsSummary(agents)
+        }
+        val rightLabel = when {
+            swarmPanelOpen -> "click Main"
+            inspectedAgent != null -> "click Main / Esc · Ctrl+B"
+            else -> "Ctrl+B board"
+        }
         val headerRowIdx = startRow + rows.size
-        rows += buildSectionBorder(pad, inner, summary, rightLabel, isTop = true)
-        val rightEnd = leftPad + inner + 2
-        val rightStart = (rightEnd - TuiTheme.displayWidth(rightLabel) - 1).coerceAtLeast(leftPad + 2)
+        rows += buildHairlineHeader(pad, cardWidth, summary, rightLabel)
+        val rightEnd = leftPad + cardWidth
+        val rightStart = (rightEnd - TuiTheme.displayWidth(rightLabel) - 2).coerceAtLeast(leftPad + 2)
         hits += TuiHitZone(headerRowIdx, rightStart, rightEnd, if (swarmPanelOpen) TuiClickAction.SelectMain else TuiClickAction.ToggleBoard)
 
-        appendAgentChipRows(rows, hits, agents, inspectedAgent, swarmPanelOpen, inner, pad, leftPad, startRow)
-        if (inspectedAgent != null && !swarmPanelOpen) {
-            val viewText = TuiTheme.truncatePlain(
-                "Viewing ${inspectedAgent.label} (${inspectedAgent.role} · ${inspectedAgent.stateLabel}) · click Main or Esc",
-                inner,
-            )
-            rows += framedLine(pad, inner, theme.dim(viewText))
+        val chipMaxRows = if (!hasTodosBelow && latestBoardMessage != null && inspectedAgent == null && rowBudget >= 3) 1 else (rowBudget - 1).coerceIn(1, 2)
+        appendAgentChipRows(rows, hits, agents, inspectedAgent, swarmPanelOpen, cardWidth, pad, leftPad, startRow, maxRows = chipMaxRows)
+        if (!hasTodosBelow && inspectedAgent == null && !swarmPanelOpen && latestBoardMessage != null && rows.size < rowBudget) {
+            val preview = formatBoardPreview(latestBoardMessage, (cardWidth - 2).coerceAtLeast(16))
+            rows += pad + " " + theme.dim(preview)
         }
+    }
+
+    private fun formatBoardPreview(msg: BoardMessageDto, maxCols: Int): String {
+        val who = sanitizeTerminalText(redactor.clean(msg.fromName.ifBlank { msg.fromMemberId }))
+        val body = sanitizeTerminalText(redactor.clean(msg.body)).replace(Regex("\\s+"), " ").trim()
+        return TuiTheme.truncatePlain("#${msg.seq} @$who: $body", maxCols)
     }
 
     private fun appendAgentChipRows(
@@ -216,17 +296,19 @@ internal class TuiTopDockRenderer(private val theme: TuiTheme) {
         agents: List<TuiDockAgent>,
         inspectedAgent: TuiDockAgent?,
         swarmPanelOpen: Boolean,
-        inner: Int,
+        cardWidth: Int,
         pad: String,
         leftPad: Int,
         startRow: Int,
+        maxRows: Int = 2,
     ) {
+        val avail = (cardWidth - 2).coerceAtLeast(16)
         val chips = buildList {
             val mainActive = inspectedAgent == null && !swarmPanelOpen
             add(Triple(formatChip("●", "Main", mainActive, isRunning = false, isFailed = false), mainActive, TuiClickAction.SelectMain as TuiClickAction))
             agents.forEach { ag ->
                 val active = inspectedAgent?.sessionId == ag.sessionId && !swarmPanelOpen
-                val glyph = when { ag.failed -> "✗"; ag.running -> "●"; else -> "✓" }
+                val glyph = when { ag.failed -> "!"; ag.running -> "●"; else -> "○" }
                 val shortLabel = TuiTheme.truncatePlain(ag.label, 18)
                 add(Triple(formatChip(glyph, shortLabel, active, ag.running, ag.failed), active, TuiClickAction.InspectAgent(ag)))
             }
@@ -238,18 +320,18 @@ internal class TuiTopDockRenderer(private val theme: TuiTheme) {
         for ((styled, _, action) in chips) {
             val w = TuiTheme.visibleWidth(styled)
             val sep = if (used == 0) 0 else 2
-            if (used > 0 && used + sep + w > inner) {
-                if (rowCount >= 1) break
-                rows += framedLine(pad, inner, lineBuf.toString())
+            if (used > 0 && used + sep + w > avail) {
+                if (rowCount + 1 >= maxRows) break
+                rows += pad + " " + lineBuf.toString()
                 lineBuf.setLength(0); used = 0; rowCount++
             }
             if (used > 0) { lineBuf.append("  "); used += 2 }
-            val hitStart = leftPad + 3 + used
+            val hitStart = leftPad + 2 + used
             lineBuf.append(styled)
             hits += TuiHitZone(currentRow(), hitStart, hitStart + w - 1, action)
             used += w
         }
-        if (lineBuf.isNotEmpty()) rows += framedLine(pad, inner, lineBuf.toString())
+        if (lineBuf.isNotEmpty()) rows += pad + " " + lineBuf.toString()
     }
 
     private fun formatChip(glyph: String, label: String, selected: Boolean, isRunning: Boolean, isFailed: Boolean): String {
@@ -270,38 +352,67 @@ internal class TuiTopDockRenderer(private val theme: TuiTheme) {
         hasAgentsAbove: Boolean,
         collapsed: Boolean,
         screenHeight: Int,
-        inner: Int,
+        cardWidth: Int,
         pad: String,
         leftPad: Int,
         startRow: Int,
+        latestBoardMessage: BoardMessageDto?,
+        rowBudget: Int,
     ) {
         val done = todos.count { it.status == "completed" }
         val title = "Tasks ($done/${todos.size})"
-        val rightLabel = if (collapsed) "▸ click expand" else "▾ click collapse"
-        val headerRow = startRow + rows.size
-        rows += buildSectionBorder(pad, inner, title, rightLabel, isTop = !hasAgentsAbove)
-        hits += TuiHitZone(headerRow, leftPad + 1, leftPad + inner + 4, TuiClickAction.ToggleTodoCollapse)
-
-        if (collapsed) {
-            val current = todos.firstOrNull { it.status == "in_progress" } ?: todos.firstOrNull { it.status == "pending" } ?: todos.last()
-            val prefix = when (current.status) { "completed" -> theme.ok("✓"); "in_progress" -> theme.accentBold("▸"); else -> theme.dim("○") }
-            val text = TuiTheme.truncatePlain(sanitizeTerminalText(current.content), (inner - 4).coerceAtLeast(12))
-            rows += framedLine(pad, inner, "$prefix ${if (current.status == "in_progress") theme.subtle(text) else theme.dim(text)}")
+        if (collapsed || rowBudget <= 1) {
+            val rowIdx = startRow + rows.size
+            val rowText = buildCompactTaskTickerRow(title, todos, latestBoardMessage, cardWidth)
+            rows += pad + rowText
+            hits += TuiHitZone(rowIdx, leftPad + 1, leftPad + cardWidth, TuiClickAction.ToggleTodoCollapse)
             return
         }
-        val maxVisible = if (screenHeight >= 30) 5 else 3
-        val window = selectTodoWindow(todos, maxVisible)
+        val headerRow = startRow + rows.size
+        rows += buildHairlineHeader(pad, cardWidth, title, "▾ Ctrl+T collapse")
+        hits += TuiHitZone(headerRow, leftPad + 1, leftPad + cardWidth, TuiClickAction.ToggleTodoCollapse)
+
+        val maxItems = minOf(if (screenHeight >= 30) 5 else 3, (rowBudget - 1).coerceAtLeast(1))
+        val window = selectTodoWindow(todos, if (todos.size > maxItems && maxItems > 1) maxItems - 1 else maxItems)
         window.forEach { item ->
-            val clean = TuiTheme.truncatePlain(sanitizeTerminalText(item.content), (inner - 3).coerceAtLeast(12))
+            val clean = TuiTheme.truncatePlain(sanitizeTerminalText(redactor.clean(item.content)), (cardWidth - 4).coerceAtLeast(12))
             val rendered = when (item.status) {
                 "completed" -> "${theme.ok("✓")} ${theme.dim(clean)}"
                 "in_progress" -> "${theme.accentBold("▸")} ${theme.bold(clean)}"
                 else -> "${theme.dim("○")} ${theme.subtle(clean)}"
             }
-            rows += framedLine(pad, inner, rendered)
+            rows += pad + " " + rendered
         }
         val hidden = todos.size - window.size
-        if (hidden > 0) rows += framedLine(pad, inner, theme.dim("  … +$hidden more (click header to fold)"))
+        if (hidden > 0 && window.size + 2 <= rowBudget) rows += pad + " " + theme.dim("  … +$hidden more (Ctrl+T to fold)")
+    }
+
+    private fun buildCompactTaskTickerRow(
+        title: String,
+        todos: List<TuiTodoItem>,
+        latestBoardMessage: BoardMessageDto?,
+        cardWidth: Int,
+    ): String {
+        val current = todos.firstOrNull { it.status == "in_progress" } ?: todos.firstOrNull { it.status == "pending" } ?: todos.last()
+        val prefix = when (current.status) { "completed" -> theme.ok("✓"); "in_progress" -> theme.accentBold("▸"); else -> theme.dim("○") }
+        val hintPlain = "Ctrl+T expand"
+        val hintW = TuiTheme.displayWidth(hintPlain)
+        val availLeft = (cardWidth - hintW - 4).coerceAtLeast(16)
+        val taskRaw = sanitizeTerminalText(redactor.clean(current.content))
+        val titlePrefix = "$title "
+        val leftStyled = if (latestBoardMessage != null && availLeft >= 48) {
+            val taskCap = (availLeft / 2).coerceAtLeast(18)
+            val taskClip = TuiTheme.truncatePlain(taskRaw, (taskCap - titlePrefix.length - 3).coerceAtLeast(10))
+            val leftTask = " $prefix ${theme.bold(title)} ${if (current.status == "in_progress") theme.subtle(taskClip) else theme.dim(taskClip)}"
+            val rem = (availLeft - TuiTheme.visibleWidth(leftTask) - 3).coerceAtLeast(12)
+            val boardClip = formatBoardPreview(latestBoardMessage, rem)
+            "$leftTask ${theme.border("·")} ${theme.dim(boardClip)}"
+        } else {
+            val taskClip = TuiTheme.truncatePlain(taskRaw, (availLeft - titlePrefix.length - 3).coerceAtLeast(10))
+            " $prefix ${theme.bold(title)} ${if (current.status == "in_progress") theme.subtle(taskClip) else theme.dim(taskClip)}"
+        }
+        val gap = (cardWidth - TuiTheme.visibleWidth(leftStyled) - hintW - 1).coerceAtLeast(1)
+        return "$leftStyled${" ".repeat(gap)}${theme.dim(hintPlain)} "
     }
 
     private fun selectTodoWindow(todos: List<TuiTodoItem>, maxVisible: Int): List<TuiTodoItem> {
@@ -313,28 +424,22 @@ internal class TuiTopDockRenderer(private val theme: TuiTheme) {
         return todos.subList(start, (start + maxVisible).coerceAtMost(todos.size))
     }
 
-    private fun buildSectionBorder(pad: String, inner: Int, leftTitle: String, rightHint: String, isTop: Boolean): String {
-        val leftCorner = if (isTop) "╭─ " else "├─ "
-        val rightCorner = if (isTop) " ─╮" else " ─┤"
-        val cleanLeft = sanitizeTerminalText(leftTitle)
+    private fun buildHairlineHeader(pad: String, width: Int, leftTitle: String, rightHint: String): String {
         val cleanRight = sanitizeTerminalText(rightHint)
-        val leftW = TuiTheme.displayWidth(cleanLeft)
         val rightW = TuiTheme.displayWidth(cleanRight)
-        val showRight = leftW + rightW + 5 <= inner
-        val fill = if (showRight) (inner - leftW - rightW - 2).coerceAtLeast(1) else (inner - leftW).coerceAtLeast(1)
+        val cleanLeft = TuiTheme.truncatePlain(sanitizeTerminalText(leftTitle), (width - 6).coerceAtLeast(8))
+        val leftW = TuiTheme.displayWidth(cleanLeft)
+        val showRight = leftW + rightW + 10 <= width
         return buildString {
-            append(pad).append(theme.border(leftCorner)).append(theme.bold(cleanLeft))
-            append(theme.border(" " + "─".repeat(fill)))
-            if (showRight) append(" ").append(theme.dim(cleanRight))
-            append(theme.border(rightCorner))
+            append(pad).append(theme.border("── ")).append(theme.bold(cleanLeft))
+            if (showRight) {
+                val fill = (width - leftW - rightW - 8).coerceAtLeast(1)
+                append(theme.border(" " + "─".repeat(fill) + " ")).append(theme.dim(cleanRight)).append(theme.border(" ──"))
+            } else {
+                val fill = (width - leftW - 4).coerceAtLeast(1)
+                append(theme.border(" " + "─".repeat(fill)))
+            }
         }
-    }
-
-    private fun framedLine(pad: String, inner: Int, content: String): String {
-        val vis = TuiTheme.visibleWidth(content)
-        val clipped = if (vis > inner) TuiTheme.truncatePlain(TuiTheme.stripAnsi(content), inner) else content
-        val rightPad = (inner - TuiTheme.visibleWidth(clipped)).coerceAtLeast(0)
-        return pad + theme.border("│ ") + clipped + " ".repeat(rightPad) + theme.border(" │")
     }
 }
 
@@ -374,7 +479,10 @@ internal fun buildInspectedBoardCard(
     if (ownMsgs.isEmpty()) return null
     return TranscriptEntry.InfoCard(
         "Board Posts (${ownMsgs.size})",
-        ownMsgs.takeLast(5).map { "#${it.seq} ${redactor.clean(it.body.replace(Regex("\\s+"), " ").take(140))}" },
+        ownMsgs.takeLast(5).map {
+            val cleanBody = sanitizeTerminalText(redactor.clean(it.body)).replace(Regex("\\s+"), " ").trim()
+            "#${it.seq} ${TuiTheme.truncatePlain(cleanBody, 140)}"
+        },
     )
 }
 

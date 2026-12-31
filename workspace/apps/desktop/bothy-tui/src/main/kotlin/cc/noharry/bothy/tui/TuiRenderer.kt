@@ -73,7 +73,7 @@ class TuiRenderer(
         if (config.baseUrl.isNotBlank()) {
             rows += kvRow("baseURL", theme.subtle(TuiTheme.truncatePlain(sanitizeTerminalText(redactor.clean(config.baseUrl)), inner - 14)))
         }
-        rows += kvRow("reasoning", theme.accent(sanitizeTerminalText(workspace?.reasoningEffort ?: "auto")))
+        rows += kvRow("effort", theme.accent(sanitizeTerminalText(config.reasoningEffort ?: workspace?.reasoningEffort ?: "auto")))
         val sandboxPart = if (config.sandboxMode.name == "STRICT") " · sandbox=strict" else ""
         rows += kvRow("runtime", theme.subtle("approval=${config.approvalMode.wireLabel()}$sandboxPart · shell=${config.shellEnabled} · edit=${config.fileEditEnabled}"))
         workspace?.storageDir?.takeIf { it.isNotBlank() }?.let { rows += kvRow("storage", theme.dim(TuiTheme.shortenPath(sanitizeTerminalText(it), inner - 14))) }
@@ -110,7 +110,7 @@ class TuiRenderer(
             theme.dim("Setup & Models"),
             cmdRow("/connect [provider]", "Connect provider, baseURL, API key & model"),
             cmdRow("/models [p/m]", "Switch active model or fetch live models"),
-            cmdRow("/reasoning [effort]", "Adjust thinking / reasoning effort"),
+            cmdRow("/effort [level]", "Adjust thinking effort (off..max)"),
             cmdRow("/endpoint [wire]", "Switch wire protocol endpoint & baseURL"),
             cmdRow("/config [reload|set]", "View config, edit options, or reload config.json"),
             cmdRow("/status", "Check model readiness, profile & session"),
@@ -347,7 +347,7 @@ class TuiRenderer(
     private fun bannerTip(ready: Boolean): String = if (ready) {
         theme.dim("Tip: type ") + theme.accent("/") + theme.dim(" for commands · ") + theme.accent("/models") + theme.dim(" to switch · ") + theme.accent("Tab") + theme.dim(" autocomplete")
     } else {
-        theme.warn("Action: ") + theme.accent("/connect") + theme.subtle(" to add provider/key  ·  ") + theme.accent("/models") + theme.subtle(" to switch  ·  ") + theme.accent("/") + theme.subtle(" menu")
+        theme.warn("Action: ") + theme.accent("/connect") + theme.subtle(" to add provider/key · ") + theme.accent("/models") + theme.subtle(" to switch · ") + theme.accent("/") + theme.subtle(" menu")
     }
 
     private fun kvRow(label: String, value: String): String = "${theme.dim(label.padEnd(11))} $value"

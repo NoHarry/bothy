@@ -84,7 +84,7 @@ class FullScreenTuiModelTest {
         }
         val plain = frameWithPopup.rows.joinToString("\n") { TuiTheme.stripAnsi(it) }
         assertTrue("Commands popup must render on screen:\n$plain", "Commands" in plain && "/connect" in plain)
-        assertTrue("Popup should include /reasoning and /endpoint:\n$plain", "/reasoning" in plain && "/endpoint" in plain)
+        assertTrue("Popup should include /effort and /endpoint:\n$plain", "/effort" in plain && "/endpoint" in plain)
         val allCmds = model.slashMatches().map { it.first }
         assertTrue("Slash menu must include /undo and /checkpoints: $allCmds", "/undo" in allCmds && "/checkpoints" in allCmds)
         assertFalse("Footer must show summary ('new chat'), not raw session ID:\n$plain", "abcd1234" in plain)
@@ -464,17 +464,19 @@ class FullScreenTuiModelTest {
         assertFalse("Raw JSON braces must not leak in swarm tool rows:\n$plain", "{\"brief\":" in plain || "{\"since_seq\":" in plain)
         assertEquals(1, frame.rows.count { row -> FullScreenModalRenderer.SPINNER_FRAMES.any { it in TuiTheme.stripAnsi(row) } })
 
+        val todoZone = model.hitZones.first { it.action == TuiClickAction.ToggleTodoCollapse }
+        assertEquals(TuiClickAction.ToggleTodoCollapse, model.hitZoneAt(todoZone.row, todoZone.startCol))
+        assertTrue("Ctrl+T expand" in plain)
+        model.todoCollapsed = false
+        val expandedPlain = model.renderFrame(104, 28).rows.joinToString("\n") { TuiTheme.stripAnsi(it) }
+        assertTrue("Expanded bottom tasks drawer must show checklist & collapse hint:\n$expandedPlain", "Ctrl+T collapse" in expandedPlain && "拆解场景图层" in expandedPlain)
+
         val agentZone = model.hitZones.first { it.action is TuiClickAction.InspectAgent }
         val agent = (model.hitZoneAt(agentZone.row, agentZone.startCol) as TuiClickAction.InspectAgent).agent
         model.beginInspectAgent(agent)
         model.applyInspectedSession(agent.sessionId, listOf(SessionItemDto("i1", "t1", "user_message", text = "绘制背景"), SessionItemDto("i2", "t1", "agent_message", text = "已完成自行车 SVG！")))
         val inspectPlain = model.renderFrame(104, 28).rows.joinToString("\n") { TuiTheme.stripAnsi(it) }
         assertTrue("Inspecting child agent must render its messages:\n$inspectPlain", "已完成自行车 SVG！" in inspectPlain && "Viewing @scene-artist" in inspectPlain)
-
-        val todoZone = model.hitZones.first { it.action == TuiClickAction.ToggleTodoCollapse }
-        assertEquals(TuiClickAction.ToggleTodoCollapse, model.hitZoneAt(todoZone.row, todoZone.startCol))
-        model.todoCollapsed = true
-        assertTrue("click expand" in model.renderFrame(104, 28).rows.joinToString("\n") { TuiTheme.stripAnsi(it) })
     }
 
     @Test

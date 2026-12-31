@@ -9,37 +9,39 @@ internal class TuiMarkdown(private val theme: TuiTheme) {
     private val inlineCodeRegex = Regex("`([^`]+)`")
     private val orderedListRegex = Regex("^(\\d+\\.)\\s+(.*)$")
 
-    fun renderBlock(raw: String): String {
+    fun renderBlock(raw: String): String = renderIncrementalLines(raw, initialInCode = false).first.joinToString("\n")
+
+    /** Renders newline-separated [raw] lines incrementally from [initialInCode], returning rendered lines and ending fence state. */
+    fun renderIncrementalLines(raw: String, initialInCode: Boolean): Pair<List<String>, Boolean> {
         val safe = sanitizeTerminalText(raw)
-        if (!theme.ansi) return safe
-        val out = StringBuilder()
-        var inCode = false
+        if (!theme.ansi) return safe.split('\n') to initialInCode
+        var inCode = initialInCode
         val lines = safe.split('\n')
-        lines.forEachIndexed { idx, line ->
+        val out = ArrayList<String>(lines.size)
+        for (line in lines) {
             val trimmed = line.trimStart()
             if (trimmed.startsWith("```")) {
                 inCode = !inCode
                 if (inCode) {
                     val lang = trimmed.removePrefix("```").trim().ifEmpty { "code" }
-                    out.append(theme.border("  ╭─ ")).append(theme.dim(lang))
+                    out += theme.border("╭─ ") + theme.dim(lang)
                 } else {
-                    out.append(theme.border("  ╰───"))
+                    out += theme.border("╰───")
                 }
             } else if (inCode) {
-                out.append(theme.border("  │ ")).append(theme.code(line))
+                out += theme.border("│ ") + theme.code(line)
             } else {
-                out.append(formatProseLine(line))
+                out += formatProseLine(line)
             }
-            if (idx < lines.lastIndex) out.append('\n')
         }
-        return out.toString()
+        return out to inCode
     }
 
     private fun formatProseLine(line: String): String {
         val trimmed = line.trimStart()
         val indent = line.substring(0, line.length - trimmed.length)
         if (trimmed == "---" || trimmed == "***" || trimmed == "___") {
-            return indent + theme.border("────────────────────────")
+            return indent + theme.border("────────────────────────────────────")
         }
         orderedListRegex.matchEntire(trimmed)?.let { m ->
             return indent + theme.accent("${m.groupValues[1]} ") + formatInline(m.groupValues[2])

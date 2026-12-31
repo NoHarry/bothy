@@ -151,8 +151,10 @@ internal fun stricterApprovalMode(a: ApprovalMode, b: ApprovalMode): ApprovalMod
     if (a.rank() <= b.rank()) a else b
 
 internal fun UsageDto.cacheHitRatePercent(): Double {
-    val total = inputTokens + cacheReadTokens
-    return if (total <= 0) 0.0 else cacheReadTokens * 100.0 / total.toDouble()
+    if (cacheReadTokens <= 0) return 0.0
+    val cr = cacheReadTokens.toLong()
+    val denom = if (inputTokens > 0) inputTokens.toLong() else cr + cacheWriteTokens.coerceAtLeast(0).toLong()
+    return if (denom <= 0L) 0.0 else cr.coerceIn(0L, denom).toDouble() * 100.0 / denom.toDouble()
 }
 
 internal fun formatReasoningUsage(usage: UsageDto): String =

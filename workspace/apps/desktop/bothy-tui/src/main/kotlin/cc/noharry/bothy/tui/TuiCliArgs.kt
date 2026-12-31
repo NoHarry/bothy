@@ -87,7 +87,7 @@ object TuiCliArgs {
           --protocol <provider>     Any agent-models provider/API (openai, anthropic, google, deepseek, mistral,
                                     groq, openrouter, azure, amazon-bedrock, google-vertex, ollama, mock, ...)
           --model <id>              Model identifier
-          --reasoning <effort>      Reasoning effort: default | none | minimal | low | medium | high | xhigh | max (alias: --reasoning-effort)
+          --effort <level>          Thinking effort: default | none | minimal | low | medium | high | xhigh | max (aliases: --reasoning, --reasoning-effort)
           --base-url <url>          Provider base URL
           --api-key-env <ENV>       Environment variable name holding the API key
           --approval <mode>         ask (default) | approve_all | deny_all

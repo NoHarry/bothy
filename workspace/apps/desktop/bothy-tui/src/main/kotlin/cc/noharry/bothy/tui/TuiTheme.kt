@@ -47,12 +47,12 @@ internal class TuiTheme(val ansi: Boolean) {
 
     /** Renders a crisp rounded box (`╭─ ... ─╮`) with exact display-width padding. */
     fun box(title: String? = null, lines: List<String>, width: Int): List<String> {
-        val inner = (width - 4).coerceIn(40, 96)
+        val inner = (width - 4).coerceAtLeast(16)
         val out = ArrayList<String>(lines.size + 2)
         val top = if (title.isNullOrBlank()) {
             border("╭" + "─".repeat(inner + 2) + "╮")
         } else {
-            val cleanTitle = sanitizeTerminalText(title)
+            val cleanTitle = truncatePlain(sanitizeTerminalText(title), (inner - 2).coerceAtLeast(8))
             val titleWidth = displayWidth(cleanTitle)
             val rightLen = (inner - titleWidth - 1).coerceAtLeast(1)
             border("╭─ ") + bold(cleanTitle) + border(" " + "─".repeat(rightLen) + "╮")
@@ -60,8 +60,9 @@ internal class TuiTheme(val ansi: Boolean) {
         out += top
         for (line in lines) {
             val vis = visibleWidth(line)
-            val pad = (inner - vis).coerceAtLeast(0)
-            out += border("│ ") + line + " ".repeat(pad) + border(" │")
+            val fitted = if (vis > inner) truncatePlain(stripAnsi(line), inner) else line
+            val pad = (inner - visibleWidth(fitted)).coerceAtLeast(0)
+            out += border("│ ") + fitted + " ".repeat(pad) + border(" │")
         }
         out += border("╰" + "─".repeat(inner + 2) + "╯")
         return out
@@ -119,7 +120,18 @@ internal class TuiTheme(val ansi: Boolean) {
             val home = System.getProperty("user.home").orEmpty()
             val pretty = if (home.isNotEmpty() && raw.startsWith(home)) "~" + raw.removePrefix(home) else raw
             if (displayWidth(pretty) <= maxCols) return pretty
-            return "…" + pretty.takeLast((maxCols - 1).coerceAtLeast(8))
+            val budget = (maxCols - 1).coerceAtLeast(4)
+            var cols = 0
+            var idx = pretty.length
+            while (idx > 0) {
+                val cp = pretty.codePointBefore(idx)
+                val len = Character.charCount(cp)
+                val w = if (isWideCodePoint(cp)) 2 else 1
+                if (cols + w > budget) break
+                cols += w
+                idx -= len
+            }
+            return "…" + pretty.substring(idx)
         }
 
         fun conciseModelError(raw: String?): String {

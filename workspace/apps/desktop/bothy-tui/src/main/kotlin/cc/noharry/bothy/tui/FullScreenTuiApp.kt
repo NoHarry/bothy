@@ -56,14 +56,22 @@ internal class FullScreenTuiApp(
         launchUserTurn(modelPrompt, displayPrompt = display)
     }
 
+    private val streamPacer = TuiStreamPacer()
+    private val tickerNeeded = AtomicBoolean(false)
+    private val tickPending = AtomicBoolean(false)
+    private val pendingApprovals = ArrayDeque<UiAction.ApprovalPrompt>()
+    private var activeApprovalPaintedAtNanos: Long = 0L
     private var lastRows: List<String> = emptyList()
     private var lastWidth: Int = 0
     private var lastHeight: Int = 0
     private var ctrlCNoticeTime: Long = 0L
     private var copyFeedbackJob: Job? = null
+    private var frameTickCount: Int = 0
+    private var lastPaintNanos: Long = 0L
+    private var dirtyFrame: Boolean = false
 
     private sealed interface UiAction {
-        data class Key(val event: TuiKeyEvent) : UiAction
+        data class Key(val event: TuiKeyEvent, val atNanos: Long = System.nanoTime()) : UiAction
         data class Trace(val event: TuiTraceEvent) : UiAction
         data class TurnFinished(val summary: TuiTurnSummary) : UiAction
         data class TurnError(val message: String) : UiAction
@@ -94,13 +102,18 @@ internal class FullScreenTuiApp(
         val keyReaderThread = startKeyReader()
         val tickerJob = scope.launch {
             while (isActive && running.get()) {
-                delay(85L)
-                if (model.turnRunning || model.modal is FullScreenModal.Loading) actions.trySend(UiAction.Tick)
+                val active = tickerNeeded.get()
+                delay(if (active) 20L else 120L)
+                if (tickerNeeded.get() && tickPending.compareAndSet(false, true)) {
+                    actions.trySend(UiAction.Tick)
+                }
             }
         }
         try {
             repaint(forceFull = true)
-            for (action in actions) if (!processAction(action)) break
+            for (action in actions) {
+                if (!processActionBatch(action)) break
+            }
         } finally {
             running.set(false)
             session.stopResyncWatcher()
@@ -137,7 +150,13 @@ internal class FullScreenTuiApp(
         }
         session.startSwarmWatcher(
             scope = scope,
-            onUpdated = { actions.trySend(UiAction.RunUi { if (model.swarmPanelOpen) model.scrollToBottom() }) },
+            onUpdated = {
+                actions.trySend(
+                    UiAction.RunUi {
+                        if (model.swarmPanelOpen && model.scrollOffset == 0) model.scrollToBottom()
+                    },
+                )
+            },
             onError = { err -> appendTuiLog("Swarm watcher error: ${err::class.simpleName}: ${err.message}") },
         )
         scope.launch { model.filePicker.refresh(model.workspaceDir) }
@@ -158,35 +177,136 @@ internal class FullScreenTuiApp(
         }
     }
 
-    private fun processAction(action: UiAction): Boolean {
+    private fun processActionBatch(first: UiAction): Boolean {
+        var immediate = false
+        var forceFull = false
+        var sawTick = false
+        val keepRunning = runBoundedBatch(first, MAX_BATCH_EVENTS, { actions.tryReceive().getOrNull() }) { action ->
+            if (action is UiAction.Quit) return@runBoundedBatch BatchStep.EXIT
+            if (action is UiAction.Resize) { forceFull = true; immediate = true }
+            if (action is UiAction.Tick) { tickPending.set(false); sawTick = true }
+            val openedApproval = action is UiAction.ApprovalPrompt && model.activeApproval == null
+            if (!applyAction(action)) return@runBoundedBatch BatchStep.EXIT
+            if (action !is UiAction.Trace && action !is UiAction.Tick) immediate = true
+            if (openedApproval) BatchStep.STOP_BATCH else BatchStep.CONTINUE
+        }
+        if (!keepRunning) return false
+        val now = System.nanoTime()
+        if (streamPacer.hasPending() && (sawTick || now - lastPaintNanos >= STREAM_FRAME_INTERVAL_NANOS)) {
+            if (streamPacer.drainFrame(now, model::onPacedTraceEvent)) dirtyFrame = true
+        }
+        if (forceFull || immediate || (dirtyFrame && now - lastPaintNanos >= STREAM_FRAME_INTERVAL_NANOS)) {
+            repaint(forceFull = forceFull)
+        }
+        syncTickerNeeded()
+        return true
+    }
+
+    private fun syncTickerNeeded() {
+        tickerNeeded.set(model.turnRunning || model.modal is FullScreenModal.Loading || streamPacer.hasPending() || dirtyFrame)
+    }
+
+    private fun applyAction(action: UiAction): Boolean {
         when (action) {
             UiAction.Quit -> return false
-            UiAction.Resize -> repaint(forceFull = true)
-            UiAction.Tick -> { model.spinnerTick++; repaint() }
-            is UiAction.Trace -> { model.onTraceEvent(action.event); repaint() }
-            is UiAction.TurnFinished -> {
-                activeTurnIdRef.set(null); model.finishTurnUi(action.summary)
-                if (action.summary.status == TurnStatus.INTERRUPTED) {
-                    val dropped = model.clearFollowUps()
-                    if (dropped > 0) model.appendNotice("Cleared $dropped queued follow-up(s) after interrupt.", NoticeKind.INFO)
-                } else if (!drainQueuedFollowUps()) {
-                    return false
-                }
-                repaint()
-            }
+            UiAction.Resize -> dirtyFrame = true
+            UiAction.Tick -> applyTickAction()
+            is UiAction.Trace -> applyTraceAction(action.event)
+            is UiAction.TurnFinished -> return applyTurnFinishedAction(action.summary)
             is UiAction.TurnError -> {
+                streamPacer.flushAll(model::onPacedTraceEvent)
                 activeTurnIdRef.set(null); model.turnRunning = false
-                model.appendNotice(action.message, NoticeKind.ERROR); repaint()
+                model.appendNotice(action.message, NoticeKind.ERROR); dirtyFrame = true
             }
-            is UiAction.ApprovalPrompt -> {
-                val allowRemember = !action.request.alwaysAsk && action.request.domain.isNotBlank()
-                model.modal = FullScreenModal.Approval(action.request, allowRemember) { decision ->
-                    model.modal = null; action.decision.complete(decision)
+            is UiAction.ApprovalPrompt -> enqueueOrOpenApproval(action)
+            is UiAction.RunUi -> { action.block(); dirtyFrame = true }
+            is UiAction.Key -> return applyKeyAction(action)
+        }
+        return true
+    }
+
+    private fun enqueueOrOpenApproval(prompt: UiAction.ApprovalPrompt) {
+        if (model.activeApproval != null) {
+            pendingApprovals.addLast(prompt)
+            return
+        }
+        openApprovalModal(prompt)
+    }
+
+    private fun openApprovalModal(prompt: UiAction.ApprovalPrompt) {
+        streamPacer.flushAll(model::onPacedTraceEvent)
+        val allowRemember = !prompt.request.alwaysAsk && prompt.request.domain.isNotBlank()
+        val denyIndex = if (allowRemember) 2 else 1
+        activeApprovalPaintedAtNanos = 0L
+        model.openApproval(
+            FullScreenModal.Approval(prompt.request, allowRemember, selectedIndex = denyIndex) { decision ->
+                model.clearApproval()
+                activeApprovalPaintedAtNanos = 0L
+                prompt.decision.complete(decision)
+                pendingApprovals.removeFirstOrNull()?.let(::openApprovalModal)
+            },
+        )
+        dirtyFrame = true
+    }
+
+    private fun applyKeyAction(action: UiAction.Key): Boolean {
+        if (model.activeApproval != null) {
+            val paintedAt = activeApprovalPaintedAtNanos
+            val stalePrePaint = paintedAt == 0L || action.atNanos < paintedAt || !model.lastApprovalOptionsVisible
+            if (stalePrePaint && action.event != TuiKeyEvent.Escape && action.event != TuiKeyEvent.CtrlC) {
+                return true // ignore stale keys queued before approval modal was visibly painted on screen
+            }
+        }
+        if (!handleKey(action.event)) return false
+        dirtyFrame = true
+        return true
+    }
+
+    private fun applyTickAction() {
+        frameTickCount++
+        val spinDue = (frameTickCount % 5 == 0) && (model.turnRunning || model.modal is FullScreenModal.Loading)
+        if (spinDue) {
+            model.spinnerTick++
+            dirtyFrame = true
+        }
+    }
+
+    private fun applyTraceAction(event: TuiTraceEvent) {
+        when (event) {
+            is TuiTraceEvent.TextDelta -> {
+                if (!model.isTextDeltaAccepted(event)) return
+                model.recordArrivalDelta(event.text.length)
+                streamPacer.enqueue(event)
+                if (!model.turnRunning) {
+                    if (streamPacer.flushAll(model::onPacedTraceEvent)) dirtyFrame = true
                 }
-                repaint()
             }
-            is UiAction.RunUi -> { action.block(); repaint() }
-            is UiAction.Key -> { if (!handleKey(action.event)) return false; repaint() }
+            is TuiTraceEvent.OutputInvalidated -> {
+                streamPacer.invalidate(event.attemptId, event.itemIds)
+                model.onTraceEvent(event)
+                dirtyFrame = true
+            }
+            is TuiTraceEvent.UsageSnapshot -> {
+                model.onTraceEvent(event)
+                dirtyFrame = true
+            }
+            else -> {
+                streamPacer.flushAll(model::onPacedTraceEvent)
+                model.onTraceEvent(event)
+                dirtyFrame = true
+            }
+        }
+    }
+
+    private fun applyTurnFinishedAction(summary: TuiTurnSummary): Boolean {
+        streamPacer.flushAll(model::onPacedTraceEvent)
+        activeTurnIdRef.set(null); model.finishTurnUi(summary)
+        dirtyFrame = true
+        if (summary.status == TurnStatus.INTERRUPTED) {
+            val dropped = model.clearFollowUps()
+            if (dropped > 0) model.appendNotice("Cleared $dropped queued follow-up(s) after interrupt.", NoticeKind.INFO)
+        } else if (!drainQueuedFollowUps()) {
+            return false
         }
         return true
     }
@@ -203,6 +323,8 @@ internal class FullScreenTuiApp(
             TuiKeyEvent.PageDown -> { model.scrollDown(10); return true }
             TuiKeyEvent.CtrlL -> { repaint(forceFull = true); return true }
             TuiKeyEvent.CtrlO -> { model.toggleDetails(); return true }
+            TuiKeyEvent.CtrlB -> { swarmFlows.handleSwarmCommand(""); return true }
+            TuiKeyEvent.CtrlT -> { model.todoCollapsed = !model.todoCollapsed; return true }
             else -> Unit
         }
         if (model.isSlashPopupOpen && handleSlashPopupKey(ev)) return true
@@ -300,7 +422,14 @@ internal class FullScreenTuiApp(
         val arg = parts.getOrNull(1)?.trim().orEmpty()
         return when {
             cmd == "/steer" -> { extraFlows.handleSteerCommand(arg, activeTurnIdRef.get()); true }
-            cmd == "/agents" || cmd == "/agent" || (cmd == "/swarm" && arg.isEmpty()) -> { model.toggleSwarmPanel(); true }
+            cmd == "/agents" || cmd == "/agent" -> { swarmFlows.handleSwarmCommand(""); true }
+            cmd == "/swarm" -> {
+                when (TuiSwarmCommandParser.parseSwarm(arg)) {
+                    is ParsedSwarmCommand.LaunchTask -> model.enqueueFollowUp(text)
+                    else -> swarmFlows.handleSwarmCommand(arg)
+                }
+                true
+            }
             cmd == "/tasks" || cmd == "/task" -> { extraFlows.handleTasksCommand(arg); true }
             cmd == "/plan" -> { extraFlows.handlePlanCommand(arg); true }
             cmd == "/status" -> { flows.handleStatusCommand(); true }
@@ -308,7 +437,7 @@ internal class FullScreenTuiApp(
             cmd == "/reload-skills" -> { extraFlows.handleReloadSkillsCommand(); true }
             cmd == "/usage" -> { model.appendInfoCard("Token Usage", model.buildUsageCardLines()); true }
             cmd == "/help" -> { model.appendInfoCard("Help", model.buildHelpCardLines()); true }
-            cmd == "/clear" -> { model.clearTranscript(); true }
+            cmd == "/clear" -> { streamPacer.clear(); model.clearTranscript(); true }
             cmd == "/exit" || cmd == "/quit" -> false
             else -> { model.enqueueFollowUp(text); true }
         }
@@ -382,14 +511,18 @@ internal class FullScreenTuiApp(
             if (active.allowSessionRemember) add(ApprovalDecision.APPROVE_SESSION)
             add(ApprovalDecision.DENY)
         }
+        val canApprove = model.lastApprovalOptionsVisible
         when (ev) {
-            TuiKeyEvent.Up, TuiKeyEvent.CtrlP -> model.modal = active.copy(selectedIndex = if (active.selectedIndex <= 0) options.lastIndex else active.selectedIndex - 1)
-            TuiKeyEvent.Down, TuiKeyEvent.CtrlN -> model.modal = active.copy(selectedIndex = (active.selectedIndex + 1) % options.size)
-            TuiKeyEvent.Enter -> active.onDecide(options.getOrElse(active.selectedIndex) { ApprovalDecision.DENY })
+            TuiKeyEvent.Up, TuiKeyEvent.CtrlP -> model.updateApproval(active.copy(selectedIndex = if (active.selectedIndex <= 0) options.lastIndex else active.selectedIndex - 1))
+            TuiKeyEvent.Down, TuiKeyEvent.CtrlN -> model.updateApproval(active.copy(selectedIndex = (active.selectedIndex + 1) % options.size))
+            TuiKeyEvent.Enter -> {
+                val chosen = options.getOrElse(active.selectedIndex) { ApprovalDecision.DENY }
+                if (chosen == ApprovalDecision.DENY || canApprove) active.onDecide(chosen)
+            }
             TuiKeyEvent.Escape, TuiKeyEvent.CtrlC -> active.onDecide(ApprovalDecision.DENY)
             is TuiKeyEvent.CharInput -> when (ev.ch.lowercaseChar()) {
-                'y' -> active.onDecide(ApprovalDecision.APPROVE_ONCE)
-                's' -> active.onDecide(if (active.allowSessionRemember) ApprovalDecision.APPROVE_SESSION else ApprovalDecision.APPROVE_ONCE)
+                'y' -> if (canApprove) active.onDecide(ApprovalDecision.APPROVE_ONCE)
+                's' -> if (canApprove) active.onDecide(if (active.allowSessionRemember) ApprovalDecision.APPROVE_SESSION else ApprovalDecision.APPROVE_ONCE)
                 'n' -> active.onDecide(ApprovalDecision.DENY)
             }
             else -> Unit
@@ -403,7 +536,7 @@ internal class FullScreenTuiApp(
         val arg = parts.getOrNull(1)?.trim().orEmpty()
         return when (cmd) {
             "/exit", "/quit" -> false
-            "/clear" -> { model.clearTranscript(); true }
+            "/clear" -> { streamPacer.clear(); model.clearTranscript(); true }
             "/help" -> { model.appendInfoCard("Help", model.buildHelpCardLines()); true }
             "/connect" -> { flows.openConnectFlow(arg); true }
             "/models", "/model" -> { flows.openModelsFlow(arg); true }
@@ -491,6 +624,12 @@ internal class FullScreenTuiApp(
         if (frame.cursorVisible) sb.append("\u001B[").append(frame.cursorRow).append(';').append(frame.cursorCol).append("H\u001B[?25h")
         terminal.writer().apply { print(sb.append("\u001B[?2026l").toString()); flush() }
         lastRows = frame.rows; lastWidth = w; lastHeight = h
+        val paintedAt = System.nanoTime()
+        lastPaintNanos = paintedAt
+        if (model.activeApproval != null && model.lastApprovalOptionsVisible && activeApprovalPaintedAtNanos == 0L) {
+            activeApprovalPaintedAtNanos = paintedAt
+        }
+        dirtyFrame = false
     }
 
     private fun handleMouseSelection(ev: TuiKeyEvent): Boolean = when (ev) {
@@ -588,4 +727,32 @@ internal class FullScreenTuiApp(
             ?: Path.of(System.getenv("HOME")?.takeIf { it.isNotBlank() } ?: System.getProperty("user.home", "."), ".bothy")
         return bothyHome.resolve("logs").resolve("tui.log")
     }
+
+    companion object {
+        private const val STREAM_FRAME_INTERVAL_NANOS = 18_000_000L
+        internal const val MAX_BATCH_EVENTS = 64
+    }
+}
+
+internal enum class BatchStep { CONTINUE, STOP_BATCH, EXIT }
+
+internal inline fun <T> runBoundedBatch(
+    first: T,
+    maxBatch: Int,
+    tryReceive: () -> T?,
+    handle: (T) -> BatchStep,
+): Boolean {
+    var cur: T? = first
+    var processed = 0
+    while (cur != null) {
+        processed++
+        when (handle(cur)) {
+            BatchStep.EXIT -> return false
+            BatchStep.STOP_BATCH -> return true
+            BatchStep.CONTINUE -> Unit
+        }
+        if (processed >= maxBatch) return true
+        cur = tryReceive()
+    }
+    return true
 }

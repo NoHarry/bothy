@@ -88,9 +88,9 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
         val wsName = workspaceBasename(m.workspaceDir)
         val planTag = if (m.planMode) " ${theme.warn("[PLAN]")}" else ""
         val wsPart = if (wsName.isNotEmpty()) " ${theme.border("·")} ${theme.dim(TuiTheme.truncatePlain(wsName, 24))}" else ""
-        val left = "  ${theme.brand("◆ Bothy")}$planTag$wsPart"
+        val left = "${theme.brand("◆ Bothy")}$planTag$wsPart"
         val detailsTag = if (m.showDetails) " ${theme.border("·")} ${theme.accent("details")}" else ""
-        val maxModelCols = (width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(detailsTag) - 10).coerceAtLeast(14)
+        val maxModelCols = (width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(detailsTag) - 6).coerceAtLeast(14)
         val modelTitle = m.activeModel.ifBlank { m.displayProvider }
         val providerLabel = m.displayProvider.takeIf { it.isNotBlank() && m.activeModel.isNotBlank() }
         val modelPart = TuiTheme.truncatePlain(sanitizeTerminalText(modelTitle), maxModelCols)
@@ -99,73 +99,126 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
             " ${theme.border("·")} ${theme.dim(TuiTheme.truncatePlain(sanitizeTerminalText(providerLabel), remForProvider))}"
         } else ""
         val right = if (m.modelReady) {
-            "${theme.ok("●")} ${theme.subtle(modelPart)}$providerPart$detailsTag  "
+            "${theme.ok("●")} ${theme.subtle(modelPart)}$providerPart$detailsTag"
         } else {
-            "${theme.warn("○")} ${theme.warn("$modelPart · setup required")}  "
+            "${theme.warn("○")} ${theme.warn("$modelPart · setup required")}"
         }
-        return left + " ".repeat((width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(right)).coerceAtLeast(1)) + right
+        return joinLeftRight(left, right, width)
     }
 
     fun buildTelemetryFooterRow(m: FullScreenTuiModel, width: Int): String {
         val sep = " ${theme.border("·")} "
         val planPart = if (m.planMode) "${theme.warn("PLAN")}$sep" else ""
         val effort = "${theme.dim("effort")} ${theme.accent(FullScreenTranscriptRenderer.formatReasoningLabel(m.reasoningEffort))}"
-        val left = "  $planPart$effort$sep${formatSpeedPart(m)}$sep${formatContextPart(m)}"
-        val approvalStyled = if (m.approvalMode.wireLabel() == "approve_all") theme.warn("approval:${m.approvalMode.wireLabel()}  ") else theme.dim("approval:${m.approvalMode.wireLabel()}  ")
+        val left = "$planPart$effort$sep${formatSpeedPart(m)}$sep${formatContextPart(m)}"
+        val approvalText = "approval:${m.approvalMode.wireLabel()}"
+        val approvalStyled = if (m.approvalMode.wireLabel() == "approve_all") theme.warn(approvalText) else theme.dim(approvalText)
         val right = if (TuiTheme.visibleWidth(left) + TuiTheme.visibleWidth(approvalStyled) + 2 <= width) approvalStyled else ""
-        return if (right.isEmpty()) left else left + " ".repeat((width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(right)).coerceAtLeast(1)) + right
+        return if (right.isEmpty()) left else joinLeftRight(left, right, width)
     }
 
     fun buildSessionFooterRow(m: FullScreenTuiModel, width: Int): String {
-        val dir = TuiTheme.shortenPath(sanitizeTerminalText(m.workspaceDir), (width / 4).coerceIn(10, 26))
+        val dir = TuiTheme.shortenPath(sanitizeTerminalText(m.workspaceDir), (width / 3).coerceIn(10, 30))
         val toast = m.transientToast?.takeIf { it.isNotBlank() }
         val right = if (toast != null) {
-            theme.ok("$toast  ")
+            theme.ok(toast)
         } else {
             val detailHint = if (m.showDetails) "ctrl+o compact" else "ctrl+o details"
             val hint = when {
-                m.swarmPanelOpen -> "Swarm · /swarm close · esc back  "
-                m.turnRunning -> "$detailHint · esc interrupt  "
-                m.scrollOffset > 0 -> "PgUp/PgDn/wheel · End bottom  "
-                width >= 96 -> "$detailHint · / commands · wheel  "
-                else -> "/ commands · wheel  "
+                m.swarmPanelOpen -> "Swarm · /swarm close · esc back"
+                m.turnRunning -> "$detailHint · esc interrupt"
+                m.scrollOffset > 0 -> "PgUp/PgDn · End bottom"
+                width >= 92 -> "$detailHint · /effort · / commands"
+                else -> "/effort · / commands"
             }
             theme.dim(hint)
         }
-        val avail = (width - TuiTheme.displayWidth(dir) - TuiTheme.visibleWidth(right) - 10).coerceAtLeast(8)
+        val avail = (width - TuiTheme.displayWidth(dir) - TuiTheme.visibleWidth(right) - 6).coerceAtLeast(8)
         val summary = TuiTheme.truncatePlain(sanitizeTerminalText(m.sessionTitle?.takeIf { it.isNotBlank() } ?: "new chat"), avail)
         val styled = if (m.sessionTitle.isNullOrBlank()) theme.dim(summary) else theme.subtle(summary)
-        val left = "  ${theme.dim(dir)}  ${theme.border("·")}  $styled"
-        return left + " ".repeat((width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(right)).coerceAtLeast(1)) + right
+        val left = "${theme.dim(dir)} ${theme.border("·")} $styled"
+        return joinLeftRight(left, right, width)
     }
 
     fun buildActivityRow(m: FullScreenTuiModel, width: Int): String {
         val left = when {
-            m.turnRunning -> {
-                val frame = FullScreenModalRenderer.SPINNER_FRAMES[m.spinnerTick % FullScreenModalRenderer.SPINNER_FRAMES.size]
-                val elapsed = ((System.currentTimeMillis() - m.turnStartedAtMillis).coerceAtLeast(0L)) / 1000.0
-                val thinkExtra = m.activeThinkingLines().takeIf { it > 0 && m.spinnerLabel.startsWith("Thinking") }?.let { " · $it lines" }.orEmpty()
-                val queued = if (m.queuedFollowUps.isNotEmpty()) {
-                    val next = m.queuedFollowUps.first().replace('\r', ' ').replace('\n', ' ')
-                    val count = m.queuedFollowUps.size
-                    "  ${theme.border("·")}  ${theme.info("queued ($count): ${TuiTheme.truncatePlain(sanitizeTerminalText(next), 22)}")}"
-                } else ""
-                "  ${theme.accent(frame.toString())} ${theme.subtle(m.spinnerLabel)}  ${theme.dim(String.format(Locale.US, "%.1fs%s", elapsed, thinkExtra))}$queued"
-            }
-            m.scrollOffset > 0 -> "  ${theme.warn("↑ Scrolled")} ${theme.dim("· ${m.scrollOffset} newer lines below · End to jump to bottom")}"
+            m.turnRunning -> buildRunningActivityLeft(m)
+            m.scrollOffset > 0 -> "${theme.warn("↑ Scrolled")} ${theme.dim("· ${m.scrollOffset} newer lines below · End to jump to bottom")}"
             else -> ""
         }
         val right = when {
-            m.turnRunning && m.scrollOffset > 0 -> theme.warn("↓ ${m.scrollOffset} newer lines · End  ")
-            m.turnRunning -> theme.dim("esc interrupt · ctrl+o details  ")
-            m.scrollOffset > 0 -> theme.dim("PgUp/PgDn/wheel · End bottom  ")
+            m.turnRunning && m.scrollOffset > 0 -> theme.warn("↓ ${m.scrollOffset} newer lines · End")
+            m.turnRunning -> theme.dim("esc interrupt · ctrl+o details")
+            m.scrollOffset > 0 -> theme.dim("PgUp/PgDn · End bottom")
             else -> ""
         }
         if (left.isEmpty() && right.isEmpty()) return ""
-        val gap = (width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(right)).coerceAtLeast(1)
-        return if (right.isNotEmpty() && TuiTheme.visibleWidth(left) + TuiTheme.visibleWidth(right) + 1 <= width) {
-            left + " ".repeat(gap) + right
+        return if (right.isNotEmpty() && TuiTheme.visibleWidth(left) + TuiTheme.visibleWidth(right) + 2 <= width) {
+            joinLeftRight(left, right, width)
         } else left.ifEmpty { right }
+    }
+
+    private fun buildRunningActivityLeft(m: FullScreenTuiModel): String {
+        val frame = FullScreenModalRenderer.SPINNER_FRAMES[m.spinnerTick % FullScreenModalRenderer.SPINNER_FRAMES.size]
+        val elapsedMs = (System.currentTimeMillis() - m.turnStartedAtMillis).coerceAtLeast(0L)
+        val elapsedStr = formatElapsedShort(elapsedMs)
+        val label = resolveRunningActivityLabel(m)
+        val thinkExtra = m.activeThinkingLines().takeIf { it > 0 && label.startsWith("Thinking") }?.let { " · $it lines" }.orEmpty()
+        val silentExtra = buildSilentStreamHint(m)
+        val queued = if (m.queuedFollowUps.isNotEmpty()) {
+            val next = m.queuedFollowUps.first().replace('\r', ' ').replace('\n', ' ')
+            " ${theme.border("·")} ${theme.info("queued (${m.queuedFollowUps.size}): ${TuiTheme.truncatePlain(sanitizeTerminalText(next), 22)}")}"
+        } else ""
+        return "${theme.accent(frame.toString())} ${theme.subtle(label)} ${theme.dim("$elapsedStr$thinkExtra")}$silentExtra$queued"
+    }
+
+    private fun resolveRunningActivityLabel(m: FullScreenTuiModel): String {
+        if (m.hasRunningTool("swarm_wait")) {
+            val snap = m.swarmState.snapshot()
+            if (snap.members.isNotEmpty()) {
+                val parts = buildList {
+                    add("Swarm ${snap.runningCount} running")
+                    if (snap.parkedCount > 0) add("${snap.parkedCount} parked")
+                    if (snap.blockedCount > 0) add("${snap.blockedCount} blocked")
+                    add("#${snap.headSeq}")
+                    if (snap.lastEventAtMillis > 0L) {
+                        val agoSec = ((System.currentTimeMillis() - snap.lastEventAtMillis).coerceAtLeast(0L)) / 1000L
+                        add("updated ${agoSec}s ago")
+                    }
+                }
+                val stalled = if (snap.stalled) " [stalled]" else ""
+                return parts.joinToString(" · ") + stalled
+            }
+        }
+        return m.spinnerLabel
+    }
+
+    private fun buildSilentStreamHint(m: FullScreenTuiModel): String {
+        if (m.speedMeter.isToolPaused()) return ""
+        val idleSec = m.speedMeter.idleMillis() / 1000L
+        val base = when {
+            idleSec >= 45L -> " ${theme.border("·")} ${theme.err("no model data ${idleSec}s")}"
+            idleSec >= 15L -> " ${theme.border("·")} ${theme.warn("silent ${idleSec}s")}"
+            else -> return ""
+        }
+        val boardTs = m.swarmState.snapshot().lastEventAtMillis
+        val boardNote = if (boardTs > 0L) {
+            val ago = ((System.currentTimeMillis() - boardTs).coerceAtLeast(0L)) / 1000L
+            if (ago < idleSec) " ${theme.border("·")} ${theme.dim("board ${ago}s ago")}" else ""
+        } else ""
+        return base + boardNote
+    }
+
+    private fun formatElapsedShort(elapsedMs: Long): String {
+        val secs = elapsedMs / 1000.0
+        if (secs < 60.0) return String.format(Locale.US, "%.1fs", secs)
+        val whole = elapsedMs / 1000L
+        return String.format(Locale.US, "%dm %02ds", whole / 60L, whole % 60L)
+    }
+
+    private fun joinLeftRight(left: String, right: String, width: Int): String {
+        val gap = (width - TuiTheme.visibleWidth(left) - TuiTheme.visibleWidth(right)).coerceAtLeast(1)
+        return left + " ".repeat(gap) + right
     }
 
     fun buildMultilineComposerBox(m: FullScreenTuiModel, inner: Int, maxVisibleLines: Int): ComposerBoxRender {
@@ -253,13 +306,23 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
     }
 
     private fun formatSpeedPart(m: FullScreenTuiModel): String = when {
-        m.turnRunning -> {
-            val (rate, isEst) = m.speedMeter.liveRate()
-            if (rate != null && rate > 0.0) {
-                val prefix = if (isEst) "~" else ""
-                theme.accent(String.format(Locale.US, "%s%.1f tok/s", prefix, rate))
-            } else {
-                theme.dim("measuring…")
+        m.turnRunning -> when {
+            m.hasRunningTool("swarm_wait") -> theme.accent("swarm active")
+            else -> {
+                val (rate, isEst) = m.speedMeter.liveRate()
+                if (rate != null && rate > 0.0) {
+                    val prefix = if (isEst) "~" else ""
+                    theme.accent(String.format(Locale.US, "%s%.1f tok/s", prefix, rate))
+                } else if (!m.speedMeter.isToolPaused()) {
+                    val idleSec = m.speedMeter.idleMillis() / 1000L
+                    when {
+                        idleSec >= 30L -> theme.warn("waiting ${idleSec}s")
+                        idleSec >= 5L -> theme.dim("waiting ${idleSec}s")
+                        else -> theme.dim("connecting…")
+                    }
+                } else {
+                    theme.dim("running tool")
+                }
             }
         }
         (m.lastOutputTokensPerSec ?: 0.0) > 0.0 -> theme.subtle(String.format(Locale.US, "%.1f tok/s", m.lastOutputTokensPerSec!!))
@@ -273,7 +336,7 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
         val pct = ((remaining * 100.0) / limit.toDouble()).toInt().coerceIn(0, 100)
         val remText = "left ${formatTokenCountLong(remaining)} ($pct%)"
         val styled = when { pct <= 15 -> theme.err(remText); pct <= 35 -> theme.warn(remText); else -> theme.dim(remText) }
-        return "${theme.dim("ctx")} ${theme.subtle("${formatTokenCountLong(used)}/${formatTokenCountLong(limit)}")} $styled"
+        return "${theme.dim("ctx")} ${theme.subtle("${formatTokenCountLong(used)}/${formatTokenCountLong(limit)}")} ${theme.border("·")} $styled"
     }
 
     private fun formatTokenCountLong(count: Long): String = when {

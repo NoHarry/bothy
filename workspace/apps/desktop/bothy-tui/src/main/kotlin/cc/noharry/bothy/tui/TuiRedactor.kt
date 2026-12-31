@@ -7,25 +7,34 @@ class TuiRedactor(secrets: Set<String> = emptySet()) {
     private class Matcher(secrets: Set<String>) {
         val literals = secrets.filter(String::isNotBlank).sortedByDescending { it.length }
         val byFirst = literals.groupBy { it.first() }
-        val lookahead = (literals.firstOrNull()?.length ?: 1) - 1
 
         fun consume(raw: String, finish: Boolean): Pair<String, String> {
-            if (literals.isEmpty()) return raw to ""
-            val limit = if (finish) raw.length else raw.length - lookahead
-            val out = StringBuilder()
+            if (raw.isEmpty()) return "" to ""
+            if (literals.isEmpty()) {
+                return if (!finish && raw.last().isHighSurrogate()) raw.dropLast(1) to raw.takeLast(1) else raw to ""
+            }
+            val out = StringBuilder(raw.length)
             var i = 0
-            while (i < limit) {
-                val secret = byFirst[raw[i]]?.firstOrNull { raw.startsWith(it, i) }
-                when {
-                    secret != null -> {
+            while (i < raw.length) {
+                val candidates = byFirst[raw[i]]
+                if (candidates != null) {
+                    if (!finish && hasPotentialPrefixMatch(raw, i, candidates)) break
+                    val matched = candidates.firstOrNull { raw.startsWith(it, i) }
+                    if (matched != null) {
                         out.append("[redacted]")
-                        i += secret.length
+                        i += matched.length
+                        continue
                     }
-                    !finish && raw[i].isHighSurrogate() && i + 1 == limit -> break
-                    else -> out.append(raw[i++])
                 }
+                if (!finish && raw[i].isHighSurrogate() && i + 1 == raw.length) break
+                out.append(raw[i++])
             }
             return out.toString() to raw.substring(i)
+        }
+
+        private fun hasPotentialPrefixMatch(raw: String, offset: Int, candidates: List<String>): Boolean {
+            val rem = raw.length - offset
+            return candidates.any { lit -> lit.length > rem && lit.regionMatches(0, raw, offset, rem) }
         }
     }
 
@@ -51,6 +60,7 @@ class TuiRedactor(secrets: Set<String> = emptySet()) {
     fun cleanEvent(event: TuiTraceEvent): TuiTraceEvent = when (event) {
         is TuiTraceEvent.Delta -> event.withText(clean(event.text))
         is TuiTraceEvent.AssistantMessage -> event.copy(text = clean(event.text))
+        is TuiTraceEvent.ReasoningCompleted -> event.copy(finalText = event.finalText?.let(::clean))
         is TuiTraceEvent.ToolStarted -> event.copy(tool = clean(event.tool), arguments = clean(event.arguments))
         is TuiTraceEvent.ToolCompleted -> event.copy(
             tool = clean(event.tool),
@@ -58,6 +68,7 @@ class TuiRedactor(secrets: Set<String> = emptySet()) {
             output = event.output?.let(::clean),
         )
         is TuiTraceEvent.FileChanged -> event.copy(path = clean(event.path))
+        is TuiTraceEvent.SubagentEvent -> event.copy(label = event.label?.let(::clean))
         is TuiTraceEvent.Notice -> event.copy(noticeKind = clean(event.noticeKind), message = clean(event.message))
         is TuiTraceEvent.QuestionAsked -> event.copy(text = clean(event.text), choices = event.choices.map(::clean))
         is TuiTraceEvent.OutputInvalidated -> event.copy(reason = clean(event.reason))
@@ -72,20 +83,23 @@ class TuiRedactor(secrets: Set<String> = emptySet()) {
 
         override fun onEvent(event: TuiTraceEvent) {
             val current = matcher
-            if (current.literals.isEmpty()) return emit(event)
             when (event) {
                 is TuiTraceEvent.Delta -> handleDelta(current, event)
                 is TuiTraceEvent.OutputInvalidated -> {
                     tails.keys.removeAll { it.attemptId == event.attemptId || it.itemId in event.itemIds }
-                    emit(cleanEvent(event))
+                    emit(if (current.literals.isEmpty()) event else cleanEvent(event))
                 }
-                is TuiTraceEvent.AssistantMessage -> { finish(event.itemId); emit(cleanEvent(event)) }
-                is TuiTraceEvent.ReasoningCompleted -> { finish(event.itemId); emit(cleanEvent(event)) }
-                is TuiTraceEvent.ToolCompleted -> { finish(event.itemId); emit(cleanEvent(event)) }
-                is TuiTraceEvent.TurnStarted -> { tails.clear(); emit(cleanEvent(event)) }
-                is TuiTraceEvent.TurnFailed, is TuiTraceEvent.TurnFinished -> { finish(); emit(cleanEvent(event)) }
-                else -> emit(cleanEvent(event))
+                is TuiTraceEvent.AssistantMessage -> { finish(event.itemId); emit(if (current.literals.isEmpty()) event else cleanEvent(event)) }
+                is TuiTraceEvent.ReasoningCompleted -> { finish(event.itemId); emit(if (current.literals.isEmpty()) event else cleanEvent(event)) }
+                is TuiTraceEvent.ToolCompleted -> { finish(event.itemId); emit(if (current.literals.isEmpty()) event else cleanEvent(event)) }
+                is TuiTraceEvent.TurnStarted -> { tails.clear(); emit(if (current.literals.isEmpty()) event else cleanEvent(event)) }
+                is TuiTraceEvent.TurnFailed, is TuiTraceEvent.TurnFinished -> { finish(); emit(if (current.literals.isEmpty()) event else cleanEvent(event)) }
+                else -> emit(if (current.literals.isEmpty()) event else cleanEvent(event))
             }
+        }
+
+        fun clear() {
+            tails.clear()
         }
 
         fun finish(itemId: String? = null) {

@@ -25,8 +25,10 @@ internal class FullScreenSwarmPanel(
         return buildList {
             add(renderTitleRow(snapshot, subagents, w))
             add(theme.border("─".repeat(w)))
-            addAll(renderSubagentsSection(subagents, w))
-            add("")
+            if (subagents.isNotEmpty() || snapshot.members.isEmpty()) {
+                addAll(renderSubagentsSection(subagents, w))
+                add("")
+            }
             addAll(renderRosterSection(snapshot, w))
             add("")
             addAll(renderTasksSection(snapshot.tasks, w))
@@ -120,9 +122,9 @@ internal class FullScreenSwarmPanel(
 
     private fun formatMemberRow(member: SwarmMemberDto, branch: String?, width: Int): String {
         val stateBadge = styleMemberState(member.state)
-        val name = theme.accentBold("@${sanitizeTerminalText(member.name)}")
-        val preset = theme.dim("[${sanitizeTerminalText(member.preset.uppercase())}]")
-        val branchPart = branch?.takeIf { it.isNotBlank() }?.let { " ${theme.subtle("⎇ ${sanitizeTerminalText(it)}")}" }.orEmpty()
+        val name = theme.accentBold("@${sanitizeTerminalText(redactor.clean(member.name))}")
+        val preset = theme.dim("[${sanitizeTerminalText(redactor.clean(member.preset.uppercase()))}]")
+        val branchPart = branch?.takeIf { it.isNotBlank() }?.let { " ${theme.subtle("⎇ ${sanitizeTerminalText(redactor.clean(it))}")}" }.orEmpty()
         val errPart = member.lastError?.takeIf { it.isNotBlank() }?.let {
             " ${theme.err(TuiTheme.truncatePlain(sanitizeTerminalText(redactor.clean(it)), 36))}"
         }.orEmpty()
@@ -132,15 +134,15 @@ internal class FullScreenSwarmPanel(
 
     private fun formatTaskRow(task: BoardTaskDto, width: Int): String {
         val statusTag = styleTaskStatus(task.status)
-        val owner = task.ownerMemberId?.takeIf { it.isNotBlank() }?.let { " ${theme.accent("@${sanitizeTerminalText(it)}")}" }.orEmpty()
+        val owner = task.ownerMemberId?.takeIf { it.isNotBlank() }?.let { " ${theme.accent("@${sanitizeTerminalText(redactor.clean(it))}")}" }.orEmpty()
         val title = sanitizeTerminalText(redactor.clean(task.title))
         val summary = task.summary?.takeIf { it.isNotBlank() }?.let { " — ${theme.dim(sanitizeTerminalText(redactor.clean(it)))}" }.orEmpty()
-        val line = "  $statusTag ${theme.bold(sanitizeTerminalText(task.taskId))}$owner $title$summary"
+        val line = "  $statusTag ${theme.bold(sanitizeTerminalText(redactor.clean(task.taskId)))}$owner $title$summary"
         return if (TuiTheme.visibleWidth(line) <= width) line else TuiTheme.truncatePlain(TuiTheme.stripAnsi(line), width)
     }
 
     private fun formatMessageRows(msg: BoardMessageDto, width: Int): List<String> {
-        val from = sanitizeTerminalText(msg.fromName.ifBlank { msg.fromMemberId })
+        val from = sanitizeTerminalText(redactor.clean(msg.fromName.ifBlank { msg.fromMemberId }))
         val targetTag = formatMessageTargets(msg)
         val header = "  ${theme.dim("#${msg.seq}")} ${theme.accent("@$from")}$targetTag:"
         val cleanBody = sanitizeTerminalText(redactor.clean(msg.body)).replace('\n', ' ').trim()
@@ -171,10 +173,10 @@ internal class FullScreenSwarmPanel(
     }
 
     private fun formatMessageTargets(msg: BoardMessageDto): String = when {
-        !msg.directedTo.isNullOrBlank() -> " ${theme.warn("-> [direct @${sanitizeTerminalText(msg.directedTo!!)}]")}"
+        !msg.directedTo.isNullOrBlank() -> " ${theme.warn("-> [direct @${sanitizeTerminalText(redactor.clean(msg.directedTo!!))}]")}"
         msg.broadcastAll -> " ${theme.subtle("-> @all")}"
         msg.mentions.isNotEmpty() -> {
-            val formatted = msg.mentions.joinToString(", ") { "@${sanitizeTerminalText(it)}" }
+            val formatted = msg.mentions.joinToString(", ") { "@${sanitizeTerminalText(redactor.clean(it))}" }
             " ${theme.subtle("-> $formatted")}"
         }
         else -> ""
@@ -200,9 +202,9 @@ internal class FullScreenSwarmPanel(
         if (worktrees.isEmpty()) return listOf(theme.dim("No managed git worktrees active."))
         return worktrees.map { wt ->
             val dirtyTag = if (wt.dirty) theme.warn("[DIRTY:${wt.changedFiles.size}]") else theme.ok("[CLEAN]")
-            val branch = wt.branch?.takeIf { it.isNotBlank() } ?: "detached@${wt.baseSha.take(7)}"
+            val branch = redactor.clean(wt.branch?.takeIf { it.isNotBlank() } ?: "detached@${wt.baseSha.take(7)}")
             val stateTag = theme.dim("[${sanitizeTerminalText(wt.state)}]")
-            "${theme.accent(sanitizeTerminalText(wt.workspaceId))} $dirtyTag $stateTag ${theme.subtle("⎇ ${sanitizeTerminalText(branch)}")} ${theme.dim("(${sanitizeTerminalText(wt.memberId)} · ${sanitizeTerminalText(wt.role)})")}"
+            "${theme.accent(sanitizeTerminalText(redactor.clean(wt.workspaceId)))} $dirtyTag $stateTag ${theme.subtle("⎇ ${sanitizeTerminalText(branch)}")} ${theme.dim("(${sanitizeTerminalText(redactor.clean(wt.memberId))} · ${sanitizeTerminalText(redactor.clean(wt.role))})")}"
         }
     }
 

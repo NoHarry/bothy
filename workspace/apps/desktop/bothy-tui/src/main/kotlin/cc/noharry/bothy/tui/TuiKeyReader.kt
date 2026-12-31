@@ -26,10 +26,12 @@ internal sealed interface TuiKeyEvent {
     data object CtrlU : TuiKeyEvent
     data object CtrlW : TuiKeyEvent
     data object CtrlA : TuiKeyEvent
+    data object CtrlB : TuiKeyEvent
     data object CtrlE : TuiKeyEvent
     data object CtrlN : TuiKeyEvent
     data object CtrlO : TuiKeyEvent
     data object CtrlP : TuiKeyEvent
+    data object CtrlT : TuiKeyEvent
     data class MouseWheelUp(val lines: Int = 3) : TuiKeyEvent
     data class MouseWheelDown(val lines: Int = 3) : TuiKeyEvent
     data class MouseLeftPress(val col: Int, val row: Int) : TuiKeyEvent
@@ -59,11 +61,13 @@ internal object TuiKeyReader {
             3 -> TuiKeyEvent.CtrlC
             4 -> TuiKeyEvent.CtrlD
             1 -> TuiKeyEvent.CtrlA
+            2 -> TuiKeyEvent.CtrlB
             5 -> TuiKeyEvent.CtrlE
             12 -> TuiKeyEvent.CtrlL
             14 -> TuiKeyEvent.CtrlN
             15 -> TuiKeyEvent.CtrlO
             16 -> TuiKeyEvent.CtrlP
+            20 -> TuiKeyEvent.CtrlT
             21 -> TuiKeyEvent.CtrlU
             23 -> TuiKeyEvent.CtrlW
             27 -> readEscapeSequence(reader)

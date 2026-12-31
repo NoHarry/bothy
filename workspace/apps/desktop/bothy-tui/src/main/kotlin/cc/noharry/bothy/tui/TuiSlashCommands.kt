@@ -7,7 +7,7 @@ internal object TuiSlashCommands {
     val FULL_SCREEN: List<Pair<String, String>> = listOf(
         "/connect" to "Connect provider, endpoint, API key & fetch models",
         "/models" to "Switch model or fetch live models from endpoint",
-        "/reasoning" to "Adjust thinking / reasoning effort (off..max)",
+        "/effort" to "Adjust thinking effort (off..max)",
         "/endpoint" to "Switch wire protocol endpoint",
         "/config" to "View, edit, or reload config.json",
         "/status" to "Show model, effort, context & session info",
@@ -36,7 +36,7 @@ internal object TuiSlashCommands {
     val INTERACTIVE: List<Pair<String, String>> = listOf(
         "/connect" to "Connect provider, endpoint, API key & model",
         "/models" to "Switch active model",
-        "/reasoning" to "Adjust thinking / reasoning effort",
+        "/effort" to "Adjust thinking effort (off..max)",
         "/endpoint" to "Switch wire protocol endpoint",
         "/config" to "View, edit, or reload config.json",
         "/status" to "Show model readiness & session info",
@@ -58,7 +58,7 @@ internal object TuiSlashCommands {
     )
 
     private val RESERVED_ALIASES: Set<String> = setOf(
-        "/quit", "/model", "/effort", "/thinking", "/api", "/protocol", "/agent", "/agents", "/task",
+        "/quit", "/model", "/reasoning", "/thinking", "/api", "/protocol", "/agent", "/agents", "/task",
     )
 
     private val INSERT_DRAFT_COMMANDS: Set<String> = setOf(

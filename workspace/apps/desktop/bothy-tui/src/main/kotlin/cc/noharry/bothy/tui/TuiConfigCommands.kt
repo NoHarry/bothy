@@ -51,15 +51,15 @@ internal class TuiConfigCommands(
     suspend fun handleReasoning(rawArg: String) {
         val chosen = rawArg.trim().ifEmpty {
             val items = REASONING_OPTIONS.map { (id, desc) -> TuiSelectItem(id, id, desc) }
-            console.selectOption("Select Reasoning Effort", items, placeholder = "Effort [number or value, Enter to cancel]: ") ?: return
+            console.selectOption("Select Effort", items, placeholder = "Effort [number or value, Enter to cancel]: ") ?: return
         }
         try {
             val updated = session.setConfigOption("reasoningEffort", chosen)
             session.refreshWorkspaceStatus()
             onConfigUpdated(updated)
-            console.printlnStyled("${theme.ok("✓")} Reasoning effort: ${theme.accentBold(sanitizeTerminalText(updated.reasoningEffort ?: "auto"))}")
+            console.printlnStyled("${theme.ok("✓")} Effort: ${theme.accentBold(sanitizeTerminalText(updated.reasoningEffort ?: "auto"))}")
         } catch (e: Exception) {
-            console.printlnStyled(theme.err("✗ Failed to set reasoning effort: ${sanitizeTerminalText(e.message ?: e::class.simpleName.orEmpty())}"))
+            console.printlnStyled(theme.err("✗ Failed to set effort: ${sanitizeTerminalText(e.message ?: e::class.simpleName.orEmpty())}"))
         }
     }
 
@@ -251,12 +251,14 @@ internal class TuiConfigCommands(
             "mock" to "Local deterministic mock model",
         )
         val REASONING_OPTIONS = listOf(
-            "default" to "Model default",
-            "none" to "Disable thinking",
-            "low" to "Light reasoning",
-            "medium" to "Balanced reasoning",
-            "high" to "Deep reasoning",
-            "max" to "Maximum reasoning budget",
+            "default" to "Model default (auto)",
+            "none" to "Disable thinking (off)",
+            "minimal" to "Minimal effort",
+            "low" to "Light effort",
+            "medium" to "Balanced effort",
+            "high" to "Deep effort",
+            "xhigh" to "Extra-high effort",
+            "max" to "Maximum effort budget",
         )
 
         private val GENERIC_VENDOR_IDS = setOf(

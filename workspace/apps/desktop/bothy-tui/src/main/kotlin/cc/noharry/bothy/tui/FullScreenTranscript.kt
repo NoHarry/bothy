@@ -8,6 +8,7 @@ import cc.noharry.bothy.desktop.protocol.CheckpointSummaryDto
 import cc.noharry.bothy.desktop.protocol.DesktopProcessItemDto
 import cc.noharry.bothy.desktop.protocol.DesktopSkillItemDto
 import cc.noharry.bothy.desktop.protocol.WorkspaceStatusResult
+import java.util.IdentityHashMap
 import java.util.Locale
 
 internal enum class NoticeKind { OK, WARN, ERROR, INFO }
@@ -23,6 +24,7 @@ internal sealed interface TranscriptEntry {
         var reasoningCompleted: Boolean = false,
         var reasoningStartedAtMs: Long = 0L,
         var reasoningDurationMs: Long = 0L,
+        var revision: Long = 0L,
     ) : TranscriptEntry
     data class ToolBlock(
         val itemId: String,
@@ -34,6 +36,7 @@ internal sealed interface TranscriptEntry {
         var diff: String? = null,
         val startedAtMs: Long = System.currentTimeMillis(),
         var durationMs: Long? = null,
+        var revision: Long = 0L,
     ) : TranscriptEntry
     data class SubagentBlock(
         val childSessionId: String,
@@ -41,6 +44,7 @@ internal sealed interface TranscriptEntry {
         var status: String = "RUNNING",
         val startedAtMs: Long = System.currentTimeMillis(),
         var finishedAtMs: Long? = null,
+        var revision: Long = 0L,
     ) : TranscriptEntry
     data class FileChange(val path: String, val added: Int, val removed: Int) : TranscriptEntry
     data class TurnFooter(val summary: TuiTurnSummary, val generationTokPerSec: Double? = null) : TranscriptEntry
@@ -53,29 +57,139 @@ internal class FullScreenTranscriptRenderer(
     private val theme: TuiTheme,
     private val redactor: TuiRedactor,
 ) {
+    private class CachedLines(val sig: Long, val lines: List<String>)
+
     private val markdown = TuiMarkdown(theme)
+    private var cacheWidth: Int = -1
+    private var cacheDetails: Boolean = false
+    private val entryLineCache = IdentityHashMap<TranscriptEntry, CachedLines>()
+    private val streamBodyCache = IdentityHashMap<TranscriptEntry.AssistantBlock, StreamBodyCache>()
+
+    private class StreamBodyCache(
+        var committedChars: Int = 0,
+        var inCodeFence: Boolean = false,
+        val committedLines: MutableList<String> = mutableListOf(),
+    )
+
+    fun clearCache() {
+        entryLineCache.clear()
+        streamBodyCache.clear()
+    }
+
+    internal fun cacheSizeForTests(): Int = entryLineCache.size + streamBodyCache.size
 
     fun renderEntries(entries: List<TranscriptEntry>, contentWidth: Int, showDetails: Boolean = false): List<String> {
+        if (cacheWidth != contentWidth || cacheDetails != showDetails) {
+            clearCache(); cacheWidth = contentWidth; cacheDetails = showDetails
+        }
         val lines = mutableListOf<String>()
+        val activeSet = IdentityHashMap<TranscriptEntry, Boolean>(entries.size + 2)
         var idx = 0
+        var prevWasFolded = false
         while (idx < entries.size) {
-            when (val entry = entries[idx]) {
-                is TranscriptEntry.UserMessage -> renderUser(lines, entry, contentWidth)
-                is TranscriptEntry.AssistantBlock -> renderAssistant(lines, entry, contentWidth, showDetails)
-                is TranscriptEntry.ToolBlock -> {
-                    val hasPrevTool = idx > 0 && entries[idx - 1] is TranscriptEntry.ToolBlock
-                    val hasNextTool = idx + 1 < entries.size && entries[idx + 1] is TranscriptEntry.ToolBlock
-                    renderTool(lines, entry, contentWidth, showDetails, grouped = hasPrevTool || hasNextTool, isLastInGroup = !hasNextTool)
-                }
-                is TranscriptEntry.SubagentBlock -> renderSubagent(lines, entry, contentWidth)
-                is TranscriptEntry.FileChange -> lines += "${theme.accent("✎")} ${theme.bold(sanitizeTerminalText(entry.path))} ${theme.ok("+${entry.added}")}${theme.dim("/")}${theme.err("-${entry.removed}")}"
-                is TranscriptEntry.TurnFooter -> renderFooter(lines, entry.summary, entry.generationTokPerSec)
-                is TranscriptEntry.InfoCard -> renderCard(lines, entry, contentWidth)
-                is TranscriptEntry.Notice -> renderNotice(lines, entry, contentWidth)
+            val foldEnd = if (!showDetails) findFoldableToolRunEnd(entries, idx) else idx
+            if (foldEnd > idx) {
+                val run = entries.subList(idx, foldEnd).filterIsInstance<TranscriptEntry.ToolBlock>()
+                run.forEach { activeSet[it] = true }
+                lines += renderFoldedToolRun(run, contentWidth)
+                idx = foldEnd
+                prevWasFolded = true
+                continue
             }
+            val entry = entries[idx]
+            activeSet[entry] = true
+            val sig = entryCacheSignature(entry, idx, entries, prevWasFolded)
+            val cacheable = isCacheableEntry(entry)
+            val cached = if (cacheable) entryLineCache[entry]?.takeIf { it.sig == sig } else null
+            val rendered = cached?.lines ?: renderSingleEntry(entry, idx, entries, contentWidth, showDetails, prevWasFolded).also {
+                if (cacheable) entryLineCache[entry] = CachedLines(sig, it)
+            }
+            if (entry is TranscriptEntry.UserMessage && lines.isNotEmpty()) lines += ""
+            if (entry is TranscriptEntry.TurnFooter && lines.isNotEmpty() && lines.last().isNotEmpty()) lines += ""
+            lines.addAll(rendered)
+            prevWasFolded = false
             idx++
         }
+        pruneStaleCaches(activeSet)
         return lines
+    }
+
+    private fun isFoldableTool(entry: TranscriptEntry): Boolean =
+        entry is TranscriptEntry.ToolBlock && entry.status == "COMPLETED" && entry.diff.isNullOrBlank()
+
+    private fun findFoldableToolRunEnd(entries: List<TranscriptEntry>, start: Int): Int {
+        if (!isFoldableTool(entries[start])) return start
+        var end = start
+        while (end < entries.size && isFoldableTool(entries[end])) end++
+        return if (end - start >= 3) end else start
+    }
+
+    private fun renderFoldedToolRun(run: List<TranscriptEntry.ToolBlock>, contentWidth: Int): String {
+        val counts = LinkedHashMap<String, Int>()
+        run.forEach { tb ->
+            val verb = formatSemanticToolVerb(tb.tool)
+            counts[verb] = (counts[verb] ?: 0) + 1
+        }
+        val breakdown = counts.entries.joinToString(", ") { (verb, n) -> "$n $verb" }
+        val totalMs = run.sumOf { it.durationMs ?: 0L }
+        val dur = if (totalMs >= 200L) String.format(Locale.US, " · %.1fs", totalMs / 1000.0) else ""
+        val summary = TuiTheme.truncatePlain("▸ Ran ${run.size} actions ($breakdown$dur)", (contentWidth - 10).coerceAtLeast(18))
+        return "${theme.dim(summary)} ${theme.border("·")} ${theme.dim("ctrl+o")}"
+    }
+
+    private fun pruneStaleCaches(activeSet: IdentityHashMap<TranscriptEntry, Boolean>) {
+        if (entryLineCache.size > activeSet.size) entryLineCache.keys.removeAll { it !in activeSet }
+        if (streamBodyCache.isNotEmpty()) streamBodyCache.keys.removeAll { it !in activeSet }
+    }
+
+    private fun isCacheableEntry(entry: TranscriptEntry): Boolean = when (entry) {
+        is TranscriptEntry.UserMessage, is TranscriptEntry.FileChange, is TranscriptEntry.TurnFooter,
+        is TranscriptEntry.InfoCard, is TranscriptEntry.Notice -> true
+        is TranscriptEntry.AssistantBlock -> entry.completed
+        is TranscriptEntry.ToolBlock -> entry.status != "RUNNING"
+        is TranscriptEntry.SubagentBlock -> entry.status != "RUNNING"
+    }
+
+    private fun entryCacheSignature(entry: TranscriptEntry, idx: Int, entries: List<TranscriptEntry>, prevWasFolded: Boolean): Long = when (entry) {
+        is TranscriptEntry.ToolBlock -> {
+            val prev = if (!prevWasFolded && idx > 0 && entries[idx - 1] is TranscriptEntry.ToolBlock) 1L else 0L
+            val next = if (idx + 1 < entries.size && entries[idx + 1] is TranscriptEntry.ToolBlock) 2L else 0L
+            ((prev or next) shl 48) xor (entry.revision shl 32) xor (entry.status.hashCode().toLong() shl 24) xor
+                (entry.finalOutput?.length ?: entry.streamedOutput.length).toLong() xor
+                ((entry.diff?.length ?: 0).toLong() shl 12) xor (entry.durationMs ?: 0L)
+        }
+        is TranscriptEntry.AssistantBlock ->
+            (entry.revision shl 36) xor (entry.text.length.toLong() shl 20) xor (entry.reasoning.length.toLong() shl 8) xor
+                (if (entry.completed) 1L else 0L) xor (if (entry.reasoningCompleted) 2L else 0L) xor entry.reasoningDurationMs
+        is TranscriptEntry.SubagentBlock ->
+            (entry.revision shl 32) xor (entry.status.hashCode().toLong() shl 16) xor entry.label.hashCode().toLong() xor (entry.finishedAtMs ?: 0L)
+        else -> 1L
+    }
+
+    private fun renderSingleEntry(
+        entry: TranscriptEntry,
+        idx: Int,
+        entries: List<TranscriptEntry>,
+        contentWidth: Int,
+        showDetails: Boolean,
+        prevWasFolded: Boolean,
+    ): List<String> {
+        val out = mutableListOf<String>()
+        when (entry) {
+            is TranscriptEntry.UserMessage -> renderUser(out, entry, contentWidth)
+            is TranscriptEntry.AssistantBlock -> renderAssistant(out, entry, contentWidth, showDetails)
+            is TranscriptEntry.ToolBlock -> {
+                val hasPrevTool = !prevWasFolded && idx > 0 && entries[idx - 1] is TranscriptEntry.ToolBlock
+                val hasNextTool = idx + 1 < entries.size && entries[idx + 1] is TranscriptEntry.ToolBlock
+                renderTool(out, entry, contentWidth, showDetails, grouped = hasPrevTool || hasNextTool, isLastInGroup = !hasNextTool)
+            }
+            is TranscriptEntry.SubagentBlock -> renderSubagent(out, entry, contentWidth)
+            is TranscriptEntry.FileChange -> out += "${theme.accent("✎")} ${theme.bold(sanitizeTerminalText(entry.path))} ${theme.ok("+${entry.added}")}${theme.dim("/")}${theme.err("-${entry.removed}")}"
+            is TranscriptEntry.TurnFooter -> renderFooter(out, entry.summary, entry.generationTokPerSec)
+            is TranscriptEntry.InfoCard -> renderCard(out, entry, contentWidth)
+            is TranscriptEntry.Notice -> renderNotice(out, entry, contentWidth)
+        }
+        return out
     }
 
     fun buildConfigCardLines(config: ConfigSnapshotDto, workspace: WorkspaceStatusResult?): List<String> = buildList {
@@ -87,7 +201,7 @@ internal class FullScreenTranscriptRenderer(
         add(kv("auth", theme.subtle(auth)))
         add(kv("wire api", theme.subtle(sanitizeTerminalText(config.wire.ifBlank { "default" }))))
         if (config.baseUrl.isNotBlank()) add(kv("baseURL", theme.subtle(sanitizeTerminalText(redactor.clean(config.baseUrl)))))
-        add(kv("reasoning", theme.accent(formatReasoningLabel(config.reasoningEffort ?: workspace?.reasoningEffort))))
+        add(kv("effort", theme.accent(formatReasoningLabel(config.reasoningEffort ?: workspace?.reasoningEffort))))
         val sandboxPart = if (config.sandboxMode == SandboxMode.STRICT) " · sandbox=strict" else ""
         add(kv("runtime", theme.subtle("approval=${config.approvalMode.wireLabel()}$sandboxPart · shell=${config.shellEnabled} · edit=${config.fileEditEnabled}")))
         workspace?.storageDir?.takeIf { it.isNotBlank() }?.let { add(kv("storage", theme.dim(sanitizeTerminalText(it)))) }
@@ -161,7 +275,8 @@ internal class FullScreenTranscriptRenderer(
         add("  ${theme.accent("@".padEnd(18))} ${theme.subtle("Fuzzy workspace file autocomplete (↑↓ select · Tab/Enter insert)")}")
         add("  ${theme.accent("Shift/Alt+Enter".padEnd(18))} ${theme.subtle("Insert newline in composer (or Ctrl+J / verbatim paste)")}")
         add("  ${theme.accent("Ctrl+O".padEnd(18))} ${theme.subtle("Toggle expanded thinking & tool output details")}")
-        add("  ${theme.accent("Tab".padEnd(18))} ${theme.subtle("Switch between Chat and Agents / Swarm view (when input empty)")}")
+        add("  ${theme.accent("Ctrl+B".padEnd(18))} ${theme.subtle("Toggle Agents / Swarm Board directly")}")
+        add("  ${theme.accent("Tab".padEnd(18))} ${theme.subtle("Cycle Main, active child agents, and Swarm Board (when input empty)")}")
         add("  ${theme.accent("Wheel / PgUp/PgDn".padEnd(18))} ${theme.subtle("Scroll conversation viewport")}")
         add("  ${theme.accent("Mouse drag".padEnd(18))} ${theme.subtle("Select text and auto-copy to clipboard")}")
         add("  ${theme.accent("Esc / Ctrl+C".padEnd(18))} ${theme.subtle("Close popup / interrupt active turn / quit when idle")}")
@@ -187,9 +302,34 @@ internal class FullScreenTranscriptRenderer(
         if (reasoning.isNotEmpty()) {
             renderThinkingBlock(lines, reasoning, entry.reasoningCompleted || entry.completed || entry.text.isNotEmpty(), entry.reasoningDurationMs, contentWidth, showDetails)
         }
-        val body = entry.text.toString()
-        if (body.isNotEmpty()) {
-            markdown.renderBlock(body).split('\n').forEach { line -> lines.addAll(wrapStyled(line, contentWidth)) }
+        if (entry.text.isEmpty()) return
+        if (entry.completed) {
+            streamBodyCache.remove(entry)
+            markdown.renderBlock(entry.text.toString()).split('\n').forEach { line -> lines.addAll(wrapStyled(line, contentWidth)) }
+            return
+        }
+        renderStreamingAssistantBody(lines, entry, contentWidth)
+    }
+
+    private fun renderStreamingAssistantBody(lines: MutableList<String>, entry: TranscriptEntry.AssistantBlock, contentWidth: Int) {
+        val full = entry.text.toString()
+        val state = streamBodyCache.getOrPut(entry) { StreamBodyCache() }
+        if (full.length < state.committedChars) {
+            state.committedChars = 0; state.inCodeFence = false; state.committedLines.clear()
+        }
+        val lastNl = full.lastIndexOf('\n')
+        if (lastNl >= state.committedChars) {
+            val deltaComplete = full.substring(state.committedChars, lastNl)
+            val (rendered, nextFence) = markdown.renderIncrementalLines(deltaComplete, state.inCodeFence)
+            rendered.forEach { line -> state.committedLines.addAll(wrapStyled(line, contentWidth)) }
+            state.inCodeFence = nextFence
+            state.committedChars = lastNl + 1
+        }
+        lines.addAll(state.committedLines)
+        if (state.committedChars <= full.length) {
+            val tail = full.substring(state.committedChars)
+            val (tailLines, _) = markdown.renderIncrementalLines(tail, state.inCodeFence)
+            tailLines.forEach { line -> lines.addAll(wrapStyled(line, contentWidth)) }
         }
     }
 
@@ -201,17 +341,23 @@ internal class FullScreenTranscriptRenderer(
         contentWidth: Int,
         showDetails: Boolean,
     ) {
-        val wrapped = wrapPlain(sanitizeTerminalText(reasoning), (contentWidth - 3).coerceAtLeast(16))
+        val clean = sanitizeTerminalText(reasoning)
         if (!showDetails) {
             if (!completed) return
+            val lineCount = wrapPlain(clean, (contentWidth - 3).coerceAtLeast(16)).size
+            val lineLabel = if (lineCount == 1) "1 line" else "$lineCount lines"
             val durSuffix = if (durationMs >= 200L) String.format(Locale.US, " · %.1fs", durationMs / 1000.0) else ""
-            val summary = TuiTheme.truncatePlain("▸ Thought (${wrapped.size} lines$durSuffix)", (contentWidth - 10).coerceAtLeast(16))
+            val summary = TuiTheme.truncatePlain("▸ Thought ($lineLabel$durSuffix)", (contentWidth - 10).coerceAtLeast(16))
             lines += "${theme.dim(summary)} ${theme.border("·")} ${theme.dim("ctrl+o")}"
             return
         }
-        wrapped.forEachIndexed { idx, seg ->
-            val prefix = if (idx == 0) "${theme.border("┊ ")}${theme.italicDim("thinking: ")}" else theme.border("┊ ")
-            lines += prefix + theme.italicDim(seg)
+        val expanded = wrapPlain("thinking: $clean", (contentWidth - 2).coerceAtLeast(16))
+        expanded.forEachIndexed { idx, seg ->
+            if (idx == 0 && seg.startsWith("thinking: ")) {
+                lines += "${theme.border("┊ ")}${theme.italicDim("thinking: ")}${theme.italicDim(seg.removePrefix("thinking: "))}"
+            } else {
+                lines += "${theme.border("┊ ")}${theme.italicDim(seg)}"
+            }
         }
         lines += ""
     }
@@ -273,7 +419,7 @@ internal class FullScreenTranscriptRenderer(
             "INTERRUPTED" -> theme.warn("·") to theme.warn(String.format(Locale.US, "interrupted · %.1fs", secs))
             else -> theme.ok("✓") to theme.ok(String.format(Locale.US, "done · %.1fs", secs))
         }
-        val label = TuiTheme.truncatePlain(sanitizeTerminalText(entry.label), (contentWidth - 32).coerceAtLeast(14))
+        val label = TuiTheme.truncatePlain(sanitizeTerminalText(redactor.clean(entry.label)), (contentWidth - 32).coerceAtLeast(14))
         val idTag = theme.dim(sanitizeTerminalText(entry.childSessionId.take(8)))
         lines += "$icon ${theme.bold("Subagent")} ${theme.subtle(label)}  ${theme.border("[")}$stateText${theme.border("]")}  $idTag"
     }
@@ -299,7 +445,8 @@ internal class FullScreenTranscriptRenderer(
     }
 
     private fun renderFooter(lines: MutableList<String>, s: TuiTurnSummary, generationTokPerSec: Double? = null) {
-        val secs = String.format(Locale.US, "%.1fs", s.durationMs / 1000.0)
+        if (lines.isNotEmpty() && lines.last().isNotEmpty()) lines += ""
+        val dur = formatDuration(s.durationMs)
         val cache = String.format(Locale.US, "%.1f%%", s.usage.cacheHitRatePercent())
         val inTok = TuiTheme.formatTokens(s.usage.inputTokens)
         val outTok = TuiTheme.formatTokens(s.usage.outputTokens)
@@ -307,13 +454,22 @@ internal class FullScreenTranscriptRenderer(
             s.usage.outputTokens * 1000.0 / s.durationMs.toDouble()
         } else null
         val speed = rate?.let { String.format(Locale.US, " · %.1f tok/s", it) }.orEmpty()
+        val tools = if (s.toolCallCount == 1) "1 tool" else "${s.toolCallCount} tools"
         val icon = if (s.succeeded) theme.ok("✓") else theme.err("✗")
-        lines += "$icon ${theme.dim("${sanitizeTerminalText(s.status.name)} · $secs$speed · tools=${s.toolCallCount} · in=$inTok · out=$outTok · cache=$cache")}"
+        val statusLabel = sanitizeTerminalText(s.status.name.lowercase().replaceFirstChar { it.uppercase() })
+        lines += "$icon ${theme.dim("$statusLabel · $dur$speed · $tools · $inTok in · $outTok out · $cache cache")}"
         lines += ""
     }
 
+    private fun formatDuration(durationMs: Long): String {
+        val totalSec = durationMs.coerceAtLeast(0L) / 1000.0
+        if (totalSec < 60.0) return String.format(Locale.US, "%.1fs", totalSec)
+        val whole = durationMs / 1000L
+        return String.format(Locale.US, "%dm %02ds", whole / 60L, whole % 60L)
+    }
+
     private fun renderCard(lines: MutableList<String>, entry: TranscriptEntry.InfoCard, contentWidth: Int) {
-        val cardW = contentWidth.coerceIn(46, 98)
+        val cardW = contentWidth.coerceAtLeast(46)
         val clipped = entry.lines.map { line ->
             if (TuiTheme.visibleWidth(line) > cardW - 4) TuiTheme.truncatePlain(TuiTheme.stripAnsi(line), cardW - 4) else line
         }

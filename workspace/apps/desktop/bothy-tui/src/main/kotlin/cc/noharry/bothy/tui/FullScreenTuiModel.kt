@@ -26,9 +26,9 @@ internal class FullScreenTuiModel(
     internal val subagentTracker = TuiSubagentTracker()
     internal val todoTracker = TuiTodoTracker()
     internal val filePicker = TuiFilePicker()
-    private val topDock = TuiTopDockRenderer(theme)
+    private val topDock = TuiTopDockRenderer(theme, redactor)
     var swarmPanelOpen: Boolean = false
-    var todoCollapsed: Boolean = false
+    var todoCollapsed: Boolean = true
     var showDetails: Boolean = false
     var planMode: Boolean = false
     var discoveredSkills: List<DesktopSkillItemDto> = emptyList()
@@ -80,13 +80,23 @@ internal class FullScreenTuiModel(
     var spinnerLabel: String = "Thinking…"
     private var draftingToolName: String? = null
     private var draftingToolChars: Long = 0L
+    private val activeRunningTools = LinkedHashMap<String, String>()
     var turnStartedAtMillis: Long = 0L
     var spinnerTick: Int = 0
     private var errorAlreadyShownForTurn: Boolean = false
     var scrollOffset: Int = 0
     private var lastViewportHeight: Int = 16
     private var lastTotalContentLines: Int = 0
-    var modal: FullScreenModal? = null
+    var activeApproval: FullScreenModal.Approval? = null
+        private set
+    private var nonApprovalModal: FullScreenModal? = null
+    var modal: FullScreenModal?
+        get() = activeApproval ?: nonApprovalModal
+        set(value) {
+            if (value is FullScreenModal.Approval) activeApproval = value else nonApprovalModal = value
+        }
+    var lastApprovalOptionsVisible: Boolean = false
+        private set
     var selection: TuiSelectionState? = null
     var transientToast: String? = null
     var lastRenderedRows: List<String> = emptyList()
@@ -94,8 +104,44 @@ internal class FullScreenTuiModel(
 
     private val entries = mutableListOf<TranscriptEntry>()
     private val internalTools = mutableSetOf<String>()
-    private val streamedItemsByAttempt = mutableMapOf<String, MutableSet<String>>()
+    private val mainLifecycle = TurnEventLifecycle()
+    private val inspectedLifecycle = TurnEventLifecycle()
+    private var trackTextDeltaSpeed: Boolean = true
     private val streamSanitizer = redactor.Stream(::applySanitizedEvent)
+    private var inspectedSanitizer = redactor.Stream(::applyInspectedEventToEntries)
+
+    fun openApproval(approval: FullScreenModal.Approval) {
+        activeApproval = approval
+        lastApprovalOptionsVisible = false
+    }
+
+    fun updateApproval(approval: FullScreenModal.Approval) {
+        activeApproval = approval
+    }
+
+    fun clearApproval() {
+        activeApproval = null
+        lastApprovalOptionsVisible = false
+    }
+
+    fun hasRunningTool(toolName: String): Boolean =
+        activeRunningTools.values.any { it.equals(toolName, ignoreCase = true) }
+
+    fun runningToolCount(): Int = activeRunningTools.size
+
+    fun isTextDeltaAccepted(event: TuiTraceEvent.TextDelta): Boolean =
+        mainLifecycle.acceptsAssistantDelta(event.itemId, event.attemptId)
+
+    fun recordArrivalDelta(charCount: Int) {
+        if (charCount > 0) speedMeter.onGenerationDelta(charCount)
+    }
+
+    fun onPacedTraceEvent(event: TuiTraceEvent) {
+        trackTextDeltaSpeed = false
+        try { streamSanitizer.onEvent(event) } finally { trackTextDeltaSpeed = true }
+    }
+
+    internal fun transcriptCacheSizeForTests(): Int = transcriptRenderer.cacheSizeForTests()
 
     fun applySnapshot(snapshot: TuiHostSnapshot, sessionId: String, policy: ApprovalMode) {
         serverVersion = snapshot.init.serverVersion
@@ -134,7 +180,7 @@ internal class FullScreenTuiModel(
     fun resetSessionState(sessionId: String, title: String? = null) {
         activeSessionId = sessionId; sessionTitle = title?.takeIf { it.isNotBlank() }; pendingQuestionId = null
         contextUsedTokens = 0; latestRoundContextTokens = 0; lastOutputTokensPerSec = null; liveOutputTokens = 0
-        queuedFollowUps.clear()
+        queuedFollowUps.clear(); mainLifecycle.clear(); streamSanitizer.clear()
         swarmState.reset(sessionId); subagentTracker.clear(); todoTracker.clear(); selectMainView()
     }
 
@@ -148,6 +194,7 @@ internal class FullScreenTuiModel(
 
     fun selectMainView() {
         inspectedAgent = null; inspectedEntryList.clear(); inspectedSeenItemIds.clear()
+        inspectedLifecycle.clear(); inspectedSanitizer.clear()
         inspectedLoading = false; inspectedError = null
         swarmPanelOpen = false; scrollOffset = 0
     }
@@ -156,7 +203,11 @@ internal class FullScreenTuiModel(
         val switching = inspectedAgent?.sessionId != agent.sessionId
         inspectedAgent = agent; inspectedLoading = switching || inspectedEntryList.isEmpty()
         inspectedError = null; swarmPanelOpen = false
-        if (switching) { inspectedEntryList.clear(); inspectedSeenItemIds.clear(); scrollOffset = 0 }
+        if (switching) {
+            inspectedEntryList.clear(); inspectedSeenItemIds.clear(); inspectedLifecycle.clear()
+            inspectedSanitizer = redactor.Stream(::applyInspectedEventToEntries)
+            scrollOffset = 0
+        }
     }
 
     fun applyInspectedSession(agentSessionId: String, items: List<SessionItemDto>) {
@@ -164,9 +215,14 @@ internal class FullScreenTuiModel(
         if (cur.sessionId != agentSessionId) return
         val refreshed = dockAgents().firstOrNull { it.sessionId == agentSessionId } ?: cur
         inspectedAgent = refreshed
-        inspectedEntryList.clear()
-        inspectedSeenItemIds.clear()
-        items.forEach { inspectedSeenItemIds += it.itemId }
+        inspectedEntryList.clear(); inspectedSeenItemIds.clear(); inspectedLifecycle.clear()
+        items.forEach { item ->
+            inspectedSeenItemIds += item.itemId
+            if (item.status.equals("COMPLETED", true)) {
+                if (item.kind == "agent_message" || item.kind == "assistant_message") inspectedLifecycle.completedAssistantIds += item.itemId
+                if (item.kind == "tool_call") inspectedLifecycle.completedToolIds += item.itemId
+            }
+        }
         inspectedEntryList.addAll(projectInspectedSessionItems(items, chrome, redactor))
         inspectedLoading = false; inspectedError = null
     }
@@ -183,8 +239,7 @@ internal class FullScreenTuiModel(
     fun applyInspectedTraceEvent(agentSessionId: String, rawEvent: TuiTraceEvent) {
         if (inspectedAgent?.sessionId != agentSessionId) return
         val wasAtBottom = scrollOffset == 0
-        val event = redactor.cleanEvent(rawEvent)
-        applyInspectedEventToEntries(event)
+        inspectedSanitizer.onEvent(rawEvent)
         inspectedLoading = false; inspectedError = null
         if (wasAtBottom) scrollOffset = 0
     }
@@ -192,37 +247,50 @@ internal class FullScreenTuiModel(
     private fun applyInspectedEventToEntries(event: TuiTraceEvent) {
         when (event) {
             is TuiTraceEvent.ReasoningDelta -> {
+                if (!inspectedLifecycle.acceptsReasoningDelta(event.itemId, event.attemptId)) return
                 val block = findOrCreateAssistantIn(inspectedEntryList, event.itemId)
                 if (block.reasoningStartedAtMs == 0L) block.reasoningStartedAtMs = System.currentTimeMillis()
-                block.reasoning.append(event.text)
+                block.reasoning.append(event.text); block.revision++
             }
             is TuiTraceEvent.ReasoningCompleted -> {
+                if (inspectedLifecycle.isInvalidated(event.itemId, null)) return
                 val block = findOrCreateAssistantIn(inspectedEntryList, event.itemId)
                 if (!event.finalText.isNullOrBlank()) { block.reasoning.setLength(0); block.reasoning.append(event.finalText) }
-                block.reasoningCompleted = true
+                block.reasoningCompleted = true; block.revision++
+                inspectedLifecycle.completedReasoningIds += event.itemId
             }
             is TuiTraceEvent.TextDelta -> {
+                if (!inspectedLifecycle.acceptsAssistantDelta(event.itemId, event.attemptId)) return
                 val block = findOrCreateAssistantIn(inspectedEntryList, event.itemId)
-                block.streamed = true; block.text.append(event.text)
+                block.streamed = true; block.text.append(event.text); block.revision++
+                inspectedLifecycle.recordStreamed(event.attemptId, event.itemId)
             }
             is TuiTraceEvent.AssistantMessage -> {
+                if (inspectedLifecycle.isInvalidated(event.itemId, null)) return
                 val block = findOrCreateAssistantIn(inspectedEntryList, event.itemId)
-                if (!block.streamed && event.text.isNotBlank()) { block.text.setLength(0); block.text.append(event.text) }
-                block.completed = true
+                if (event.text.isNotBlank()) { block.text.setLength(0); block.text.append(event.text) }
+                block.completed = true; block.revision++
+                inspectedLifecycle.completedAssistantIds += event.itemId
             }
-            is TuiTraceEvent.ToolStarted -> if (!event.internal && findToolIn(inspectedEntryList, event.itemId) == null) {
+            is TuiTraceEvent.ToolStarted -> if (!event.internal && event.itemId !in inspectedLifecycle.completedToolIds && findToolIn(inspectedEntryList, event.itemId) == null) {
                 inspectedEntryList += TranscriptEntry.ToolBlock(event.itemId, event.tool, chrome.compactToolArgs(event.tool, event.arguments))
             }
-            is TuiTraceEvent.ToolOutputDelta -> findToolIn(inspectedEntryList, event.itemId)?.streamedOutput?.append(event.text)
+            is TuiTraceEvent.ToolOutputDelta -> if (event.itemId !in inspectedLifecycle.completedToolIds) {
+                findToolIn(inspectedEntryList, event.itemId)?.let { it.streamedOutput.append(event.text); it.revision++ }
+            }
             is TuiTraceEvent.ToolCompleted -> if (!event.internal) {
+                inspectedLifecycle.completedToolIds += event.itemId
                 val tool = findToolIn(inspectedEntryList, event.itemId)
                     ?: TranscriptEntry.ToolBlock(event.itemId, event.tool, chrome.compactToolArgs(event.tool, event.arguments)).also { inspectedEntryList += it }
                 tool.status = event.status; tool.finalOutput = event.output; tool.diff = event.output?.let(chrome::extractDiffField)
-                tool.durationMs = (System.currentTimeMillis() - tool.startedAtMs).coerceAtLeast(0L)
+                tool.durationMs = (System.currentTimeMillis() - tool.startedAtMs).coerceAtLeast(0L); tool.revision++
             }
             is TuiTraceEvent.FileChanged -> inspectedEntryList += TranscriptEntry.FileChange(event.path, event.added, event.removed)
             is TuiTraceEvent.Notice -> inspectedEntryList += TranscriptEntry.Notice("[${event.noticeKind.lowercase()}] ${event.message}", NoticeKind.INFO)
-            is TuiTraceEvent.OutputInvalidated -> inspectedEntryList.removeAll { it is TranscriptEntry.AssistantBlock && it.itemId in event.itemIds }
+            is TuiTraceEvent.OutputInvalidated -> {
+                val invalidIds = inspectedLifecycle.recordInvalidated(event.attemptId, event.itemIds)
+                inspectedEntryList.removeAll { it is TranscriptEntry.AssistantBlock && it.itemId in invalidIds }
+            }
             else -> Unit
         }
     }
@@ -253,7 +321,7 @@ internal class FullScreenTuiModel(
         }
     }
 
-    fun clearTranscript() { entries.clear(); scrollOffset = 0 }
+    fun clearTranscript() { entries.clear(); transcriptRenderer.clearCache(); mainLifecycle.clear(); streamSanitizer.clear(); scrollOffset = 0 }
     fun appendUserMessage(prompt: String) {
         if (sessionTitle.isNullOrBlank()) sessionTitle = deriveTuiSessionTitle(prompt)
         entries += TranscriptEntry.UserMessage(prompt); scrollOffset = 0
@@ -262,15 +330,15 @@ internal class FullScreenTuiModel(
     fun appendInfoCard(title: String, lines: List<String>) { entries += TranscriptEntry.InfoCard(title, lines.map(redactor::clean)); scrollOffset = 0 }
 
     fun startTurnUi() {
-        turnRunning = true; spinnerLabel = "Thinking…"; draftingToolName = null; draftingToolChars = 0L; turnStartedAtMillis = System.currentTimeMillis()
+        turnRunning = true; spinnerLabel = "Thinking…"; draftingToolName = null; draftingToolChars = 0L; activeRunningTools.clear(); turnStartedAtMillis = System.currentTimeMillis()
         speedMeter.startTurn(turnStartedAtMillis)
-        liveOutputTokens = 0; latestRoundContextTokens = 0; errorAlreadyShownForTurn = false; internalTools.clear(); streamedItemsByAttempt.clear(); scrollOffset = 0
+        liveOutputTokens = 0; latestRoundContextTokens = 0; errorAlreadyShownForTurn = false; internalTools.clear(); mainLifecycle.clear(); streamSanitizer.clear(); scrollOffset = 0
     }
 
     fun onTraceEvent(event: TuiTraceEvent) = streamSanitizer.onEvent(event)
 
     fun finishTurnUi(summary: TuiTurnSummary) {
-        streamSanitizer.finish(); turnRunning = false; draftingToolName = null; draftingToolChars = 0L; pendingQuestionId = summary.pendingQuestionId
+        streamSanitizer.finish(); turnRunning = false; draftingToolName = null; draftingToolChars = 0L; activeRunningTools.clear(); pendingQuestionId = summary.pendingQuestionId
         closeOpenReasoning()
         lastUsage = summary.usage
         val roundCtx = latestRoundContextTokens
@@ -460,48 +528,76 @@ internal class FullScreenTuiModel(
 
     fun renderFrame(rawWidth: Int, rawHeight: Int): FullScreenFrame {
         val width = rawWidth.coerceAtLeast(48); val height = rawHeight.coerceAtLeast(14)
-        val contentWidth = editorialColumnWidth(width)
-        val leftMargin = editorialLeftMargin(width, contentWidth)
-        val composerWidth = (contentWidth + 2).coerceIn(44, width - 2)
-        val composerLeftPad = ((width - composerWidth) / 2).coerceAtLeast(1)
+        val railWidth = frameRailWidth(width)
+        val railPad = frameRailPad(width, railWidth)
         val liveAgents = dockAgents()
         inspectedAgent?.let { cur -> liveAgents.firstOrNull { it.sessionId == cur.sessionId }?.let { inspectedAgent = it } }
-        val dock = topDock.render(liveAgents, activeTodos(), inspectedAgent, swarmPanelOpen, todoCollapsed, width, height, composerWidth, composerLeftPad, startRow = 3)
-        val maxComposerLines = (height - 10 - dock.rows.size).coerceIn(1, TuiMultilineComposer.MAX_VISIBLE_LINES)
-        val composerBox = chrome.buildMultilineComposerBox(this, composerWidth - 4, maxComposerLines)
-        val composerVisLines = (composerBox.rows.size - 2).coerceAtLeast(1)
-        val composerCursorCol = composerLeftPad + composerBox.cursorColOffset - 1
-        val viewportTopRow = 2 + dock.rows.size
-        val viewportHeight = (height - 7 - dock.rows.size - composerVisLines).coerceAtLeast(3).also { lastViewportHeight = it }
-        val viewportRows = buildViewportRows(width, viewportHeight, contentWidth, leftMargin)
-        applyFloatingPopups(viewportRows, composerWidth, composerLeftPad, viewportHeight)
-        val defaultCursorRow = viewportTopRow + viewportRows.size + 3 + composerBox.cursorVisRow
-        val (cRow, cCol, cVis) = applyModalOverlay(viewportRows, width, viewportHeight, viewportTopRow, defaultCursorRow, composerCursorCol, true)
-        val allRows = assembleFrameRows(width, height, dock.rows, viewportRows, composerBox.rows, composerLeftPad)
-        hitZones = dock.hitZones + buildThoughtHitZones(viewportRows, viewportTopRow, width)
+        val approvalActive = activeApproval != null
+        val dock = if (approvalActive) TuiTopDockRender(emptyList(), emptyList()) else renderBottomWorkingDock(liveAgents, width, height, railWidth, railPad)
+        val composerBox = if (approvalActive) null else chrome.buildMultilineComposerBox(this, railWidth - 4, (height - 10 - dock.rows.size).coerceIn(1, TuiMultilineComposer.MAX_VISIBLE_LINES))
+        val composerVisLines = composerBox?.let { (it.rows.size - 2).coerceAtLeast(1) } ?: 0
+        val composerCursorCol = composerBox?.let { railPad + it.cursorColOffset - 1 } ?: (railPad + 3)
+        val viewportTopRow = 2
+        val viewportHeight = if (approvalActive) (height - 4).coerceAtLeast(6) else (height - 7 - dock.rows.size - composerVisLines).coerceAtLeast(1)
+        lastViewportHeight = viewportHeight
+        val viewportRows = buildViewportRows(width, viewportHeight, railWidth, railPad)
+        if (!approvalActive) applyFloatingPopups(viewportRows, railWidth, railPad, viewportHeight)
+        val dockStartRow = viewportTopRow + viewportRows.size + 1
+        val shiftedDockHits = dock.hitZones.map { it.copy(row = it.row + dockStartRow) }
+        val defaultCursorRow = viewportTopRow + viewportRows.size + dock.rows.size + 3 + (composerBox?.cursorVisRow ?: 0)
+        val (cRow, cCol, cVis) = applyModalOverlay(viewportRows, width, viewportHeight, viewportTopRow, defaultCursorRow, composerCursorCol, !approvalActive)
+        val allRows = assembleFrameRows(width, height, railWidth, railPad, dock.rows, viewportRows, composerBox?.rows, showChrome = !approvalActive)
+        hitZones = if (approvalActive) emptyList() else shiftedDockHits + buildThoughtHitZones(viewportRows, viewportTopRow, width)
         lastRenderedRows = allRows
         val highlighted = TuiSelection.applyHighlight(allRows, selection, theme.ansi)
         return FullScreenFrame(highlighted, cRow.coerceIn(1, height), cCol.coerceIn(1, width), cVis)
     }
 
+    private fun isStreamingProseActive(): Boolean {
+        if (!turnRunning || activeRunningTools.isNotEmpty() || inspectedAgent != null) return false
+        val active = entries.asReversed().filterIsInstance<TranscriptEntry.AssistantBlock>()
+            .firstOrNull { !it.completed } ?: return false
+        return active.text.length >= 60 || active.text.indexOf('\n') >= 0
+    }
+
+    private fun renderBottomWorkingDock(liveAgents: List<TuiDockAgent>, width: Int, height: Int, railWidth: Int, railPad: Int): TuiTopDockRender {
+        val snap = swarmState.snapshot()
+        val inspectedPosts = inspectedAgent?.takeIf { it.isSwarm }?.let { ag ->
+            snap.messages.count { it.fromMemberId == ag.id || "@${it.fromName}".equals(ag.label, ignoreCase = true) }
+        } ?: 0
+        return topDock.render(
+            liveAgents, activeTodos(), inspectedAgent, swarmPanelOpen, todoCollapsed,
+            width, height, railWidth, railPad, startRow = 0,
+            latestBoardMessage = snap.messages.lastOrNull(),
+            maxRows = (height - 11).coerceIn(0, 6),
+            streamingCompact = isStreamingProseActive(),
+            inspectedBoardPostCount = inspectedPosts,
+        )
+    }
+
     private fun assembleFrameRows(
         width: Int,
         height: Int,
+        railWidth: Int,
+        railPad: Int,
         dockRows: List<String>,
         viewportRows: List<String>,
-        composerRows: List<String>,
-        composerLeftPad: Int,
+        composerRows: List<String>?,
+        showChrome: Boolean = true,
     ): List<String> {
-        val padStr = " ".repeat(composerLeftPad)
+        val padStr = " ".repeat(railPad)
+        val activity = if (showChrome) chrome.buildActivityRow(this@FullScreenTuiModel, railWidth) else ""
         return buildList(height) {
-            add(chrome.padToWidth(chrome.buildHeaderRow(this@FullScreenTuiModel, width), width))
-            add(chrome.padToWidth(theme.border("─".repeat(width)), width))
-            dockRows.forEach { add(chrome.padToWidth(it, width)) }
+            add(chrome.padToWidth("$padStr${chrome.buildHeaderRow(this@FullScreenTuiModel, railWidth)}", width))
+            add(chrome.padToWidth("$padStr${theme.border("─".repeat(railWidth))}", width))
             viewportRows.forEach { add(chrome.padToWidth(it, width)) }
-            add(chrome.padToWidth(chrome.buildActivityRow(this@FullScreenTuiModel, width), width))
-            composerRows.forEach { add(chrome.padToWidth("$padStr$it", width)) }
-            add(chrome.padToWidth(chrome.buildTelemetryFooterRow(this@FullScreenTuiModel, width), width))
-            add(chrome.padToWidth(chrome.buildSessionFooterRow(this@FullScreenTuiModel, width), width))
+            dockRows.forEach { add(chrome.padToWidth(it, width)) }
+            if (showChrome) {
+                add(chrome.padToWidth(if (activity.isEmpty()) "" else "$padStr$activity", width))
+                composerRows?.forEach { add(chrome.padToWidth("$padStr$it", width)) }
+            }
+            add(chrome.padToWidth("$padStr${chrome.buildTelemetryFooterRow(this@FullScreenTuiModel, railWidth)}", width))
+            add(chrome.padToWidth("$padStr${chrome.buildSessionFooterRow(this@FullScreenTuiModel, railWidth)}", width))
         }
     }
 
@@ -513,14 +609,14 @@ internal class FullScreenTuiModel(
     private fun buildThoughtHitZones(viewportRows: List<String>, viewportTopRow: Int, width: Int): List<TuiHitZone> =
         viewportRows.mapIndexedNotNull { idx, row ->
             val plain = TuiTheme.stripAnsi(row).trimStart()
-            if (plain.startsWith("▸ Thought (")) TuiHitZone(viewportTopRow + idx + 1, 1, width, TuiClickAction.ToggleDetails) else null
+            if (plain.startsWith("▸ Thought (") || plain.startsWith("▸ Ran ")) TuiHitZone(viewportTopRow + idx + 1, 1, width, TuiClickAction.ToggleDetails) else null
         }
 
-    private fun editorialColumnWidth(width: Int): Int =
-        if (width >= 112) (width - 8).coerceAtMost(100) else (width - 5).coerceAtLeast(36)
+    private fun frameRailWidth(width: Int): Int =
+        (width - 4).coerceAtMost(140).coerceAtLeast(44)
 
-    private fun editorialLeftMargin(width: Int, contentWidth: Int): Int =
-        if (width >= 112) ((width - contentWidth) / 2).coerceAtLeast(2) else 2
+    private fun frameRailPad(width: Int, railWidth: Int): Int =
+        ((width - railWidth) / 2).coerceAtLeast(2)
 
     private fun applySanitizedEvent(event: TuiTraceEvent) {
         val wasAtBottom = scrollOffset == 0
@@ -532,7 +628,9 @@ internal class FullScreenTuiModel(
             is TuiTraceEvent.AssistantMessage -> applyAssistantMessage(event)
             is TuiTraceEvent.ToolCallDrafting -> applyToolCallDrafting(event)
             is TuiTraceEvent.ToolStarted -> applyToolStarted(event)
-            is TuiTraceEvent.ToolOutputDelta -> if (event.itemId !in internalTools) findTool(event.itemId)?.streamedOutput?.append(event.text)
+            is TuiTraceEvent.ToolOutputDelta -> if (event.itemId !in internalTools && event.itemId !in mainLifecycle.completedToolIds) {
+                findTool(event.itemId)?.let { it.streamedOutput.append(event.text); it.revision++ }
+            }
             is TuiTraceEvent.ToolCompleted -> applyToolCompleted(event)
             is TuiTraceEvent.SubagentEvent -> applySubagentEvent(event)
             is TuiTraceEvent.FileChanged -> entries += TranscriptEntry.FileChange(event.path, event.added, event.removed)
@@ -547,34 +645,40 @@ internal class FullScreenTuiModel(
     }
 
     private fun applyReasoningDelta(event: TuiTraceEvent.ReasoningDelta) {
+        if (!mainLifecycle.acceptsReasoningDelta(event.itemId, event.attemptId)) return
         draftingToolName = null; draftingToolChars = 0L
         spinnerLabel = "Thinking…"
         speedMeter.onGenerationDelta(event.text.length)
         val block = findOrCreateAssistant(event.itemId)
         if (block.reasoningStartedAtMs == 0L) block.reasoningStartedAtMs = System.currentTimeMillis()
-        block.reasoning.append(event.text)
+        block.reasoning.append(event.text); block.revision++
+        mainLifecycle.recordStreamed(event.attemptId, event.itemId)
     }
 
     private fun applyReasoningCompleted(event: TuiTraceEvent.ReasoningCompleted) {
+        if (mainLifecycle.isInvalidated(event.itemId, null)) return
         val block = findOrCreateAssistant(event.itemId)
         if (!event.finalText.isNullOrBlank()) { block.reasoning.setLength(0); block.reasoning.append(event.finalText) }
         if (block.reasoningStartedAtMs > 0L && block.reasoningDurationMs == 0L) {
             block.reasoningDurationMs = (System.currentTimeMillis() - block.reasoningStartedAtMs).coerceAtLeast(0L)
         }
-        block.reasoningCompleted = true
+        block.reasoningCompleted = true; block.revision++
+        mainLifecycle.completedReasoningIds += event.itemId
     }
 
     private fun applyTextDelta(event: TuiTraceEvent.TextDelta) {
+        if (!mainLifecycle.acceptsAssistantDelta(event.itemId, event.attemptId)) return
         draftingToolName = null; draftingToolChars = 0L
         spinnerLabel = "Responding…"
         closeOpenReasoning()
-        speedMeter.onGenerationDelta(event.text.length)
+        if (trackTextDeltaSpeed) speedMeter.onGenerationDelta(event.text.length)
         val block = findOrCreateAssistant(event.itemId)
-        block.streamed = true; block.text.append(event.text)
-        event.attemptId?.let { att -> streamedItemsByAttempt.getOrPut(att) { mutableSetOf() }.add(event.itemId) }
+        block.streamed = true; block.text.append(event.text); block.revision++
+        mainLifecycle.recordStreamed(event.attemptId, event.itemId)
     }
 
     private fun applyToolCallDrafting(event: TuiTraceEvent.ToolCallDrafting) {
+        if (mainLifecycle.isInvalidated(event.itemId, event.attemptId)) return
         closeOpenReasoning()
         if (event.deltaChars > 0) speedMeter.onGenerationDelta(event.deltaChars)
         val cleanTool = event.tool.substringAfterLast("__").ifBlank { "tool" }
@@ -587,11 +691,14 @@ internal class FullScreenTuiModel(
     }
 
     private fun formatToolDraftingLabel(tool: String, chars: Long): String {
-        val action = when (tool.lowercase()) {
-            "write_file", "create_file" -> "Writing $tool"
-            "edit_file", "apply_patch", "patch_file" -> "Editing $tool"
-            "swarm_add", "spawn_subagent" -> "Drafting $tool"
-            else -> "Preparing $tool"
+        val base = tool.substringBefore('#').lowercase()
+        val callSuffix = tool.substringAfter('#', "").takeIf { it.isNotBlank() }?.let { " #$it" }.orEmpty()
+        val action = when (base) {
+            "write_file", "create_file" -> "Writing $base$callSuffix"
+            "edit_file", "apply_patch", "patch_file" -> "Editing $base$callSuffix"
+            "update_todo" -> "Drafting tasks$callSuffix"
+            "post_message" -> "Drafting board post$callSuffix"
+            else -> "Drafting $base$callSuffix"
         }
         val size = when {
             chars >= 1024L -> String.format(java.util.Locale.US, " · %.1f KB", chars / 1024.0)
@@ -602,29 +709,41 @@ internal class FullScreenTuiModel(
     }
 
     private fun applyAssistantMessage(event: TuiTraceEvent.AssistantMessage) {
+        if (mainLifecycle.isInvalidated(event.itemId, null)) return
         closeOpenReasoning()
         val block = findOrCreateAssistant(event.itemId)
-        if (!block.streamed && event.text.isNotBlank()) { block.text.setLength(0); block.text.append(event.text) }
-        block.completed = true
+        if (event.text.isNotBlank()) { block.text.setLength(0); block.text.append(event.text) }
+        block.completed = true; block.revision++
+        mainLifecycle.completedAssistantIds += event.itemId
     }
 
     private fun applyToolStarted(event: TuiTraceEvent.ToolStarted) {
         if (event.internal) { internalTools += event.itemId; return }
+        if (event.itemId in mainLifecycle.completedToolIds) return
         draftingToolName = null; draftingToolChars = 0L
+        activeRunningTools[event.itemId] = event.tool.substringAfterLast("__")
         closeOpenReasoning()
         speedMeter.onToolStarted()
         spinnerLabel = formatToolSpinnerLabel(event.tool)
-        entries += TranscriptEntry.ToolBlock(event.itemId, event.tool, chrome.compactToolArgs(event.tool, event.arguments))
+        if (findTool(event.itemId) == null) {
+            entries += TranscriptEntry.ToolBlock(event.itemId, event.tool, chrome.compactToolArgs(event.tool, event.arguments))
+        }
     }
 
     private fun applyToolCompleted(event: TuiTraceEvent.ToolCompleted) {
         if (internalTools.remove(event.itemId) || event.internal) return
-        speedMeter.onToolCompleted()
+        mainLifecycle.completedToolIds += event.itemId
+        activeRunningTools.remove(event.itemId)
+        if (activeRunningTools.isEmpty()) {
+            speedMeter.onToolCompleted()
+            spinnerLabel = "Thinking…"
+        } else {
+            spinnerLabel = formatToolSpinnerLabel(activeRunningTools.values.last())
+        }
         todoTracker.updateFromToolCompletion(event.tool, event.status, event.output, event.arguments)
-        spinnerLabel = "Thinking…"
         val tool = findTool(event.itemId) ?: TranscriptEntry.ToolBlock(event.itemId, event.tool, chrome.compactToolArgs(event.tool, event.arguments)).also { entries += it }
         tool.status = event.status; tool.finalOutput = event.output; tool.diff = event.output?.let(chrome::extractDiffField)
-        tool.durationMs = (System.currentTimeMillis() - tool.startedAtMs).coerceAtLeast(0L)
+        tool.durationMs = (System.currentTimeMillis() - tool.startedAtMs).coerceAtLeast(0L); tool.revision++
     }
 
     private fun formatToolSpinnerLabel(rawTool: String): String = when (rawTool.substringAfterLast("__").lowercase()) {
@@ -638,10 +757,11 @@ internal class FullScreenTuiModel(
     }
 
     private fun applySubagentEvent(event: TuiTraceEvent.SubagentEvent) {
-        val rec = subagentTracker.onEvent(event)
+        val cleanEvent = event.copy(label = event.label?.let(redactor::clean))
+        val rec = subagentTracker.onEvent(cleanEvent)
         val existing = entries.asReversed().filterIsInstance<TranscriptEntry.SubagentBlock>().firstOrNull { it.childSessionId == rec.childSessionId }
         if (existing != null) {
-            existing.label = rec.label; existing.status = rec.status; existing.finishedAtMs = rec.finishedAtMs
+            existing.label = rec.label; existing.status = rec.status; existing.finishedAtMs = rec.finishedAtMs; existing.revision++
         } else {
             entries += TranscriptEntry.SubagentBlock(rec.childSessionId, rec.label, rec.status, rec.startedAtMs, rec.finishedAtMs)
         }
@@ -655,12 +775,13 @@ internal class FullScreenTuiModel(
                 if (entry.reasoningStartedAtMs > 0L && entry.reasoningDurationMs == 0L) {
                     entry.reasoningDurationMs = (now - entry.reasoningStartedAtMs).coerceAtLeast(0L)
                 }
+                entry.revision++
             }
         }
     }
 
     private fun applyInvalidated(event: TuiTraceEvent.OutputInvalidated) {
-        val invalidIds = event.itemIds.toSet() + streamedItemsByAttempt.remove(event.attemptId).orEmpty()
+        val invalidIds = mainLifecycle.recordInvalidated(event.attemptId, event.itemIds)
         entries.removeAll { it is TranscriptEntry.AssistantBlock && it.itemId in invalidIds }
         entries += TranscriptEntry.Notice("Retrying response (${event.reason})…", NoticeKind.WARN)
     }
@@ -701,15 +822,11 @@ internal class FullScreenTuiModel(
         return rows
     }
 
-    private fun buildInspectedViewportLines(agent: TuiDockAgent, contentWidth: Int): List<String> {
-        val boardCard = buildInspectedBoardCard(agent, swarmState.snapshot().messages, redactor)
-        val combined = if (boardCard != null) inspectedEntryList + boardCard else inspectedEntryList
-        return when {
-            combined.isNotEmpty() -> transcriptRenderer.renderEntries(combined, contentWidth, showDetails)
-            inspectedError != null -> listOf(theme.err("✗ Could not load ${agent.label}: $inspectedError"))
-            inspectedLoading -> listOf(theme.dim("Loading ${agent.label} transcript…"))
-            else -> listOf(theme.dim("${agent.label} (${agent.stateLabel}) has no recorded messages yet."))
-        }
+    private fun buildInspectedViewportLines(agent: TuiDockAgent, contentWidth: Int): List<String> = when {
+        inspectedEntryList.isNotEmpty() -> transcriptRenderer.renderEntries(inspectedEntryList, contentWidth, showDetails)
+        inspectedError != null -> listOf(theme.err("✗ Could not load ${agent.label}: $inspectedError"))
+        inspectedLoading -> listOf(theme.dim("Loading ${agent.label} transcript…"))
+        else -> listOf(theme.dim("${agent.label} (${agent.stateLabel}) has no recorded messages yet."))
     }
 
     private fun renderScrollableContent(rows: MutableList<String>, allLines: List<String>, width: Int, leftMargin: Int, viewportHeight: Int) {
@@ -809,15 +926,17 @@ internal class FullScreenTuiModel(
         viewportRows: MutableList<String>, width: Int, viewportHeight: Int, viewportTopRow: Int,
         defaultRow: Int, defaultCol: Int, defaultVis: Boolean,
     ): Triple<Int, Int, Boolean> {
-        val activeModal = modal ?: return Triple(defaultRow, defaultCol, defaultVis)
+        val activeModal = modal ?: run { lastApprovalOptionsVisible = false; return Triple(defaultRow, defaultCol, defaultVis) }
         val modalWidth = (width - 6).coerceIn(50, 84)
-        val (modalLines, cursorOff) = modalRenderer.render(activeModal, modalWidth, (viewportHeight - 1).coerceAtLeast(5), spinnerTick)
+        val maxModalHeight = if (activeModal is FullScreenModal.Approval) viewportHeight else (viewportHeight - 1).coerceAtLeast(5)
+        val (modalLines, cursorOff) = modalRenderer.render(activeModal, modalWidth, maxModalHeight, spinnerTick)
         val leftMargin = ((width - modalWidth) / 2).coerceAtLeast(1)
         val topMargin = ((viewportHeight - modalLines.size) / 2).coerceAtLeast(0)
         modalLines.forEachIndexed { idx, line ->
             val row = topMargin + idx
             if (row in 0 until viewportHeight) viewportRows[row] = " ".repeat(leftMargin) + line
         }
+        lastApprovalOptionsVisible = activeModal is FullScreenModal.Approval && modalLines.size <= viewportHeight
         return if (cursorOff != null) Triple(viewportTopRow + topMargin + cursorOff.first + 1, leftMargin + cursorOff.second + 1, true)
         else Triple(defaultRow, defaultCol, false)
     }

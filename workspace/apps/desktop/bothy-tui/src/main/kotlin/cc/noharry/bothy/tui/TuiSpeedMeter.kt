@@ -17,6 +17,7 @@ internal class TuiSpeedMeter(
     private var pausedForTool: Boolean = false
     private var totalGenTokens: Long = 0L
     private var totalGenMillis: Long = 0L
+    private var currentTurnTokPerSec: Double? = null
     var lastExactTokPerSec: Double? = null
         private set
 
@@ -29,6 +30,7 @@ internal class TuiSpeedMeter(
         pausedForTool = false
         totalGenTokens = 0L
         totalGenMillis = 0L
+        currentTurnTokPerSec = null
     }
 
     fun onGenerationDelta(charCount: Int, nowMs: Long = clockMs()) {
@@ -43,8 +45,8 @@ internal class TuiSpeedMeter(
         pausedForTool = true
         if (roundFirstDeltaMs > 0L && roundDeltaChars >= 12) {
             val elapsed = (nowMs - roundFirstDeltaMs).coerceAtLeast(150L)
-            if (lastExactTokPerSec == null) {
-                lastExactTokPerSec = (roundDeltaChars / CHARS_PER_TOKEN_ESTIMATE) * 1000.0 / elapsed.toDouble()
+            if (currentTurnTokPerSec == null) {
+                currentTurnTokPerSec = (roundDeltaChars / CHARS_PER_TOKEN_ESTIMATE) * 1000.0 / elapsed.toDouble()
             }
         }
     }
@@ -53,6 +55,7 @@ internal class TuiSpeedMeter(
         pausedForTool = false
         roundStartMs = nowMs
         roundFirstDeltaMs = 0L
+        lastDeltaMs = nowMs
         roundDeltaChars = 0
     }
 
@@ -67,23 +70,43 @@ internal class TuiSpeedMeter(
         val genMs = (nowMs - start).coerceAtLeast(100L)
         totalGenTokens += generated
         totalGenMillis += genMs
-        lastExactTokPerSec = generated * 1000.0 / genMs.toDouble()
+        val rate = generated * 1000.0 / genMs.toDouble()
+        currentTurnTokPerSec = rate
+        lastExactTokPerSec = rate
         roundStartMs = nowMs
         roundFirstDeltaMs = 0L
+        lastDeltaMs = nowMs
         roundDeltaChars = 0
     }
 
-    /** Returns `(tokPerSec, isEstimate)`. Freezes cleanly during tool waits instead of decaying. */
+    /** Returns true while model generation is paused waiting on tool execution. */
+    fun isToolPaused(): Boolean = pausedForTool
+
+    internal fun roundDeltaCharsForTests(): Int = roundDeltaChars
+
+    /** Milliseconds elapsed since the latest model stream delta (or round/turn start if none yet). */
+    fun idleMillis(nowMs: Long = clockMs()): Long {
+        val ref = when {
+            lastDeltaMs > 0L -> lastDeltaMs
+            roundStartMs > 0L -> roundStartMs
+            else -> turnStartMs
+        }
+        return if (ref > 0L) (nowMs - ref).coerceAtLeast(0L) else 0L
+    }
+
+    /** Returns `(tokPerSec, isEstimate)` for the active turn only; freezes same-turn rate during tool waits and returns `null` when silent > 3s. */
     fun liveRate(nowMs: Long = clockMs()): Pair<Double?, Boolean> {
-        if (!pausedForTool && roundFirstDeltaMs > 0L && roundDeltaChars >= 16) {
+        if (pausedForTool) return currentTurnTokPerSec to false
+        val idleSinceLast = idleMillis(nowMs)
+        if (roundFirstDeltaMs > 0L && roundDeltaChars >= 16) {
             val activeMs = nowMs - roundFirstDeltaMs
-            val idleSinceLast = nowMs - lastDeltaMs
-            if (activeMs >= 350L && idleSinceLast <= 2_500L) {
+            if (activeMs >= 350L && idleSinceLast <= 3_000L) {
                 val est = (roundDeltaChars / CHARS_PER_TOKEN_ESTIMATE) * 1000.0 / activeMs.toDouble()
                 return est to true
             }
         }
-        return lastExactTokPerSec to false
+        if (idleSinceLast > 3_000L) return null to false
+        return currentTurnTokPerSec to false
     }
 
     fun finishTurn(summaryUsage: UsageDto, summaryDurationMs: Long): Double? {

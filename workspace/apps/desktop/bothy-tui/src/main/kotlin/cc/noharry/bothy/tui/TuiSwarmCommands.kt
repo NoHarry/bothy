@@ -49,7 +49,7 @@ internal class FullScreenSwarmFlows(
             runCancellable { session.swarmStatus() }
             runCancellable { session.swarmBoard() }
             runCancellable { session.listWorktrees() }
-            postUi { model.scrollOffset = 0 }
+            postUi { }
         }
     }
 
