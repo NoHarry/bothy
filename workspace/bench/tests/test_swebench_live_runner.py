@@ -8,6 +8,7 @@ import pytest
 from bothy_bench.swebench_live.artifacts import (
     InstanceRolloutSummary,
     build_preds_json,
+    build_trajectory_json,
     render_trajectory_text,
     summarize_rollouts,
 )
@@ -22,7 +23,9 @@ from bothy_bench.swebench_live.scheduler import (
 from bothy_bench.swebench_live.runner import (
     SweBenchLiveConfig,
     _disk_thresholds_bytes,
+    _is_docker_rate_limit_error,
     _is_image_protected,
+    _read_resolved,
     build_bothy_spec,
     default_image_name,
     select_instances,
@@ -228,3 +231,57 @@ def test_disk_budget_gate_prevents_concurrent_giant_oversubscription() -> None:
     # Even a 50 GiB giant image solo when nothing is active never deadlocks.
     active.clear()
     assert gate.can_admit_locked(50 * GIB, free_bytes)
+
+
+def test_official_swebench_image_naming_nested_report_and_trajectory_json(tmp_path: Path) -> None:
+    assert default_image_name("django__django-11133", harness="swebench") == (
+        "swebench/sweb.eval.x86_64.django_1776_django-11133:latest"
+    )
+    nested_report = tmp_path / "nested_report.json"
+    nested_report.write_text('{"django__django-11133": {"resolved": true}}', encoding="utf-8")
+    assert _read_resolved(nested_report, iid="django__django-11133") is True
+
+    flat_report = tmp_path / "flat_report.json"
+    flat_report.write_text('{"resolved": false}', encoding="utf-8")
+    assert _read_resolved(flat_report, iid="django__django-11133") is False
+
+    traj = build_trajectory_json(
+        instance_id="django__django-11133",
+        model_name="DeepSeek-V4.1-Flash-1214",
+        reasoning_effort="max",
+        prompt="Fix memoryview handling.",
+        result={
+            "ok": True,
+            "status": "COMPLETED",
+            "runtimeVersion": "1.1.0-SNAPSHOT",
+            "durationMs": 5000,
+            "metrics": {"modelCalls": 4, "turns": [{"modelRounds": 4}]},
+            "turns": [
+                {
+                    "status": "COMPLETED",
+                    "finalResponse": "Fixed memoryview handling in HttpResponse.",
+                    "usage": {"inputTokens": 50_000, "cacheReadTokens": 40_000, "outputTokens": 1_000},
+                    "trace": [
+                        {
+                            "kind": "tool_completed",
+                            "tool": "exec_command",
+                            "status": "COMPLETED",
+                            "argumentsJson": '{"command":"pytest"}',
+                            "output": "1 passed",
+                        }
+                    ],
+                }
+            ],
+        },
+        patch="diff --git a/a.py b/a.py\n+pass\n",
+    )
+    assert traj["info"]["model_stats"]["api_calls"] == 4
+    assert traj["info"]["model_stats"]["tool_calls"] == 1
+    assert traj["info"]["model_stats"]["instance_cost"] > 0
+    assert len(traj["messages"]) == 4
+    assert "pytest" in traj["messages"][1]["content"]
+    assert "1 passed" in traj["messages"][2]["content"]
+    assert "Fixed memoryview" in traj["messages"][3]["content"]
+    assert _is_docker_rate_limit_error("429 Too Many Requests") is True
+    assert _is_docker_rate_limit_error("toomanyrequests: You have reached your pull rate limit") is True
+    assert _is_docker_rate_limit_error("manifest unknown") is False

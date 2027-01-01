@@ -12,11 +12,13 @@ import subprocess
 import threading
 import time
 from typing import Any
+import urllib.request
 
 from .artifacts import (
     InstanceRolloutSummary,
     atomic_write_json,
     build_preds_json,
+    build_trajectory_json,
     extract_token_totals,
     render_trajectory_text,
     summarize_rollouts,
@@ -66,13 +68,14 @@ _PATCH_CMD = (
 
 @dataclass(frozen=True)
 class SweBenchLiveConfig:
-    """Configuration for a compliant SWE-bench-Live Bothy campaign."""
+    """Configuration for a compliant SWE-bench-Live or official SWE-bench Bothy campaign."""
 
+    harness: str = "swebench-live"
     dataset: str = "SWE-bench-Live/SWE-bench-Live"
     split: str = "lite"
     output_dir: Path = Path("jobs/swebench-live")
     bothy_cache_dir: Path = Path.home() / ".cache" / "bothy-linux-x64"
-    swebench_repo_dir: Path = Path("external/SWE-bench-Live")
+    swebench_repo_dir: Path | None = Path("external/SWE-bench-Live")
     eval_python: Path = Path.home() / ".venvs" / "swebench-live" / "bin" / "python"
     protocol: str = "anthropic"
     api: str = "anthropic-messages"
@@ -96,9 +99,12 @@ class SweBenchLiveConfig:
     coding_soft_budget_tokens: int | None = None
 
 
-def default_image_name(instance_id: str) -> str:
-    """Match official `evaluation.py` Linux Docker Hub image naming."""
-    return f"starryzhang/sweb.eval.x86_64.{instance_id.replace('__', '_1776_').lower()}"
+def default_image_name(instance_id: str, harness: str = "swebench-live") -> str:
+    """Match official Linux Docker Hub image naming for SWE-bench-Live or official SWE-bench."""
+    suffix = instance_id.replace("__", "_1776_").lower()
+    if harness == "swebench":
+        return f"swebench/sweb.eval.x86_64.{suffix}:latest"
+    return f"starryzhang/sweb.eval.x86_64.{suffix}"
 
 
 def build_bothy_spec(
@@ -204,6 +210,7 @@ def _prepare_output_dir_and_fingerprint(
         max_retries=cfg.max_retries,
         cooperative_wall_clock_margin_sec=cfg.cooperative_wall_clock_margin_sec,
         coding_soft_budget_tokens=cfg.coding_soft_budget_tokens,
+        harness=cfg.harness,
     )
     has_existing = (
         (cfg.output_dir / "preds.json").is_file()
@@ -268,7 +275,7 @@ def run_swebench_live(cfg: SweBenchLiveConfig) -> dict[str, Any]:
         split=split_name,
         output_dir=cfg.output_dir.resolve(),
         bothy_cache_dir=cfg.bothy_cache_dir.resolve(),
-        swebench_repo_dir=cfg.swebench_repo_dir.resolve(),
+        swebench_repo_dir=cfg.swebench_repo_dir.resolve() if cfg.swebench_repo_dir is not None else None,
         # Preserve virtualenv symlink path (pyvenv.cfg lookup depends on argv[0] staying inside the venv!).
         eval_python=Path(os.path.abspath(cfg.eval_python)),
         manifest_path=cfg.manifest_path.resolve() if cfg.manifest_path is not None else None,
@@ -312,12 +319,17 @@ def run_swebench_live(cfg: SweBenchLiveConfig) -> dict[str, Any]:
             pending.append(inst)
 
     if pending:
-        sizes_by_id = fetch_image_compressed_sizes(
-            pending,
-            image_name_fn=lambda row: str(row.get("docker_image") or default_image_name(str(row["instance_id"]))),
-        )
+        if cfg.harness == "swebench":
+            # Avoid Docker Hub manifest GETs (which consume anonymous pull quota); Python Lite images are uniformly ~3-6 GiB.
+            sizes_by_id: dict[str, int] = {}
+        else:
+            sizes_by_id = fetch_image_compressed_sizes(
+                pending,
+                image_name_fn=lambda row: str(row.get("docker_image") or default_image_name(str(row["instance_id"]), cfg.harness)),
+            )
         pending = order_instances_for_pull(pending, sizes_by_id)
         print(f"[bothy-swebench-live] schedule: {format_schedule_summary(pending, sizes_by_id)}", flush=True)
+        rate_limiter = _DockerPullRateLimiter()
         with ThreadPoolExecutor(max_workers=cfg.workers) as pool:
             futs = {
                 pool.submit(
@@ -333,6 +345,7 @@ def run_swebench_live(cfg: SweBenchLiveConfig) -> dict[str, Any]:
                     pull_sem,
                     repo_locks,
                     preds_records,
+                    rate_limiter,
                 ): inst["instance_id"]
                 for inst in pending
             }
@@ -380,7 +393,7 @@ def _try_load_completed_summary(
     meta_path = cfg.output_dir / "trajs" / iid / "rollout_summary.json"
     eval_report_path = cfg.output_dir / "eval_logs" / iid / "report.json"
     if meta_path.is_file() and iid in preds_records:
-        summary = _summary_from_cached(meta_path, eval_report_path)
+        summary = _summary_from_cached(meta_path, eval_report_path, iid=iid)
         if not cfg.eval_after_each or summary.resolved is not None or summary.evaluation_status == "EVAL_TIMEOUT" or summary.patch_bytes == 0:
             return summary
     return None
@@ -409,10 +422,11 @@ def _process_one_instance(
     pull_sem: threading.Semaphore,
     repo_locks: dict[str, threading.Lock],
     preds_records: dict[str, dict[str, Any]],
+    rate_limiter: _DockerPullRateLimiter | None = None,
 ) -> InstanceRolloutSummary:
     iid = str(inst["instance_id"])
     repo = str(inst.get("repo") or "")
-    image = str(inst.get("docker_image") or default_image_name(iid))
+    image = str(inst.get("docker_image") or default_image_name(iid, cfg.harness))
     traj_dir = cfg.output_dir / "trajs" / iid
     meta_path = traj_dir / "rollout_summary.json"
     eval_report_path = cfg.output_dir / "eval_logs" / iid / "report.json"
@@ -432,7 +446,8 @@ def _process_one_instance(
             dur_sec = float(result.get("durationMs") or 0) / 1000.0
             _acquire_and_pull_image(
                 image, pull_sem, repo_lock, disk_cond, active_images,
-                disk_gate=disk_gate, est_unpacked_bytes=est_unpacked_bytes, allow_prune=cfg.remove_image_after_eval,
+                disk_gate=disk_gate, est_unpacked_bytes=est_unpacked_bytes,
+                allow_prune=cfg.remove_image_after_eval, rate_limiter=rate_limiter,
             )
             acquired_image = True
             resolved, eval_status = _maybe_evaluate_single(iid=iid, image=image, patch=patch, cfg=cfg, traj_dir=traj_dir, eval_report_path=eval_report_path)
@@ -445,7 +460,8 @@ def _process_one_instance(
         traj_dir.mkdir(parents=True, exist_ok=True)
         _acquire_and_pull_image(
             image, pull_sem, repo_lock, disk_cond, active_images,
-            disk_gate=disk_gate, est_unpacked_bytes=est_unpacked_bytes, allow_prune=cfg.remove_image_after_eval,
+            disk_gate=disk_gate, est_unpacked_bytes=est_unpacked_bytes,
+            allow_prune=cfg.remove_image_after_eval, rate_limiter=rate_limiter,
         )
         acquired_image = True
         result, patch, dur_sec, attempts = _run_with_retries(iid=iid, image=image, prompt=prompt, cfg=cfg, api_key=api_key, traj_dir=traj_dir)
@@ -464,7 +480,10 @@ def _process_one_instance(
         return summary
     finally:
         if acquired_image:
-            _release_image(image=image, iid=iid, remove=cfg.remove_image_after_eval, disk_cond=disk_cond, active_images=active_images)
+            _release_image(
+                image=image, iid=iid, harness=cfg.harness, remove=cfg.remove_image_after_eval,
+                disk_cond=disk_cond, active_images=active_images,
+            )
 
 
 def _run_with_retries(
@@ -563,14 +582,18 @@ def _run_single_container_rollout(
         )
         subprocess.run(["docker", "cp", str(spec_host), f"{cname}:/tmp/bothy-spec.json"], check=True, capture_output=True)
         run_cmd = (
-            "/opt/bothy/bin/bothy-harbor run --spec /tmp/bothy-spec.json "
-            "--output /bothy-out/bothy-result.json >/bothy-out/bothy-run.log 2>&1"
+            'if [ -f /opt/miniconda3/etc/profile.d/conda.sh ] && [ -d /opt/miniconda3/envs/testbed ]; then '
+            '. /opt/miniconda3/etc/profile.d/conda.sh && conda activate testbed; '
+            'fi; '
+            '/opt/bothy/bin/bothy-harbor run --spec /tmp/bothy-spec.json '
+            '--output /bothy-out/bothy-result.json >/bothy-out/bothy-run.log 2>&1'
         )
         exec_env = dict(os.environ)
         exec_env[cfg.api_key_env] = api_key
+        shell_bin = "bash" if cfg.harness == "swebench" else "sh"
         try:
             subprocess.run(
-                ["docker", "exec", "-e", cfg.api_key_env, cname, "sh", "-c", run_cmd],
+                ["docker", "exec", "-e", cfg.api_key_env, cname, shell_bin, "-c", run_cmd],
                 env=exec_env, timeout=cfg.timeout_sec, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
             )
         except subprocess.TimeoutExpired:
@@ -639,6 +662,17 @@ def _write_rollout_artifacts(
         patch=patch,
     )
     (traj_dir / "trajectory.txt").write_text(traj_txt, encoding="utf-8")
+    atomic_write_json(
+        traj_dir / "trajectory.json",
+        build_trajectory_json(
+            instance_id=iid,
+            model_name=cfg.canonical_model,
+            reasoning_effort=cfg.reasoning_effort,
+            prompt=prompt,
+            result=result,
+            patch=patch,
+        ),
+    )
     (traj_dir / "patch.diff").write_text(patch, encoding="utf-8")
 
 
@@ -655,6 +689,8 @@ def _maybe_evaluate_single(
         return None, "NOT_EVALUATED"
     if not patch.strip():
         return False, "SKIPPED_EMPTY"
+    if cfg.harness == "swebench":
+        return _evaluate_single_official_swebench(iid=iid, patch=patch, cfg=cfg, traj_dir=traj_dir, eval_report_path=eval_report_path)
     single_pred = traj_dir / "pred_single.json"
     atomic_write_json(single_pred, {iid: {"model_name_or_path": cfg.canonical_model, "model_patch": patch}})
     eval_out = cfg.output_dir / "eval_logs"
@@ -681,7 +717,7 @@ def _maybe_evaluate_single(
     except subprocess.TimeoutExpired:
         _cleanup_eval_containers_for(iid)
         return None, "EVAL_TIMEOUT"
-    resolved = _read_resolved(eval_report_path)
+    resolved = _read_resolved(eval_report_path, iid=iid)
     if resolved is None and (proc.returncode != 0 or proc.stderr):
         (traj_dir / "eval_error.txt").write_text(
             f"returncode={proc.returncode}\nSTDOUT:\n{(proc.stdout or '')[-4000:]}\nSTDERR:\n{(proc.stderr or '')[-4000:]}\n",
@@ -690,18 +726,117 @@ def _maybe_evaluate_single(
     return resolved, ("OK" if resolved is not None else "MISSING")
 
 
-def _cleanup_eval_containers_for(iid: str) -> None:
-    proc = subprocess.run(
-        ["docker", "ps", "-aq", "--filter", f"name=git-launch-{iid}"],
-        capture_output=True, text=True, check=False,
+def _evaluate_single_official_swebench(
+    *,
+    iid: str,
+    patch: str,
+    cfg: SweBenchLiveConfig,
+    traj_dir: Path,
+    eval_report_path: Path,
+) -> tuple[bool | None, str]:
+    """Run official `swebench.harness.run_evaluation` for one instance with isolated run_id."""
+    single_pred = traj_dir / "pred_single.json"
+    atomic_write_json(
+        single_pred,
+        [{"instance_id": iid, "model_name_or_path": cfg.canonical_model, "model_patch": patch}],
     )
-    cids = [c.strip() for c in (proc.stdout or "").splitlines() if c.strip()]
-    if cids:
-        subprocess.run(["docker", "rm", "-f", *cids], capture_output=True, check=False)
+    eval_out = cfg.output_dir / "eval_logs"
+    eval_out.mkdir(parents=True, exist_ok=True)
+    reports_dir = eval_out / "_run_reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    run_id = f"bothy-{iid.lower().replace('_', '-').replace('/', '-')}"
+    cmd = [
+        str(cfg.eval_python), "-m", "swebench.harness.run_evaluation",
+        "--dataset_name", cfg.dataset,
+        "--split", cfg.split,
+        "--predictions_path", str(single_pred),
+        "--instance_ids", iid,
+        "--max_workers", "1",
+        "--timeout", str(cfg.eval_timeout_sec),
+        "--run_id", run_id,
+        "--report_dir", str(reports_dir),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(eval_out),
+            timeout=cfg.eval_timeout_sec + 180,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        _cleanup_eval_containers_for(iid)
+        return None, "EVAL_TIMEOUT"
+
+    sanitized_model = cfg.canonical_model.replace("/", "__")
+    src_dir = eval_out / "logs" / "run_evaluation" / run_id / sanitized_model / iid
+    dst_dir = eval_report_path.parent
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for fname in ("report.json", "test_output.txt", "run_instance.log", "eval.sh", "patch.diff"):
+        src_file = src_dir / fname
+        if src_file.is_file():
+            shutil.copyfile(src_file, dst_dir / fname)
+
+    resolved = _read_resolved(eval_report_path, iid=iid)
+    if resolved is None and (proc.returncode != 0 or proc.stderr or proc.stdout):
+        (traj_dir / "eval_error.txt").write_text(
+            f"returncode={proc.returncode}\nSTDOUT:\n{(proc.stdout or '')[-4000:]}\nSTDERR:\n{(proc.stderr or '')[-4000:]}\n",
+            encoding="utf-8",
+        )
+    return resolved, ("OK" if resolved is not None else "MISSING")
+
+
+def _cleanup_eval_containers_for(iid: str) -> None:
+    for prefix in (f"git-launch-{iid}", f"sweb.eval.{iid.lower()}"):
+        proc = subprocess.run(
+            ["docker", "ps", "-aq", "--filter", f"name={prefix}"],
+            capture_output=True, text=True, check=False,
+        )
+        cids = [c.strip() for c in (proc.stdout or "").splitlines() if c.strip()]
+        if cids:
+            subprocess.run(["docker", "rm", "-f", *cids], capture_output=True, check=False)
 
 
 def _collect_official_results(cfg: SweBenchLiveConfig, preds_path: Path, instance_ids: list[str]) -> None:
     eval_out = cfg.output_dir / "eval_logs"
+    if cfg.harness == "swebench":
+        resolved_ids: list[str] = []
+        unresolved_ids: list[str] = []
+        empty_patch_ids: list[str] = []
+        error_ids: list[str] = []
+        preds_data = _load_existing_records(cfg.output_dir)
+        for iid in instance_ids:
+            patch = str((preds_data.get(iid) or {}).get("model_patch") or "")
+            if not patch.strip():
+                empty_patch_ids.append(iid)
+                continue
+            verdict = _read_resolved(eval_out / iid / "report.json", iid=iid)
+            if verdict is True:
+                resolved_ids.append(iid)
+            elif verdict is False:
+                unresolved_ids.append(iid)
+            else:
+                error_ids.append(iid)
+        atomic_write_json(
+            cfg.output_dir / "results.json",
+            {
+                "total_instances": len(instance_ids),
+                "submitted_instances": len(instance_ids),
+                "completed_instances": len(resolved_ids) + len(unresolved_ids),
+                "resolved_instances": len(resolved_ids),
+                "unresolved_instances": len(unresolved_ids),
+                "empty_patch_instances": len(empty_patch_ids),
+                "error_instances": len(error_ids),
+                "resolved_ids": sorted(resolved_ids),
+                "unresolved_ids": sorted(unresolved_ids),
+                "empty_patch_ids": sorted(empty_patch_ids),
+                "error_ids": sorted(error_ids),
+            },
+        )
+        return
     cmd = [
         str(cfg.eval_python), "-m", "evaluation.evaluation",
         "--dataset", cfg.dataset, "--split", cfg.split,
@@ -755,7 +890,7 @@ def _prune_inactive_swebench_images(protected: set[str], disk_cond: threading.Co
         if len(parts) != 4:
             continue
         repo, tag, digest, img_id = parts
-        if not repo.startswith("starryzhang/sweb.eval."):
+        if not repo.startswith(("starryzhang/sweb.eval.", "swebench/sweb.eval.")):
             continue
         target_ref = f"{repo}:{tag}" if tag and tag != "<none>" else (f"{repo}@{digest}" if digest and digest != "<none>" else img_id)
         with disk_cond:
@@ -763,6 +898,79 @@ def _prune_inactive_swebench_images(protected: set[str], disk_cond: threading.Co
             if _is_image_protected(repo, tag, digest, img_id, live_protected):
                 continue
             subprocess.run(["docker", "rmi", "-f", target_ref], capture_output=True, check=False)
+
+
+def _is_docker_rate_limit_error(err: str) -> bool:
+    low = err.lower()
+    return "429" in low or "too many requests" in low or "toomanyrequests" in low
+
+
+def _probe_docker_hub_remaining(image: str, timeout_sec: float = 10.0) -> int | None:
+    """Zero-quota HEAD check against Docker Hub registry for `ratelimit-remaining`."""
+    no_digest = image.split("@", 1)[0]
+    repo = no_digest.rsplit(":", 1)[0] if ":" in no_digest.rsplit("/", 1)[-1] else no_digest
+    try:
+        tok_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
+        with urllib.request.urlopen(urllib.request.Request(tok_url), timeout=timeout_sec) as resp:
+            token = json.loads(resp.read())["token"]
+        req = urllib.request.Request(
+            f"https://registry-1.docker.io/v2/{repo}/manifests/latest",
+            method="HEAD",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.docker.distribution.manifest.v2+json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            hdr = resp.headers.get("ratelimit-remaining") or ""
+            if hdr:
+                return int(hdr.split(";", 1)[0].strip())
+    except Exception:
+        return None
+    return None
+
+
+class _DockerPullRateLimiter:
+    """Coordinates shared backoff across workers when Docker Hub returns HTTP 429."""
+
+    def __init__(self, cooldown_sec: float = 60.0) -> None:
+        self._lock = threading.Lock()
+        self._cooldown_sec = cooldown_sec
+        self._cooldown_until = 0.0
+        self._last_log_at = 0.0
+
+    def wait_if_cooling_down(self, image: str) -> None:
+        while True:
+            with self._lock:
+                remaining_wait = self._cooldown_until - time.monotonic()
+            if remaining_wait <= 0:
+                return
+            time.sleep(min(remaining_wait, 15.0))
+            with self._lock:
+                if time.monotonic() >= self._cooldown_until:
+                    rem = _probe_docker_hub_remaining(image)
+                    if rem is not None and rem <= 0:
+                        now = time.monotonic()
+                        self._cooldown_until = now + self._cooldown_sec
+                        if now - self._last_log_at >= 55.0:
+                            self._last_log_at = now
+                            print(
+                                f"[bothy-swebench-live] docker hub quota still 0; waiting another {int(self._cooldown_sec)}s...",
+                                flush=True,
+                            )
+                        continue
+                    return
+
+    def note_rate_limited(self, image: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._cooldown_until = max(self._cooldown_until, now + self._cooldown_sec)
+            if now - self._last_log_at >= 55.0:
+                self._last_log_at = now
+                print(
+                    f"[bothy-swebench-live] docker hub 429 rate-limited on {image}; cooling down {int(self._cooldown_sec)}s...",
+                    flush=True,
+                )
 
 
 def _acquire_and_pull_image(
@@ -776,39 +984,59 @@ def _acquire_and_pull_image(
     est_unpacked_bytes: int = 4 * 1024**3,
     allow_prune: bool = True,
     retries: int = 3,
+    rate_limiter: _DockerPullRateLimiter | None = None,
+    max_rate_limit_waits: int = 90,
 ) -> None:
     gate = disk_gate or DiskBudgetGate(disk_cond=disk_cond, active_images=active_images)
+    limiter = rate_limiter or _DockerPullRateLimiter()
     with repo_lock:
         with disk_cond:
             inspect = subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False)
             if inspect.returncode == 0:
                 active_images[image] = active_images.get(image, 0) + 1
                 return
-        with pull_sem:
-            gate.reserve_for_pull(
-                image,
-                est_unpacked_bytes,
-                allow_prune=allow_prune,
-                prune_fn=lambda protected: _prune_inactive_swebench_images(protected, disk_cond, active_images),
-            )
-            last_err = ""
-            try:
-                for attempt in range(retries):
+        non_rl_failures = 0
+        rl_waits = 0
+        last_err = ""
+        while True:
+            limiter.wait_if_cooling_down(image)
+            rate_limited = False
+            with pull_sem:
+                gate.reserve_for_pull(
+                    image,
+                    est_unpacked_bytes,
+                    allow_prune=allow_prune,
+                    prune_fn=lambda protected: _prune_inactive_swebench_images(protected, disk_cond, active_images),
+                )
+                try:
                     try:
-                        proc = subprocess.run(["docker", "pull", image], timeout=1200, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                        proc = subprocess.run(
+                            ["docker", "pull", image],
+                            timeout=1200, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                        )
                         if proc.returncode == 0:
                             return
                         last_err = (proc.stderr or proc.stdout or "").strip()
                     except subprocess.TimeoutExpired:
                         last_err = "docker pull timed out after 1200s"
-                    if attempt + 1 < retries:
-                        time.sleep(3 * (attempt + 1))
+                    rate_limited = _is_docker_rate_limit_error(last_err)
+                    _release_image(image=image, iid="", remove=False, disk_cond=disk_cond, active_images=active_images)
+                except Exception:
+                    _release_image(image=image, iid="", remove=False, disk_cond=disk_cond, active_images=active_images)
+                    raise
+                finally:
+                    gate.mark_pull_finished(image)
+
+            if rate_limited:
+                rl_waits += 1
+                if rl_waits > max_rate_limit_waits:
+                    raise RuntimeError(f"docker pull rate-limited after {rl_waits} waits for {image}: {last_err}")
+                limiter.note_rate_limited(image)
+                continue
+            non_rl_failures += 1
+            if non_rl_failures >= retries:
                 raise RuntimeError(f"docker pull failed for {image}: {last_err}")
-            except Exception:
-                _release_image(image=image, iid="", remove=False, disk_cond=disk_cond, active_images=active_images)
-                raise
-            finally:
-                gate.mark_pull_finished(image)
+            time.sleep(3 * non_rl_failures)
 
 
 def _release_image(
@@ -818,6 +1046,7 @@ def _release_image(
     remove: bool,
     disk_cond: threading.Condition,
     active_images: dict[str, int],
+    harness: str = "swebench-live",
 ) -> None:
     with disk_cond:
         remaining = active_images.get(image, 1) - 1
@@ -826,7 +1055,7 @@ def _release_image(
             if remove:
                 subprocess.run(["docker", "rmi", "-f", image], capture_output=True, check=False)
                 if iid:
-                    fallback = default_image_name(iid)
+                    fallback = default_image_name(iid, harness)
                     if fallback != image:
                         subprocess.run(["docker", "rmi", "-f", fallback], capture_output=True, check=False)
         else:
@@ -843,11 +1072,16 @@ def _first_error_code(result: dict[str, Any]) -> str | None:
     return None
 
 
-def _read_resolved(report_path: Path) -> bool | None:
+def _read_resolved(report_path: Path, iid: str | None = None) -> bool | None:
     if not report_path.is_file():
         return None
     try:
-        val = json.loads(report_path.read_text(encoding="utf-8")).get("resolved")
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        val = data.get("resolved")
+        if val is None and iid and isinstance(data.get(iid), dict):
+            val = data[iid].get("resolved")
         return bool(val) if val is not None else None
     except (OSError, json.JSONDecodeError):
         return None
@@ -897,9 +1131,9 @@ def _summary_to_json(summary: InstanceRolloutSummary) -> dict[str, Any]:
     return out
 
 
-def _summary_from_cached(meta_path: Path, eval_report_path: Path) -> InstanceRolloutSummary:
+def _summary_from_cached(meta_path: Path, eval_report_path: Path, iid: str | None = None) -> InstanceRolloutSummary:
     raw = json.loads(meta_path.read_text(encoding="utf-8"))
-    resolved = _read_resolved(eval_report_path)
+    resolved = _read_resolved(eval_report_path, iid=iid or str(raw.get("instance_id") or ""))
     if resolved is not None:
         raw["resolved"] = resolved
         raw.setdefault("evaluation_status", "OK")

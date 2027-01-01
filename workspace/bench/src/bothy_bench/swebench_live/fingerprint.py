@@ -81,7 +81,7 @@ def build_run_fingerprint(
     *,
     bothy_repo_dir: Path,
     runtime_repo_dir: Path | None,
-    swebench_repo_dir: Path,
+    swebench_repo_dir: Path | None,
     bothy_cache_dir: Path,
     dataset: str,
     split: str,
@@ -101,10 +101,11 @@ def build_run_fingerprint(
     cooperative_wall_clock_margin_sec: int | None = 120,
     strict_verification: bool = True,
     coding_soft_budget_tokens: int | None = None,
+    harness: str | None = None,
 ) -> dict[str, Any]:
     """Build a secret-free run fingerprint persisted as `run_fingerprint.json`."""
     ids_digest = hashlib.sha256("\n".join(instance_ids).encode("utf-8")).hexdigest()
-    return {
+    fp: dict[str, Any] = {
         "schema_version": 1,
         "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         **_git_identity(bothy_repo_dir, "bothy"),
@@ -113,7 +114,11 @@ def build_run_fingerprint(
             if runtime_repo_dir is not None
             else {"runtime_git_sha": None, "runtime_dirty": None, "runtime_dirty_diff_sha256": None}
         ),
-        **_git_identity(swebench_repo_dir, "swebench"),
+        **(
+            _git_identity(swebench_repo_dir, "swebench")
+            if swebench_repo_dir is not None
+            else {"swebench_git_sha": None, "swebench_dirty": None, "swebench_dirty_diff_sha256": None}
+        ),
         "deployed_jars": hash_deployed_jars(bothy_cache_dir),
         "dataset": dataset,
         "split": split,
@@ -135,6 +140,9 @@ def build_run_fingerprint(
         "strict_verification": strict_verification,
         "coding_soft_budget_tokens": coding_soft_budget_tokens,
     }
+    if harness and harness != "swebench-live":
+        fp["harness"] = harness
+    return fp
 
 
 def fingerprints_compatible_for_resume(

@@ -10,12 +10,13 @@ from .runner import SweBenchLiveConfig, run_swebench_live
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run Bothy on SWE-bench-Live (Lite / MultiLang).")
+    parser = argparse.ArgumentParser(description="Run Bothy on SWE-bench-Live or official SWE-bench (Lite / Full).")
+    parser.add_argument("--harness", choices=("swebench-live", "swebench"), default="swebench-live")
     parser.add_argument("--dataset", default="SWE-bench-Live/SWE-bench-Live")
     parser.add_argument("--split", default="lite")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--bothy-cache-dir", type=Path, default=Path.home() / ".cache" / "bothy-linux-x64")
-    parser.add_argument("--swebench-repo-dir", type=Path, required=True)
+    parser.add_argument("--swebench-repo-dir", type=Path, default=None)
     parser.add_argument("--eval-python", type=Path, default=Path.home() / ".venvs" / "swebench-live" / "bin" / "python")
     parser.add_argument("--protocol", default="anthropic")
     parser.add_argument("--api", default="anthropic-messages")
@@ -39,8 +40,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.manifest is not None and (args.limit is not None or args.instance_ids is not None):
         parser.error("--manifest cannot be combined with --limit or --instance-ids.")
+    if args.harness == "swebench-live" and args.swebench_repo_dir is None:
+        parser.error("--swebench-repo-dir is required when --harness=swebench-live.")
 
     cfg = SweBenchLiveConfig(
+        harness=args.harness,
         dataset=args.dataset,
         split=args.split,
         output_dir=args.output_dir,

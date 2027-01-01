@@ -112,6 +112,86 @@ def _render_turn_lines(turn_idx: int, turn: dict[str, Any]) -> list[str]:
     return out
 
 
+def build_trajectory_json(
+    *,
+    instance_id: str,
+    model_name: str,
+    reasoning_effort: str | None,
+    prompt: str,
+    result: dict[str, Any],
+    patch: str,
+) -> dict[str, Any]:
+    """Build a structured chat/mini-SWE-agent-compatible trajectory JSON with full tool args, outputs, and stats."""
+    inp, out, cache = extract_token_totals(result)
+    uncached = max(inp - cache, 0)
+    cost_usd = round(
+        (uncached * 0.28 + cache * 0.028 + out * 0.42) / 1_000_000.0,
+        6,
+    )
+    messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+    tool_calls = 0
+    for turn in result.get("turns") or []:
+        if not isinstance(turn, dict):
+            continue
+        for ev in turn.get("trace") or []:
+            if not isinstance(ev, dict):
+                continue
+            kind = ev.get("kind", "")
+            if kind == "tool_completed":
+                tool_calls += 1
+                tool_name = str(ev.get("tool") or "unknown")
+                args_json = str(ev.get("argumentsJson") or "").strip()
+                output = str(ev.get("output") or "").strip()
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": f"Tool call: `{tool_name}`\n```json\n{args_json}\n```",
+                    }
+                )
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": f"<tool_output name=\"{tool_name}\" status=\"{ev.get('status', 'ok')}\">\n{output}\n</tool_output>",
+                    }
+                )
+            elif kind == "turn_failed":
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": f"[FAILED] {ev.get('code', '')}: {ev.get('message', '')}",
+                    }
+                )
+        final_resp = str(turn.get("finalResponse") or "").strip()
+        if final_resp:
+            messages.append({"role": "assistant", "content": final_resp})
+    metrics = result.get("metrics") if isinstance(result.get("metrics"), dict) else {}
+    model_calls = int(metrics.get("modelCalls") or 0)
+    if model_calls <= 0 and isinstance(metrics.get("turns"), list):
+        model_calls = sum(int(t.get("modelRounds") or 0) for t in metrics["turns"] if isinstance(t, dict))
+    api_calls = model_calls if model_calls > 0 else max(1, tool_calls + 1)
+    return {
+        "instance_id": instance_id,
+        "info": {
+            "agent": f"Bothy ({result.get('runtimeVersion', 'unknown')})",
+            "model": model_name,
+            "reasoning_effort": reasoning_effort or "default",
+            "status": result.get("status"),
+            "ok": bool(result.get("ok")),
+            "duration_ms": result.get("durationMs", 0),
+            "submission": patch,
+            "model_stats": {
+                "api_calls": api_calls,
+                "tool_calls": tool_calls,
+                "input_tokens": inp,
+                "cached_tokens": cache,
+                "output_tokens": out,
+                "instance_cost": cost_usd,
+            },
+        },
+        "messages": messages,
+    }
+
+
 def atomic_write_json(path: Path, payload: Any) -> None:
     """Write JSON atomically via temp file + os.replace to survive interruption safely."""
     path.parent.mkdir(parents=True, exist_ok=True)
