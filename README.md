@@ -7,7 +7,7 @@
 
 **English** | [中文](README.zh-CN.md)
 
-**Bothy is a cross-platform AI agent suite built on [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime) (`cc.noharry:agent-*` 1.0 on Maven Central).** One pure-Kotlin multiplatform runtime, one `.flog` binary session engine (zero SQLite), and one JSON-RPC app-server protocol power **four native surfaces** across desktop terminals, desktop GUI, mobile phones, and Android tablets / car head units.
+**Bothy is a cross-platform AI agent suite built on [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime) (`cc.noharry:agent-*` on Maven Central).** One pure-Kotlin multiplatform runtime, one `.flog` binary session engine (zero SQLite), and one JSON-RPC app-server protocol power **four native surfaces** across desktop terminals, desktop GUI, mobile phones, and Android tablets / car head units.
 
 > A *bothy* is a small Scottish mountain shelter open to any traveller; Bothy lives in one. · **Status: 0.x, actively developed (MIT).**
 
@@ -103,9 +103,9 @@ Hands-free voice assistant, on-device wake word, Doubao realtime speech, AMap mu
 
 ## Shared Architecture
 
-Every surface talks to a local or embedded `AppServer` strictly over JSON-RPC 2.0 (`cc.noharry:agent-app-protocol`) powered by **[KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)** (`1.0.0` on Maven Central):
+Every surface talks to a local or embedded `AppServer` strictly over JSON-RPC 2.0 (`cc.noharry:agent-app-protocol`) powered by **[KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)** (`cc.noharry:agent-*` on Maven Central):
 
-- **Core runtime (`cc.noharry:agent-{runtime,kit,app-protocol,bom}` `1.0.0`)**: pure-Kotlin `.flog` binary session storage (zero SQLite across the entire stack), 9 model wire protocols & 40+ providers, MCP, ACP, A2A, Swarm/Board, Markdown memory, tiered compaction, and trajectory replay.
+- **Core runtime (`cc.noharry:agent-{runtime,kit,app-protocol,bom}`)**: pure-Kotlin `.flog` binary session storage (zero SQLite across the entire stack), 9 model wire protocols & 40+ providers, MCP, ACP, A2A, Swarm/Board, Markdown memory, tiered compaction, and trajectory replay.
 - **Desktop (`workspace/apps/desktop/`)**: `bothy-tui`, `bothy-desktop-gui`, `bothy-desktop-server`, `bothy-desktop-protocol`, `bothy-desktop-tools` (hardened path guard, transactional `apply_patch`, pure-Kotlin CAS undo checkpoints, Git worktrees, stdio MCP), `bothy-desktop-process`, and npm CLI wrapper (`workspace/apps/desktop/npm/`).
 - **Mobile & Shared UI (`workspace/apps/android/` + `workspace/apps/ios/`)**: `bothy-ui`, `bothy-client`, `bothy-mobile-core`, `bothy-mobile-server`, `bothy-mobile-android`, `bothy-ios-framework`, and `workspace/apps/ios/BothyKmp`.
 - **Tablet & Car (`workspace/apps/android/`)**: `bothy-app`, `bothy-server`, `bothy-protocol`, `bothy-voice` (sherpa-onnx), `bothy-llm` (llama.cpp), `bothy-playground`, plus standalone first-party plugins in `workspace/apps/android/plugins/` (cards, pages, memory, images, plans, A2A, device capabilities).
@@ -114,7 +114,7 @@ Every surface talks to a local or embedded `AppServer` strictly over JSON-RPC 2.
 
 ## Building & Validation
 
-Bothy resolves `cc.noharry:agent-*` directly from Maven Central (`agentRuntimeVersion=1.0.0` in `workspace/apps/{android,desktop}/gradle.properties`). Pass `-PagentRuntimeDir=/path/to/kmp-agent-runtime` (or `-PagentRuntimeRepo=<dir>`) to develop against a local runtime checkout.
+Bothy resolves `cc.noharry:agent-*` at `agentRuntimeVersion` in `workspace/apps/{android,desktop}/gradle.properties` (Maven Central for releases, `mavenLocal()` for `-SNAPSHOT`). Pass `-PagentRuntimeDir=/path/to/kmp-agent-runtime` (or `-PagentRuntimeRepo=<dir>`) to develop against a local runtime checkout.
 
 ```bash
 # Desktop CLI, server & GUI tests + boundary gates
@@ -124,10 +124,10 @@ Bothy resolves `cc.noharry:agent-*` directly from Maven Central (`agentRuntimeVe
 (cd workspace/apps/android && ./gradlew assembleDebug checkModuleBoundaries checkPluginsStandAlone)
 
 # iOS framework & simulator build/tests (macOS + Xcode)
-(cd workspace/apps/ios && ./scripts/verify_ios.sh --build --test)
+(cd workspace/apps/ios && ./scripts/verify_ios.sh --all)
 
-# Full repository verification (Android, iOS on macOS, Desktop, Node CLI tests, bench & hygiene gates)
-python3 scripts/validate.py
+# Full repository verification (hygiene, quality, script & Node tests, Desktop, bench, Android/KMP build+lint+tests, iOS on macOS)
+python3 scripts/check.py --all
 ```
 
 ### Requirements

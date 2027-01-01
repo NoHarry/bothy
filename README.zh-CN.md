@@ -7,7 +7,7 @@
 
 [English](README.md) | **中文**
 
-**Bothy 是基于 [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)（Maven Central `cc.noharry:agent-*` `1.0.0`）打造的跨平台 AI Agent 应用套件。** 一套纯 Kotlin 跨平台运行时、一套零 SQLite 的 `.flog` 二进制会话引擎、一套解耦 JSON-RPC 协议，原生覆盖 **Desktop TUI**、**Desktop GUI**、**Mobile（Android & iOS）** 以及 **Android 平板与车机** 四大形态。
+**Bothy 是基于 [KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)（Maven Central `cc.noharry:agent-*`）打造的跨平台 AI Agent 应用套件。** 一套纯 Kotlin 跨平台运行时、一套零 SQLite 的 `.flog` 二进制会话引擎、一套解耦 JSON-RPC 协议，原生覆盖 **Desktop TUI**、**Desktop GUI**、**Mobile（Android & iOS）** 以及 **Android 平板与车机** 四大形态。
 
 > Bothy（苏格兰山间小屋）向所有路人开放，小博就住在里面。 · **状态：0.x，持续开发中（MIT 开源）。**
 
@@ -103,9 +103,9 @@ bothy
 
 ## 统一架构
 
-四端前端全部严格通过 JSON-RPC 2.0 协议（`cc.noharry:agent-app-protocol`）与本地或进程内 `AppServer` 通信，底层共享 **[KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)**（Maven Central `1.0.0`）：
+四端前端全部严格通过 JSON-RPC 2.0 协议（`cc.noharry:agent-app-protocol`）与本地或进程内 `AppServer` 通信，底层共享 **[KMP Agent Runtime](https://github.com/NoHarry/kmp-agent-runtime)**（Maven Central `cc.noharry:agent-*`）：
 
-- **共享内核（`cc.noharry:agent-{runtime,kit,app-protocol,bom}` `1.0.0`）**：纯 Kotlin `.flog` 二进制会话日志（全栈零 SQLite）、9 种模型线协议与 40+ 供应商适配、MCP、ACP、A2A、Swarm/Board、Markdown 记忆、分层压缩与轨迹回放。
+- **共享内核（`cc.noharry:agent-{runtime,kit,app-protocol,bom}`）**：纯 Kotlin `.flog` 二进制会话日志（全栈零 SQLite）、9 种模型线协议与 40+ 供应商适配、MCP、ACP、A2A、Swarm/Board、Markdown 记忆、分层压缩与轨迹回放。
 - **桌面端（`workspace/apps/desktop/`）**：`bothy-tui`、`bothy-desktop-gui`、`bothy-desktop-server`、`bothy-desktop-protocol`、`bothy-desktop-tools`（路径防逃逸、事务 `apply_patch`、纯 Kotlin CAS 文件撤销检查点、Git Worktree、stdio MCP）、`bothy-desktop-process` 及 npm 包装层（`workspace/apps/desktop/npm/`）。
 - **独立手机版与共享 UI（`workspace/apps/android/` + `workspace/apps/ios/`）**：`bothy-ui`、`bothy-client`、`bothy-mobile-core`、`bothy-mobile-server`、`bothy-mobile-android`、`bothy-ios-framework` 与 `workspace/apps/ios/BothyKmp`。
 - **平板与车机（`workspace/apps/android/`）**：`bothy-app`、`bothy-server`、`bothy-protocol`、`bothy-voice`（sherpa-onnx）、`bothy-llm`（llama.cpp）、`bothy-playground`，以及可独立复用的第一方插件模块 `workspace/apps/android/plugins/`（卡片、画页面、记忆、生图、计划、A2A、设备能力）。
@@ -114,7 +114,7 @@ bothy
 
 ## 构建与本地校验
 
-Bothy 默认按 `workspace/apps/{android,desktop}/gradle.properties` 中的 `agentRuntimeVersion=1.0.0` 直接从 Maven Central 解析 `cc.noharry:agent-*`；本地联调内核源码时传入 `-PagentRuntimeDir=/path/to/kmp-agent-runtime`（或 `-PagentRuntimeRepo=<目录>`）即可。
+Bothy 按 `workspace/apps/{android,desktop}/gradle.properties` 中的 `agentRuntimeVersion` 解析 `cc.noharry:agent-*`（稳定版走 Maven Central，`-SNAPSHOT` 自动走 `mavenLocal()`）；本地联调内核源码时传入 `-PagentRuntimeDir=/path/to/kmp-agent-runtime`（或 `-PagentRuntimeRepo=<目录>`）即可。
 
 ```bash
 # 桌面端 CLI / Server / GUI 单测与边界校验
@@ -124,10 +124,10 @@ Bothy 默认按 `workspace/apps/{android,desktop}/gradle.properties` 中的 `age
 (cd workspace/apps/android && ./gradlew assembleDebug checkModuleBoundaries checkPluginsStandAlone)
 
 # iOS 框架编译与模拟器测试（需 macOS + Xcode）
-(cd workspace/apps/ios && ./scripts/verify_ios.sh --build --test)
+(cd workspace/apps/ios && ./scripts/verify_ios.sh --all)
 
-# 全仓完整校验（Android、macOS 下的 iOS、Desktop、Node CLI 单测、Bench 与代码卫生门禁）
-python3 scripts/validate.py
+# 全仓完整校验（公开仓卫生、质量门禁、脚本与 Node 单测、Desktop、Bench、Android/KMP 编译/Lint/单测与 macOS 下的 iOS）
+python3 scripts/check.py --all
 ```
 
 ### 环境要求

@@ -1,3 +1,3 @@
 @AGENTS.md
 
-<!-- Harness adapter only. Do not add project rules here; update AGENTS.md. -->
+<!-- Thin adapter only. Update AGENTS.md instead of adding rules here. -->

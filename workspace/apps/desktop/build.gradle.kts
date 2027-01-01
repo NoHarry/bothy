@@ -73,6 +73,58 @@ fun desktopFrontendViolations(frontend: Project, label: String, allowedExternalB
     }
 }
 
+val serverAgentImports = setOf(
+    "cc.noharry.agent.AgentRuntime",
+    "cc.noharry.agent.Approval",
+    "cc.noharry.agent.ApprovalPolicy",
+    "cc.noharry.agent.ApprovalScope",
+    "cc.noharry.agent.ApprovalState",
+    "cc.noharry.agent.InputOrigin",
+    "cc.noharry.agent.InputPart",
+    "cc.noharry.agent.MessagePhase",
+    "cc.noharry.agent.Question",
+    "cc.noharry.agent.SteerOptions",
+    "cc.noharry.agent.TurnInput",
+    "cc.noharry.agent.TurnOptions",
+    "cc.noharry.agent.TurnStatus",
+    "cc.noharry.agent.Usage",
+    "cc.noharry.agent.acp.",
+    "cc.noharry.agent.appserver.",
+    "cc.noharry.agent.kit.",
+    "cc.noharry.agent.mcp.",
+    "cc.noharry.agent.model.",
+    "cc.noharry.agent.models.",
+    "cc.noharry.agent.runtime.",
+    "cc.noharry.agent.session.",
+    "cc.noharry.agent.spi.",
+    "cc.noharry.agent.store.",
+    "cc.noharry.agent.transport.",
+    "cc.noharry.agent.vfs.",
+)
+
+val importPart = """(?:[A-Za-z0-9_*]+|`[^`\r\n]+`)"""
+val importRe = Regex("""\bimport\s+(?:static\s+)?($importPart(?:\s*\.\s*$importPart)*)""")
+// Match literals and comments in source order so comment delimiters inside strings are inert.
+val nonCode = Regex("""//[^\r\n]*|/\*[\s\S]*?\*/|"{3}[\s\S]*?"{3,}|"(?:\\.|[^"\\])*+"|'(?:\\.|[^'\\])*+'""")
+
+fun disallowedAgentImports(source: String, allowed: Set<String>): List<String> =
+    importRe.findAll(nonCode.replace(source, " "))
+        .map { it.groupValues[1].replace("`", "").replace(Regex("""\s+"""), "") }
+        .filter { imp ->
+            imp.startsWith("cc.noharry.agent.") && allowed.none { prefix ->
+                if (prefix.endsWith(".")) imp.startsWith(prefix) else imp == prefix || imp.startsWith("$prefix.")
+            }
+        }
+        .toList()
+
+fun agentImportViolations(module: Project, allowedAgentPrefixes: Set<String>): List<String> = buildList {
+    module.fileTree("src/main").matching { include("**/*.kt", "**/*.java") }.forEach { source ->
+        for (imp in disallowedAgentImports(source.readText(), allowedAgentPrefixes)) {
+            add("${module.path} (${source.name}) imports disallowed SDK namespace: $imp")
+        }
+    }
+}
+
 tasks.register("checkDesktopBoundaries") {
     group = "verification"
     description = "Verify compile and runtime dependency boundaries across desktop modules."
@@ -152,10 +204,39 @@ tasks.register("checkDesktopBoundaries") {
             }
         }
 
+        // Source-level per-layer SDK import allowlists (aligned with former harness.yaml layers).
+        found += agentImportViolations(project(":bothy-desktop-server"), serverAgentImports)
+        found += agentImportViolations(
+            project(":bothy-desktop-protocol"),
+            setOf("cc.noharry.agent.appserver.protocol."),
+        )
+        found += agentImportViolations(
+            project(":bothy-desktop-tools"),
+            setOf(
+                "cc.noharry.agent.kit.",
+                "cc.noharry.agent.mcp.",
+                "cc.noharry.agent.spi.",
+                "cc.noharry.agent.vfs.",
+            ),
+        )
+        found += agentImportViolations(project(":bothy-desktop-process"), emptySet())
+
         found.distinct()
     }
     inputs.property("violations", violations)
     doLast {
+        val store = "cc.noharry.agent.store.SessionStore"
+        val sample = "import cc.noharry.`agent`.store.SessionStore as Store; // import $store\n" +
+            "/* import $store */ val example = \"import $store\"\n" +
+            "val raw = \"\"\"\nimport $store\n\"\"\""
+        check(disallowedAgentImports(sample, emptySet()) == listOf(store))
+        check(disallowedAgentImports(sample, serverAgentImports).isEmpty())
+        check(
+            disallowedAgentImports(
+                "import cc.noharry.agent.Approval; import cc.noharry.agent.ApprovalExtra; import cc.noharry.agent.*",
+                serverAgentImports,
+            ) == listOf("cc.noharry.agent.ApprovalExtra", "cc.noharry.agent.*")
+        )
         val found = violations.get()
         check(found.isEmpty()) { "Desktop module boundary violations:\n${found.joinToString("\n")}" }
     }

@@ -29,8 +29,8 @@ bothy-app         Android application：控制台、手机、悬浮窗、设置�
 ```
 
 - 依赖只能向下：两个协议模块不依赖 Android 和 SDK，`bothy-protocol` 依赖 `agent-app-protocol`；`agent-app-server` 依赖 SDK 和 `agent-app-protocol`（不依赖 `bothy-protocol`），不依赖 `bothy-voice`、`bothy-llm` 和 Compose；`bothy-server` 再加上 `bothy-protocol`、`bothy-voice`、`bothy-llm` 和 `agent-app-server`（`implementation`）；`bothy-app` 依赖 `bothy-protocol` 和 `bothy-server`，看不到 SDK、`agent-app-server` 和服务端的 `internal`。
-- 包名：`cc.noharry.agent.appserver.protocol.*`、`cc.noharry.bothy.protocol.*`、`cc.noharry.agent.appserver.*`、`cc.noharry.bothy.server.*`、`cc.noharry.bothy.app.*`（独立手机版为 `cc.noharry.bothy.mobile.server.*` / `cc.noharry.bothy.mobile.*`）。`agent-app-protocol`、`agent-app-server` 和示例 App 在运行时仓（实验性，由 `agent-bom` 按 `gradle.properties` 中的 `agentRuntimeVersion=1.0.0-SNAPSHOT` 对齐，`-SNAPSHOT` 默认走 `mavenLocal()`）。第一方插件在本仓 `plugins/`，沿用 `cc.noharry.agent.appserver.*` 和 `cc.noharry.agent.device.*` 包名。
-- 前端绕过协议直接调逻辑，编译就过不了：`bothy-server` 的实现一律 `internal`，`agent-app-server` 只公开宿主要用的东西（见下文的 API 清单），本仓依赖它的只有宿主 `bothy-server`，`bothy-app` 看不到它。`harness.yaml` 的架构层和 `lint-arch` 再按包前缀查一遍 Bothy 的模块；运行时仓的 `checkAppServerLayering` 不许它的模块提到 Bothy 的包。
+- 包名：`cc.noharry.agent.appserver.protocol.*`、`cc.noharry.bothy.protocol.*`、`cc.noharry.agent.appserver.*`、`cc.noharry.bothy.server.*`、`cc.noharry.bothy.app.*`（独立手机版为 `cc.noharry.bothy.mobile.server.*` / `cc.noharry.bothy.mobile.*`）。`agent-app-protocol`、`agent-app-server` 和示例 App 在运行时仓（实验性，由 `agent-bom` 按 `gradle.properties` 中的 `agentRuntimeVersion` 对齐，`-SNAPSHOT` 默认走 `mavenLocal()`）。第一方插件在本仓 `plugins/`，沿用 `cc.noharry.agent.appserver.*` 和 `cc.noharry.agent.device.*` 包名。
+- 前端绕过协议直接调逻辑，编译就过不了：`bothy-server` 的实现一律 `internal`，`agent-app-server` 只公开宿主要用的东西（见下文的 API 清单），本仓依赖它的只有宿主 `bothy-server`，`bothy-app` 看不到它。Gradle `checkModuleBoundaries` / `checkPluginsStandAlone` 与 `ReleaseHardeningTest` 再按包前缀与可见性查一遍 Bothy 的模块和插件；运行时仓的架构边界门禁不许它的模块提到 Bothy 的包。
 - 资源各管各的：服务端自己说出口的文字（检查结果、错误、选项名）用 `agent-app-server` 或 `bothy-server` 的字符串（谁的代码说谁放），界面用 `bothy-app` 的；两边都要的同一条字符串各留一份。运行时的 assets（skill、子 agent、模型预置、唤醒词）是 Bothy 的，在 `bothy-server`。
 
 ## 协议

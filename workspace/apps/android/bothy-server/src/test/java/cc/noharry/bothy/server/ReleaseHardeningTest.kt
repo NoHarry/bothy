@@ -130,6 +130,330 @@ class ReleaseHardeningTest {
         assertEquals("1.0.0 modules (minSdk 26) must not use coreLibraryDesugaring", emptyList<String>(), desugaringHits)
     }
 
+    @Test
+    fun bothyServerOnlyExposesBothyServerAndManifestComponents() {
+        assertEquals(
+            listOf("a.b.Leaked", "a.b.Other"),
+            findTopLevelPublicDeclarations(
+                """
+                package a.b
+                @Deprecated("old") class Leaked
+                @Deprecated("old") internal class Hidden
+                @Deprecated(
+                    "old", ReplaceWith("new()")
+                ) class Other
+                """.trimIndent(),
+                isJava = false,
+            ),
+        )
+        assertEquals(
+            listOf("a.b.Leaked", "a.b.plus", "a.b.`my op`", "a.b.SecondOnLine", "cc.noharry.bothy.server.other.BothyServer"),
+            findTopLevelPublicDeclarations(
+                "package a.b\ninternal data class Ok(\n    val field: Int,\n)\nclass Leaked\noperator fun plus(x: Int) = x\ninfix fun `my op`(x: Int) = x\ninternal class Safe; class SecondOnLine\n",
+                isJava = false,
+            ) + findTopLevelPublicDeclarations(
+                "package cc.noharry.bothy.server.other\nclass BothyServer\n",
+                isJava = false,
+            ),
+        )
+        val allowedPublic = setOf(
+            "cc.noharry.bothy.server.server.BothyServer",
+            "cc.noharry.bothy.server.AgentRuntimeSmokeActivity",
+            "cc.noharry.bothy.server.TextBroadcastReceiver",
+            "cc.noharry.bothy.server.plans.PlanNoticeReceiver",
+            "cc.noharry.bothy.server.voice.VoiceForegroundService",
+        )
+        val serverSources = productionSourceFiles(File("."))
+        assertTrue("Expected non-empty bothy-server production sources", serverSources.isNotEmpty())
+        val violations = serverSources.flatMap { file ->
+            findTopLevelPublicDeclarations(file.readText(), file.extension == "java")
+                .filter { it !in allowedPublic }
+                .map { "${file.path}:$it" }
+        }
+        assertEquals("bothy-server production sources must keep all non-manifest implementations internal", emptyList<String>(), violations)
+    }
+
+    @Test
+    fun bothyAppMainOnlyImportsProtocolAndBothyServer() {
+        assertEquals(
+            listOf("cc.noharry.agent.store.SessionStore"),
+            extractImports("import cc.noharry.`agent`.`store`.SessionStore as Store"),
+        )
+        assertEquals(
+            listOf("a.B", "c.D", "cc.noharry.agent.store.SessionStore"),
+            extractImports("import a.B; import c . D ; import cc.noharry. agent.store.SessionStore;"),
+        )
+        val appSources = productionSourceFiles(File("../bothy-app"))
+        assertTrue("Expected non-empty bothy-app production sources", appSources.isNotEmpty())
+        val violations = appSources.flatMap { file ->
+            extractImports(file.readText()).mapNotNull { imp ->
+                val forbiddenAgent = imp.startsWith("cc.noharry.agent.") && !imp.startsWith("cc.noharry.agent.appserver.protocol.")
+                val forbiddenServer = imp.startsWith("cc.noharry.bothy.server.") && imp != "cc.noharry.bothy.server.server.BothyServer"
+                if (forbiddenAgent || forbiddenServer) "${file.path}:$imp" else null
+            }
+        }
+        assertEquals("bothy-app production sources must talk to server strictly via protocol and BothyServer", emptyList<String>(), violations)
+    }
+
+    @Test
+    fun bothyServerNeverImportsAppOrCompose() {
+        val serverSources = productionSourceFiles(File("."))
+        assertTrue("Expected non-empty bothy-server production sources", serverSources.isNotEmpty())
+        val violations = serverSources.flatMap { file ->
+            extractImports(file.readText()).mapNotNull { imp ->
+                if (imp.startsWith("cc.noharry.bothy.app.") || imp.startsWith("androidx.compose.")) "${file.path}:$imp" else null
+            }
+        }
+        assertEquals("bothy-server must never import bothy-app or Compose", emptyList<String>(), violations)
+    }
+
+    @Test
+    fun moduleAndPluginNamespaceIsolationIsEnforced() {
+        val expectedPlugins = setOf(
+            "agent-app-cards",
+            "agent-app-pages",
+            "agent-app-memory",
+            "agent-app-images",
+            "agent-app-plans",
+            "agent-app-a2a",
+            "agent-device-capabilities",
+        )
+        val actualPlugins = pluginModuleDirs().map { it.name }.toSet()
+        assertEquals("Expected exact first-party plugin set", expectedPlugins, actualPlugins)
+
+        val bothyModules = mapOf(
+            "bothy-server" to File("."),
+            "bothy-app" to File("../bothy-app"),
+            "bothy-mobile-core" to File("../bothy-mobile-core"),
+            "bothy-mobile-server" to File("../bothy-mobile-server"),
+            "bothy-client" to File("../bothy-client"),
+            "bothy-ui" to File("../bothy-ui"),
+            "bothy-ios-framework" to File("../bothy-ios-framework"),
+            "bothy-mobile-android" to File("../bothy-mobile-android"),
+            "bothy-protocol" to File("../bothy-protocol"),
+            "bothy-voice" to File("../bothy-voice"),
+            "bothy-llm" to File("../bothy-llm"),
+            "bothy-playground" to File("../bothy-playground"),
+        )
+        val allModules = bothyModules + pluginModuleDirs().associateBy { it.name }
+        val serverAndMobile = setOf("bothy-server", "bothy-mobile-core", "bothy-mobile-server")
+        val androidServers = setOf("bothy-server", "bothy-mobile-server")
+        val isolationRules = listOf(
+            NamespaceRule("cc.noharry.bothy.", bothyModules.keys),
+            NamespaceRule("cc.noharry.bothy.app.", setOf("bothy-app")),
+            NamespaceRule(
+                "cc.noharry.bothy.server.",
+                setOf("bothy-server"),
+                facadeModules = setOf("bothy-app"),
+                facadeImports = setOf("cc.noharry.bothy.server.server.BothyServer"),
+            ),
+            NamespaceRule("cc.noharry.bothy.mobile.server.", setOf("bothy-mobile-server", "bothy-mobile-android")),
+            NamespaceRule("cc.noharry.bothy.mobile.core.", setOf("bothy-mobile-core", "bothy-mobile-server", "bothy-ios-framework")),
+            NamespaceRule("cc.noharry.bothy.ios.", setOf("bothy-ios-framework")),
+            NamespaceRule("cc.noharry.bothy.voice.", setOf("bothy-voice", "bothy-server")),
+            NamespaceRule("cc.noharry.bothy.llm.", setOf("bothy-llm", "bothy-server")),
+            NamespaceRule("cc.noharry.bothy.playground.", setOf("bothy-playground")),
+            NamespaceRule("cc.noharry.agent.store.", serverAndMobile + "agent-app-pages"),
+            NamespaceRule("cc.noharry.agent.appserver.core.", serverAndMobile + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.runtime.", serverAndMobile + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.spi.", serverAndMobile + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.mcp.", setOf("bothy-server") + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.model.", setOf("bothy-server") + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.models.", serverAndMobile),
+            NamespaceRule("cc.noharry.agent.transport.", setOf("bothy-server") + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.appserver.server.", androidServers + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.appserver.runtime.", androidServers + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.appserver.tools.", androidServers + expectedPlugins),
+            NamespaceRule("cc.noharry.agent.appserver.models.", serverAndMobile),
+            NamespaceRule("cc.noharry.agent.appserver.a2ui.", serverAndMobile + "agent-app-cards"),
+            NamespaceRule("cc.noharry.agent.androiduse.", androidServers),
+            NamespaceRule("cc.noharry.agent.device.", androidServers + "agent-device-capabilities"),
+            NamespaceRule("cc.noharry.agent.appserver.pages.", serverAndMobile + "agent-app-pages"),
+            NamespaceRule("cc.noharry.agent.appserver.memory.", serverAndMobile + "agent-app-memory"),
+            NamespaceRule("cc.noharry.agent.appserver.image.", setOf("bothy-server", "agent-app-images")),
+            NamespaceRule("cc.noharry.agent.appserver.plans.", setOf("bothy-server", "agent-app-plans")),
+            NamespaceRule("cc.noharry.agent.appserver.a2a.", setOf("bothy-server", "agent-app-a2a")),
+            NamespaceRule("cc.noharry.agent.a2a.", setOf("bothy-server", "agent-app-a2a")),
+        )
+
+        val violations = mutableListOf<String>()
+        for ((moduleName, dir) in allModules) {
+            val sources = productionSourceFiles(dir)
+            assertTrue("Expected non-empty production sources for $moduleName", sources.isNotEmpty())
+            for (file in sources) {
+                for (imp in extractImports(file.readText())) {
+                    for (rule in isolationRules) {
+                        if (!imp.startsWith(rule.prefix)) continue
+                        val allowed = moduleName in rule.allowedModules ||
+                            (moduleName in rule.facadeModules && imp in rule.facadeImports)
+                        if (!allowed) {
+                            violations += "$moduleName (${file.name}) -> $imp violates ${rule.prefix} isolation"
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals("Android module and plugin namespace isolation violations", emptyList<String>(), violations)
+    }
+
+    @Test
+    fun androidLayerSdkImportAllowlistsAreEnforced() {
+        fun matchesAllowlist(imp: String, allowed: Set<String>): Boolean =
+            allowed.any { prefix ->
+                if (prefix.endsWith(".")) imp.startsWith(prefix) else imp == prefix || imp.startsWith("$prefix.")
+            }
+
+        val protocolOnly = setOf("cc.noharry.agent.appserver.protocol.")
+        val moduleAllowlists: List<Pair<String, Pair<List<File>, Set<String>>>> = listOf(
+            "bothy-app" to (productionSourceFiles(File("../bothy-app")) to protocolOnly),
+            "bothy-mobile-android" to (productionSourceFiles(File("../bothy-mobile-android")) to emptySet()),
+            "bothy-ios-framework" to (productionSourceFiles(File("../bothy-ios-framework")) to emptySet()),
+            "bothy-ui" to (productionSourceFiles(File("../bothy-ui")) to protocolOnly),
+            "bothy-client" to (productionSourceFiles(File("../bothy-client")) to protocolOnly),
+            "bothy-protocol" to (productionSourceFiles(File("../bothy-protocol")) to protocolOnly),
+            "bothy-voice" to (productionSourceFiles(File("../bothy-voice")) to emptySet()),
+            "bothy-llm" to (productionSourceFiles(File("../bothy-llm")) to emptySet()),
+            "bothy-playground" to (productionSourceFiles(File("../bothy-playground")) to emptySet()),
+            "bothy-mobile-core/commonMain" to (
+                File("../bothy-mobile-core/src/commonMain").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }.toList() to setOf(
+                    "cc.noharry.agent.ApprovalPolicy",
+                    "cc.noharry.agent.appserver.",
+                    "cc.noharry.agent.kit.",
+                    "cc.noharry.agent.models.",
+                    "cc.noharry.agent.session.",
+                    "cc.noharry.agent.spi.",
+                    "cc.noharry.agent.store.",
+                    "cc.noharry.agent.vfs.",
+                )
+            ),
+            "bothy-mobile-core/iosMain" to (
+                File("../bothy-mobile-core/src/iosMain").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }.toList() to setOf(
+                    "cc.noharry.agent.appserver.",
+                    "cc.noharry.agent.store.",
+                )
+            ),
+            "bothy-mobile-core/jvmMain" to (
+                File("../bothy-mobile-core/src/jvmMain").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }.toList() to setOf(
+                    "cc.noharry.agent.appserver.",
+                    "cc.noharry.agent.kit.",
+                    "cc.noharry.agent.spi.",
+                    "cc.noharry.agent.store.",
+                    "cc.noharry.agent.vfs.",
+                )
+            ),
+            "bothy-mobile-server" to (
+                productionSourceFiles(File("../bothy-mobile-server")) to setOf(
+                    "cc.noharry.agent.androiduse.",
+                    "cc.noharry.agent.appserver.",
+                    "cc.noharry.agent.device.",
+                    "cc.noharry.agent.kit.",
+                    "cc.noharry.agent.session.",
+                    "cc.noharry.agent.spi.",
+                    "cc.noharry.agent.store.",
+                    "cc.noharry.agent.vfs.",
+                )
+            ),
+            "bothy-server" to (
+                productionSourceFiles(File(".")) to setOf(
+                    "cc.noharry.agent.AgentRuntime",
+                    "cc.noharry.agent.ApprovalPolicy",
+                    "cc.noharry.agent.TurnStatus",
+                    "cc.noharry.agent.a2a.",
+                    "cc.noharry.agent.androiduse.",
+                    "cc.noharry.agent.appserver.",
+                    "cc.noharry.agent.device.",
+                    "cc.noharry.agent.kit.",
+                    "cc.noharry.agent.mcp.",
+                    "cc.noharry.agent.model.",
+                    "cc.noharry.agent.models.",
+                    "cc.noharry.agent.runtime.",
+                    "cc.noharry.agent.session.",
+                    "cc.noharry.agent.spi.",
+                    "cc.noharry.agent.store.",
+                    "cc.noharry.agent.transport.",
+                    "cc.noharry.agent.vfs.",
+                )
+            ),
+        )
+
+        val violations = mutableListOf<String>()
+        for ((layer, pair) in moduleAllowlists) {
+            val (files, allowed) = pair
+            assertTrue("Expected non-empty sources for layer $layer", files.isNotEmpty())
+            for (file in files) {
+                for (imp in extractImports(file.readText())) {
+                    if (imp.startsWith("cc.noharry.agent.") && !matchesAllowlist(imp, allowed)) {
+                        violations += "$layer (${file.name}) imports disallowed SDK symbol: $imp"
+                    }
+                }
+            }
+        }
+        assertEquals("Per-layer SDK import allowlist violations", emptyList<String>(), violations)
+    }
+
+    private data class NamespaceRule(
+        val prefix: String,
+        val allowedModules: Set<String>,
+        val facadeModules: Set<String> = emptySet(),
+        val facadeImports: Set<String> = emptySet(),
+    )
+
+    private fun extractImports(source: String): List<String> =
+        IMPORT_STMT_RE.findAll(stripCommentsAndStrings(source))
+            .map { it.groupValues[1].replace("`", "").replace(Regex("""\s+"""), "") }
+            .filter { it.isNotEmpty() }
+            .toList()
+
+    private fun findTopLevelPublicDeclarations(source: String, isJava: Boolean): List<String> {
+        val stripped = stripCommentsAndStrings(source)
+        val pkg = PACKAGE_DECL_RE.find(stripped)?.groupValues?.get(1)?.replace(Regex("""\s+"""), "").orEmpty()
+        fun qualify(name: String): String = if (pkg.isEmpty()) name else "$pkg.$name"
+        val out = mutableListOf<String>()
+        var braceDepth = 0
+        var parenDepth = 0
+
+        fun inspectTopStatement(stmt: String) {
+            val trimmed = stmt.trim().replace(LEADING_ANNOTATIONS_RE, "")
+            if (trimmed.isEmpty() || trimmed.startsWith("package ") || trimmed.startsWith("import ")) return
+            if (isJava) {
+                JAVA_PUBLIC_TYPE_RE.find(trimmed)?.let { out += qualify(it.groupValues[1]) }
+            } else {
+                KOTLIN_TOP_DECL_RE.find(trimmed)?.let { m ->
+                    val mods = m.groupValues[1]
+                    if ("internal" !in mods && "private" !in mods && "protected" !in mods) {
+                        out += qualify(m.groupValues[2])
+                    }
+                }
+            }
+        }
+
+        val currentStmt = StringBuilder()
+        for (rawLine in stripped.lines()) {
+            for (ch in rawLine) {
+                if (ch == ';' && braceDepth == 0 && parenDepth == 0) {
+                    inspectTopStatement(currentStmt.toString())
+                    currentStmt.setLength(0)
+                    continue
+                }
+                // Preserve the outer () across lines, masking nested annotation/constructor arguments.
+                if (braceDepth == 0 && (parenDepth == 0 || (ch == ')' && parenDepth == 1))) {
+                    currentStmt.append(ch)
+                }
+                when (ch) {
+                    '{' -> braceDepth++
+                    '}' -> if (braceDepth > 0) braceDepth--
+                    '(' -> parenDepth++
+                    ')' -> if (parenDepth > 0) parenDepth--
+                }
+            }
+            if (parenDepth == 0 && currentStmt.isNotEmpty()) {
+                inspectTopStatement(currentStmt.toString())
+                currentStmt.setLength(0)
+            }
+        }
+        return out
+    }
+
     private fun assertProviderDetectorEdgeCases() {
         val masked = """
             class Good : ToolProvider { override val providerConcurrency = 1 }
@@ -436,3 +760,9 @@ private val OVERRIDE_CONCURRENCY_RE = Regex("""\boverride\s+val\s+providerConcur
 private val REGEX_CALL_START_RE = Regex("""(?:Regex|Pattern\.compile)\s*\(""")
 private val TO_REGEX_RE = Regex("""\s*\.toRegex\(""")
 private val QUANTIFIER_RE = Regex("""\{\d+(?:,\d*)?\}""")
+private val PACKAGE_DECL_RE = Regex("""(?m)^\s*package\s+([A-Za-z0-9_.\s]+?)(?:\s*;|\s*$)""")
+private const val IMPORT_PART = """(?:[A-Za-z0-9_*]+|`[^`\r\n]+`)"""
+private val IMPORT_STMT_RE = Regex("""\bimport\s+(?:static\s+)?($IMPORT_PART(?:\s*\.\s*$IMPORT_PART)*)""")
+private val LEADING_ANNOTATIONS_RE = Regex("""^(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)]*\))?\s+)+""")
+private val JAVA_PUBLIC_TYPE_RE = Regex("""^public\s+(?:(?:final|abstract|static|sealed|non-sealed)\s+)*(?:class|interface|enum|record)\s+(\w+)""")
+private val KOTLIN_TOP_DECL_RE = Regex("""^((?:(?:public|private|internal|protected|open|final|abstract|sealed|data|value|enum|inline|suspend|operator|infix|tailrec|expect|actual|const|lateinit|annotation|external)\s+)*)(?:class|object|interface|fun|val|var|typealias)\s+(?:<[^>]+>\s+)?(?:[A-Za-z0-9_.<>?]+\.)?(`[^`\r\n]+`|\w+)""")

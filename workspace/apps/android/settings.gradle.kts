@@ -34,9 +34,13 @@ rootProject.name = "bothy"
 
 // Bothy uses the KMP Agent Runtime artifacts on Maven Central at agentRuntimeVersion in gradle.properties.
 // Pass -PagentRuntimeDir=<path> to use a source checkout as a composite build.
-val agentRuntimeDir = providers.gradleProperty("agentRuntimeDir").getOrElse("")
-if (agentRuntimeDir.isNotEmpty() && file(agentRuntimeDir).resolve("settings.gradle.kts").isFile) {
-    includeBuild(agentRuntimeDir)
+val agentRuntimeDir = providers.gradleProperty("agentRuntimeDir").orNull?.trim().orEmpty()
+if (agentRuntimeDir.isNotEmpty()) {
+    val checkout = file(agentRuntimeDir)
+    require(checkout.resolve("settings.gradle.kts").isFile) {
+        "Invalid -PagentRuntimeDir='$agentRuntimeDir': settings.gradle.kts not found."
+    }
+    includeBuild(checkout)
 }
 
 include(":bothy-protocol")
@@ -53,8 +57,8 @@ include(":bothy-llm")
 include(":bothy-playground")
 
 // The app server's first-party plugins are source modules compiled into Bothy. They depend on the runtime's
-// artifacts and on each other only, and name nothing of Bothy (harness.yaml's isolation rules,
-// checkPluginsStandAlone), so plugins/ can be a repository of its own as it is.
+// artifacts and on each other only, and name nothing of Bothy (checkPluginsStandAlone + ReleaseHardeningTest),
+// so plugins/ can be a repository of its own as it is.
 listOf(
     "agent-app-cards", "agent-app-pages", "agent-app-memory", "agent-app-images", "agent-app-plans", "agent-app-a2a",
     "agent-device-capabilities",

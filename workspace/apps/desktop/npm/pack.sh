@@ -13,7 +13,7 @@ SKIP_BUILD=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT_DIR="$2"; shift 2 ;;
-    --stage-only) STAGE_ONLY_DIR="$2"; shift 2 ;;
+    --stage-only) STAGE_ONLY_DIR="${2:?--stage-only requires a directory}"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     -h|--help)
@@ -23,6 +23,41 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+
+validate_stage_only() {
+  python3 - "$STAGE_ONLY_DIR" "$REPO_DIR" "$DESKTOP_DIR" <<'PY'
+import os, sys
+from pathlib import Path
+
+raw, repo, desktop = sys.argv[1:]
+target = Path.cwd() / Path(raw).expanduser()
+forbidden = {Path("/"), Path.home().resolve(), Path(repo).resolve(), Path(desktop).resolve()}
+
+def validate(path):
+    if path in forbidden or "\n" in str(path):
+        sys.exit(f"Error: refusing unsafe --stage-only target '{raw}'.")
+    # Walk before resolving so a link followed by '..' cannot disappear.
+    current = Path(path.anchor)
+    for part in path.parts[1:]:
+        current = current.parent if part == ".." else current / part
+        if os.path.lexists(current):
+            if current.is_symlink():
+                sys.exit(f"Error: refusing symlink in --stage-only target '{raw}'.")
+            if not current.is_dir():
+                sys.exit(f"Error: refusing non-directory in --stage-only target '{raw}'.")
+    if os.path.lexists(path) and any(path.iterdir()):
+        sys.exit(f"Error: refusing non-empty --stage-only directory '{raw}'.")
+
+validate(target)
+resolved = target.resolve()
+validate(resolved)
+print(resolved)
+PY
+}
+
+if [[ -n "$STAGE_ONLY_DIR" ]]; then
+  validate_stage_only >/dev/null
+fi
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   (cd "$DESKTOP_DIR" && ./gradlew :bothy-desktop-server:installDist :bothy-tui:installDist)
@@ -47,9 +82,9 @@ fi
 SDK_VERSION="$(grep -m1 '^agentRuntimeVersion=' "$DESKTOP_DIR/gradle.properties" | cut -d= -f2- | tr -d '\r' || echo '1.0.0')"
 
 if [[ -n "$STAGE_ONLY_DIR" ]]; then
-  rm -rf "$STAGE_ONLY_DIR"
-  mkdir -p "$STAGE_ONLY_DIR"
-  STAGE="$STAGE_ONLY_DIR"
+  # The build may have populated the destination since the initial check.
+  STAGE="$(validate_stage_only)"
+  mkdir -p "$STAGE"
 else
   STAGE="$(mktemp -d /tmp/bothy-npm-pack.XXXXXX)"
   trap 'rm -rf "$STAGE"' EXIT

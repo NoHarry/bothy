@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene-and-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run public hygiene, quality gate, Python script tests, and Node tests
+        run: python3 scripts/check.py --quick --ci
+
+  android-kmp-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Android, KMP, plugin tests, boundary gates, and API checks
+        run: python3 scripts/check.py --android
+      - name: Run Android assemble/lint (incl. mobile R8), androidTest compile, and iOS KLIB compile
+        run: python3 scripts/check.py --android-build
+
+  desktop-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: bothy
+      - name: Resolve Desktop runtime source (fail closed on unpinned -SNAPSHOT)
+        id: runtime
+        env:
+          RUNTIME_CI_REF: ${{ vars.RUNTIME_CI_REF }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+
+          props = Path("bothy/workspace/apps/desktop/gradle.properties").read_text(encoding="utf-8")
+          m = re.search(r"^\s*agentRuntimeVersion\s*=\s*(\S+)", props, re.M)
+          version = m.group(1) if m else ""
+          is_snapshot = version.endswith("-SNAPSHOT")
+          pin_file = Path("bothy/workspace/apps/desktop/npm/beta-runtime-ref.txt")
+          ref = ""
+          if is_snapshot:
+              if pin_file.is_file():
+                  raw = "\n".join(
+                      l.strip() for l in pin_file.read_text(encoding="utf-8").splitlines()
+                      if l.strip() and not l.lstrip().startswith("#")
+                  )
+                  if re.fullmatch(r"[0-9a-f]{40}", raw):
+                      ref = raw
+              if not ref:
+                  ref = os.environ.get("RUNTIME_CI_REF", "").strip()
+              if not ref:
+                  print(
+                      f"::error::Desktop gradle.properties targets '{version}' (-SNAPSHOT), but neither "
+                      "workspace/apps/desktop/npm/beta-runtime-ref.txt (40-char SHA) nor repo variable "
+                      "vars.RUNTIME_CI_REF provides a pushed kmp-agent-runtime ref. Refusing to succeed with a no-op.",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+          mode = "composite" if is_snapshot else "maven"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print(f"mode={mode}", file=out)
+              print(f"ref={ref}", file=out)
+          print(f"Desktop runtime version={version} mode={mode} ref={ref or '<maven-central>'}")
+          PY
+      - name: Checkout kmp-agent-runtime (when Desktop targets -SNAPSHOT)
+        if: steps.runtime.outputs.mode == 'composite'
+        uses: actions/checkout@v4
+        with:
+          repository: NoHarry/kmp-agent-runtime
+          ref: ${{ steps.runtime.outputs.ref }}
+          path: kmp-agent-runtime
+          fetch-depth: 1
+          token: ${{ secrets.RUNTIME_REPO_TOKEN || github.token }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Run Desktop server, tools, protocol, TUI, Compose GUI tests, and GUI-enabled boundary gates
+        working-directory: bothy/workspace/apps/desktop
+        env:
+          RUNTIME_DIR: ${{ steps.runtime.outputs.mode == 'composite' && format('{0}/kmp-agent-runtime', github.workspace) || '' }}
+        run: |
+          extra=""
+          if [[ -n "$RUNTIME_DIR" ]]; then
+            extra="-PagentRuntimeDir=$RUNTIME_DIR"
+          fi
+          ./gradlew test checkDesktopBoundaries :bothy-desktop-server:installDist :bothy-tui:installDist :bothy-desktop-gui:test :android:bothy-client:jvmTest -PbothyDesktopGui=true $extra --console=plain
+      - name: Run Desktop host benchmark security regression tests
+        working-directory: bothy/workspace/bench
+        run: uv run --extra dev python -m pytest -q tests/test_desktop_host_solver.py
