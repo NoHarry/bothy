@@ -6,7 +6,8 @@ plugins {
 
 group = "cc.noharry.bothy"
 
-val agentRuntimeVersion = providers.gradleProperty("agentRuntimeVersion").get()
+val agentRuntimeVersion = (findProperty("bothyCompositeAgentRuntimeVersion") as? String)
+    ?: providers.gradleProperty("agentRuntimeVersion").get()
 
 kotlin {
     jvmToolchain(17)

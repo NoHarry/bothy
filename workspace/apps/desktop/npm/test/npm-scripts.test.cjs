@@ -1,9 +1,11 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { spawn } = require('node:child_process');
 
 const {
@@ -13,8 +15,11 @@ const {
 } = require('../scripts/broker-cleanup');
 const {
   detectInstallPrefix,
+  readPackageVersionFromTgz,
   resolveNpmTarget,
+  runUpdateCli,
 } = require('../scripts/update');
+const { readUpdateConfig, writeUpdateConfig } = require('../scripts/init-home');
 const { resolveJava } = require('../scripts/java-runtime');
 
 function makeTempDir(prefix) {
@@ -137,5 +142,147 @@ test('resolveJava respects BOTHY_JAVA_BIN override before JAVA_HOME or PATH', ()
     if (prevJavaHome === undefined) delete process.env.JAVA_HOME;
     else process.env.JAVA_HOME = prevJavaHome;
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+function buildFakeTgz(files) {
+  const blocks = [];
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content, 'utf8');
+    const hdr = Buffer.alloc(512, 0);
+    hdr.write(name, 0, Math.min(name.length, 100), 'utf8');
+    hdr.write('0000644\0', 100, 8, 'ascii');
+    hdr.write('0000000\0', 108, 8, 'ascii');
+    hdr.write('0000000\0', 116, 8, 'ascii');
+    hdr.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii');
+    hdr.write('00000000000\0', 136, 12, 'ascii');
+    hdr.fill(0x20, 148, 156);
+    hdr.write('0', 156, 1, 'ascii');
+    let sum = 0;
+    for (let i = 0; i < 512; i += 1) sum += hdr[i];
+    hdr.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+    blocks.push(hdr, data);
+    const pad = (512 - (data.length % 512)) % 512;
+    if (pad > 0) blocks.push(Buffer.alloc(pad, 0));
+  }
+  blocks.push(Buffer.alloc(1024, 0));
+  return zlib.gzipSync(Buffer.concat(blocks));
+}
+
+function makeFakeUpdateHarness(initialVersion, distTags) {
+  const home = makeTempDir('bothy-upgrade-home-');
+  const runDir = path.join(home, 'run');
+  fs.mkdirSync(runDir, { recursive: true });
+  let currentVersion = initialVersion;
+  const calls = [];
+  let brokersStoppedCount = 0;
+  const deps = {
+    ensureBothyHome: () => ({ home, runDir }),
+    readBuildMeta: () => ({ name: '@noharry/bothy', version: currentVersion }),
+    readUpdateConfig,
+    writeUpdateConfig,
+    computePrefixArgs: () => ['--prefix', '/tmp/fake-npm-prefix'],
+    stopRunningBothyBrokers: async (dir) => {
+      assert.equal(dir, runDir);
+      brokersStoppedCount += 1;
+      return { stoppedPids: [12345] };
+    },
+    runNpm: (args) => {
+      calls.push(args);
+      if (args[0] === 'view') {
+        const spec = args[1];
+        const tag = spec.includes('@beta') ? 'beta' : 'latest';
+        return { status: 0, stdout: `${distTags[tag]}\n` };
+      }
+      if (args[0] === 'install') {
+        const spec = args[args.length - 1];
+        if (spec.endsWith('@beta')) currentVersion = distTags.beta;
+        else if (spec.endsWith('@latest')) currentVersion = distTags.latest;
+        else if (spec.endsWith('.tgz')) currentVersion = readPackageVersionFromTgz(spec) || currentVersion;
+        return { status: 0, stdout: '', stderr: '' };
+      }
+      return { status: 1, stdout: '', stderr: `unexpected npm args: ${args.join(' ')}` };
+    },
+  };
+  return {
+    home,
+    deps,
+    calls,
+    getVersion: () => currentVersion,
+    getBrokersStoppedCount: () => brokersStoppedCount,
+    cleanup: () => fs.rmSync(home, { recursive: true, force: true }),
+  };
+}
+
+test('upgrade flow: stable default stays on @latest, explicit @beta upgrades and persists channel, and switches back cleanly', async () => {
+  const tags = { latest: '1.0.2', beta: '1.1.0-beta.1' };
+  const h = makeFakeUpdateHarness('1.0.2', tags);
+  try {
+    // 1. Default `bothy update` on stable 1.0.2 stays on @latest and never pulls @beta.
+    assert.equal(await runUpdateCli([], h.deps), 0);
+    assert.equal(h.getVersion(), '1.0.2');
+    assert.equal(h.getBrokersStoppedCount(), 0);
+
+    // 2. `--check` on @beta is read-only: does not install and does not mutate ~/.bothy/update.json.
+    assert.equal(await runUpdateCli(['--check', 'npm:@noharry/bothy@beta'], h.deps), 0);
+    assert.equal(h.getVersion(), '1.0.2');
+    assert.equal(readUpdateConfig(h.home).source, undefined);
+
+    // 3. Explicit upgrade to @beta stops brokers, installs 1.1.0-beta.1, and saves @beta channel.
+    assert.equal(await runUpdateCli(['npm:@noharry/bothy@beta'], h.deps), 0);
+    assert.equal(h.getVersion(), '1.1.0-beta.1');
+    assert.equal(h.getBrokersStoppedCount(), 1);
+    assert.equal(readUpdateConfig(h.home).source, 'npm:@noharry/bothy@beta');
+
+    // 4. Subsequent `bothy update` tracks saved @beta channel: up-to-date on beta.1, then upgrades to beta.2.
+    assert.equal(await runUpdateCli([], h.deps), 0);
+    assert.equal(h.getBrokersStoppedCount(), 1);
+    tags.beta = '1.1.0-beta.2';
+    assert.equal(await runUpdateCli([], h.deps), 0);
+    assert.equal(h.getVersion(), '1.1.0-beta.2');
+    assert.equal(h.getBrokersStoppedCount(), 2);
+
+    // 5. `--no-save` switches back to @latest without overwriting saved source, then saved switch persists @latest.
+    assert.equal(await runUpdateCli(['--no-save', 'npm:@noharry/bothy@latest'], h.deps), 0);
+    assert.equal(h.getVersion(), '1.0.2');
+    assert.equal(readUpdateConfig(h.home).source, 'npm:@noharry/bothy@beta');
+    assert.equal(await runUpdateCli(['npm:@noharry/bothy@latest', '--force'], h.deps), 0);
+    assert.equal(readUpdateConfig(h.home).source, 'npm:@noharry/bothy@latest');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('upgrade flow: local beta .tgz and manifest directory enforce sha256 and upgrade from stable 1.0.2', async () => {
+  const h = makeFakeUpdateHarness('1.0.2', { latest: '1.0.2', beta: '1.1.0-beta.1' });
+  const distDir = makeTempDir('bothy-beta-tgz-');
+  try {
+    const tgzName = 'noharry-bothy-1.1.0-beta.1.tgz';
+    const tgzPath = path.join(distDir, tgzName);
+    const tgzBuf = buildFakeTgz({
+      'package/package.json': JSON.stringify({ name: '@noharry/bothy', version: '1.1.0-beta.1' }),
+      'package/build-meta.json': JSON.stringify({ channel: 'beta', version: '1.1.0-beta.1' }),
+    });
+    fs.writeFileSync(tgzPath, tgzBuf);
+    const sha256 = crypto.createHash('sha256').update(tgzBuf).digest('hex');
+    fs.writeFileSync(path.join(distDir, 'latest.json'), JSON.stringify({ version: '1.1.0-beta.1', file: tgzName, sha256 }));
+
+    assert.equal(readPackageVersionFromTgz(tgzPath), '1.1.0-beta.1');
+    assert.equal(await runUpdateCli(['--check', tgzPath], h.deps), 0);
+    assert.equal(h.getVersion(), '1.0.2');
+
+    assert.equal(await runUpdateCli([distDir], h.deps), 0);
+    assert.equal(h.getVersion(), '1.1.0-beta.1');
+    assert.equal(h.getBrokersStoppedCount(), 1);
+
+    // Tampered manifest sha256 must fail closed before invoking npm install.
+    fs.writeFileSync(
+      path.join(distDir, 'latest.json'),
+      JSON.stringify({ version: '1.1.0-beta.2', file: tgzName, sha256: '0'.repeat(64) }),
+    );
+    await assert.rejects(() => runUpdateCli([distDir], h.deps), /SHA-256 mismatch/);
+  } finally {
+    h.cleanup();
+    fs.rmSync(distDir, { recursive: true, force: true });
   }
 });

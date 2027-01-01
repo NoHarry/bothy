@@ -116,10 +116,28 @@ jobs:
         run: >
           ./gradlew :bothy-desktop-server:installDist :bothy-tui:installDist --stacktrace
           -PbothyDesktopGui=false -PagentRuntimeDir=
-      - name: Stage and publish @noharry/bothy to npm (OIDC Trusted Publishing)
+      - name: Stage, verify upgrade suite, and publish @noharry/bothy to npm (OIDC Trusted Publishing)
         run: |
           version="${GITHUB_REF_NAME#v}"
           stage_dir="$RUNNER_TEMP/npm-stage"
+          node --test workspace/apps/desktop/npm/test/npm-scripts.test.cjs
           bash workspace/apps/desktop/npm/pack.sh --version "$version" --skip-build --stage-only "$stage_dir"
+          node - "$stage_dir" "$version" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const [stageDir, expectedVer] = process.argv.slice(2);
+          const pkg = JSON.parse(fs.readFileSync(path.join(stageDir, 'package.json'), 'utf8'));
+          assert.equal(pkg.name, '@noharry/bothy');
+          assert.equal(pkg.version, expectedVer);
+          const { resolveNpmTarget } = require(path.join(stageDir, 'scripts', 'update.js'));
+          const stub = () => ({ status: 0, stdout: `${expectedVer}\n` });
+          assert.deepEqual(resolveNpmTarget('npm:@noharry/bothy', { version: '0.0.0' }, false, false, stub), {
+            kind: 'npm',
+            spec: '@noharry/bothy@latest',
+            latestVersion: expectedVer,
+          });
+          console.log(`Verified staged stable upgrade target -> ${expectedVer}`);
+          NODE
           npm --version
           (cd "$stage_dir" && npm publish --provenance --access public)

@@ -228,17 +228,17 @@ function resolveNpmTarget(source, currentMeta, force, checkOnly, npmRunner = run
   return { kind: 'npm', spec, latestVersion };
 }
 
-async function prepareBeforeInstall(homeInfo) {
+async function prepareBeforeInstall(homeInfo, stopBrokers = stopRunningBothyBrokers) {
   const installRoot = path.resolve(__dirname, '..');
-  const result = await stopRunningBothyBrokers(homeInfo.runDir, { installRoot });
+  const result = await stopBrokers(homeInfo.runDir, { installRoot });
   if (result.stoppedPids.length > 0) {
     console.log(`Stopped ${result.stoppedPids.length} background Bothy broker process(es) before update.`);
   }
 }
 
-async function resolveUpdateTarget(source, currentMeta, force, checkOnly) {
+async function resolveUpdateTarget(source, currentMeta, force, checkOnly, npmRunner = runNpm) {
   if (source.startsWith('npm:')) {
-    return resolveNpmTarget(source, currentMeta, force, checkOnly);
+    return resolveNpmTarget(source, currentMeta, force, checkOnly, npmRunner);
   }
 
   if (source.startsWith('https://')) {
@@ -314,65 +314,30 @@ async function resolveUpdateTarget(source, currentMeta, force, checkOnly) {
   return { kind: 'tgz', spec: resolvedPath, latestVersion: pkgVer };
 }
 
-async function runUpdateCli(argv) {
-  let fromSource = null;
-  let setSourceOnly = null;
-  let checkOnly = false;
-  let force = false;
-  let noSave = false;
-
+function parseUpdateArgs(argv) {
+  const opts = { help: false, fromSource: null, setSourceOnly: null, checkOnly: false, force: false, noSave: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--help' || a === '-h') { printHelp(); return 0; }
-    if (a === '--check') { checkOnly = true; continue; }
-    if (a === '--force' || a === '-f') { force = true; continue; }
-    if (a === '--no-save') { noSave = true; continue; }
-    if (a === '--from' && argv[i + 1]) { fromSource = argv[++i]; continue; }
-    if (a === '--set-source' && argv[i + 1]) { setSourceOnly = argv[++i]; continue; }
-    if (!a.startsWith('-') && !fromSource) { fromSource = a; continue; }
+    if (a === '--help' || a === '-h') { opts.help = true; return opts; }
+    if (a === '--check') { opts.checkOnly = true; continue; }
+    if (a === '--force' || a === '-f') { opts.force = true; continue; }
+    if (a === '--no-save') { opts.noSave = true; continue; }
+    if (a === '--from' && argv[i + 1]) { opts.fromSource = argv[++i]; continue; }
+    if (a === '--set-source' && argv[i + 1]) { opts.setSourceOnly = argv[++i]; continue; }
+    if (!a.startsWith('-') && !opts.fromSource) { opts.fromSource = a; continue; }
     throw new Error(`Unknown update option: ${a} (run 'bothy update --help')`);
   }
+  return opts;
+}
 
-  const homeInfo = ensureBothyHome();
-  const currentMeta = readBuildMeta();
-  const savedCfg = readUpdateConfig(homeInfo.home);
-
-  if (setSourceOnly) {
-    const cfgPath = writeUpdateConfig(homeInfo.home, Object.assign({}, savedCfg, { source: setSourceOnly }));
-    console.log(`Saved default update source to ${cfgPath}: ${setSourceOnly}`);
-    return 0;
-  }
-
-  const envSource = (process.env.BOTHY_UPDATE_SOURCE || '').trim();
-  const defaultNpm = `npm:${currentMeta.name || '@noharry/bothy'}`;
-  const effectiveSource = fromSource || envSource || savedCfg.source || defaultNpm;
-
-  console.log(`Current version : ${currentMeta.version}`);
-  console.log(`Update source   : ${effectiveSource}`);
-
-  if (fromSource && !noSave) {
-    writeUpdateConfig(homeInfo.home, Object.assign({}, savedCfg, { source: fromSource }));
-  }
-
-  const target = await resolveUpdateTarget(effectiveSource, currentMeta, force, checkOnly);
-  if (target.kind === 'up-to-date') {
-    console.log(`Already up to date (${target.latestVersion}). Pass --force to reinstall.`);
-    return 0;
-  }
-  if (target.kind === 'available') {
-    console.log(`Update available: ${target.latestVersion} (from ${target.detail}). Run 'bothy update' to install.`);
-    return 0;
-  }
-
+async function installUpdateTarget(target, homeInfo, stopBrokersFn, prefixArgsFn, npmRunner) {
   try {
-    await prepareBeforeInstall(homeInfo);
-    const prefixArgs = computePrefixArgs();
-    const npmArgs = ['install', '-g', ...prefixArgs, target.spec];
+    await prepareBeforeInstall(homeInfo, stopBrokersFn);
+    const npmArgs = ['install', '-g', ...prefixArgsFn(), target.spec];
     console.log(`Running: npm ${npmArgs.join(' ')}`);
-    const res = runNpm(npmArgs, false);
+    const res = npmRunner(npmArgs, false);
     if (res.status !== 0) {
-      console.error(`\nnpm exited with code ${res.status}. You can also run manually:`);
-      console.error(`  npm ${npmArgs.join(' ')}`);
+      console.error(`\nnpm exited with code ${res.status}. You can also run manually:\n  npm ${npmArgs.join(' ')}`);
       if (process.platform === 'win32') {
         console.error('Hint: close any other open Bothy terminal windows so JAR files are not locked, then retry.');
       }
@@ -386,9 +351,48 @@ async function runUpdateCli(argv) {
   }
 }
 
+async function runUpdateCli(argv, deps = {}) {
+  const opts = parseUpdateArgs(argv);
+  if (opts.help) { printHelp(); return 0; }
+  const homeInfo = (deps.ensureBothyHome || ensureBothyHome)();
+  const currentMeta = (deps.readBuildMeta || readBuildMeta)();
+  const savedCfg = (deps.readUpdateConfig || readUpdateConfig)(homeInfo.home);
+  const writeUpdateCfgFn = deps.writeUpdateConfig || writeUpdateConfig;
+  if (opts.setSourceOnly) {
+    const cfgPath = writeUpdateCfgFn(homeInfo.home, Object.assign({}, savedCfg, { source: opts.setSourceOnly }));
+    console.log(`Saved default update source to ${cfgPath}: ${opts.setSourceOnly}`);
+    return 0;
+  }
+  const envSource = ((deps.env && deps.env.BOTHY_UPDATE_SOURCE) || process.env.BOTHY_UPDATE_SOURCE || '').trim();
+  const effectiveSource = opts.fromSource || envSource || savedCfg.source || `npm:${currentMeta.name || '@noharry/bothy'}`;
+  console.log(`Current version : ${currentMeta.version}\nUpdate source   : ${effectiveSource}`);
+  if (opts.fromSource && !opts.noSave && !opts.checkOnly) {
+    writeUpdateCfgFn(homeInfo.home, Object.assign({}, savedCfg, { source: opts.fromSource }));
+  }
+  const npmRunner = deps.runNpm || runNpm;
+  const target = await resolveUpdateTarget(effectiveSource, currentMeta, opts.force, opts.checkOnly, npmRunner);
+  if (target.kind === 'up-to-date') {
+    console.log(`Already up to date (${target.latestVersion}). Pass --force to reinstall.`);
+    return 0;
+  }
+  if (target.kind === 'available') {
+    console.log(`Update available: ${target.latestVersion} (from ${target.detail}). Run 'bothy update' to install.`);
+    return 0;
+  }
+  return installUpdateTarget(
+    target,
+    homeInfo,
+    deps.stopRunningBothyBrokers || stopRunningBothyBrokers,
+    deps.computePrefixArgs || computePrefixArgs,
+    npmRunner,
+  );
+}
+
 module.exports = {
   runUpdateCli,
   detectInstallPrefix,
   resolveNpmTarget,
+  resolveUpdateTarget,
   resolveNpmCliJs,
+  readPackageVersionFromTgz,
 };

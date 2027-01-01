@@ -1,8 +1,29 @@
+import java.util.Properties
+
 pluginManagement {
     repositories {
         google()
         mavenCentral()
         gradlePluginPortal()
+    }
+}
+
+// When included as a composite build by bothy-desktop without an explicit CLI -PagentRuntimeVersion,
+// inherit Desktop's agentRuntimeVersion so :bothy-client compiles against the exact same cc.noharry ABI.
+val inheritedDesktopRuntimeVersion = if (
+    gradle.parent != null &&
+    !gradle.startParameter.projectProperties.containsKey("agentRuntimeVersion")
+) {
+    val desktopPropsFile = file("../desktop/gradle.properties")
+    if (desktopPropsFile.isFile) {
+        Properties().apply { desktopPropsFile.inputStream().use(::load) }
+            .getProperty("agentRuntimeVersion")?.trim()?.takeIf { it.isNotEmpty() }
+    } else null
+} else null
+
+if (inheritedDesktopRuntimeVersion != null) {
+    gradle.beforeProject {
+        extensions.extraProperties["bothyCompositeAgentRuntimeVersion"] = inheritedDesktopRuntimeVersion
     }
 }
 
@@ -16,7 +37,8 @@ dependencyResolutionManagement {
         // to test a different version. When agentRuntimeVersion is a -SNAPSHOT without an explicit repo, resolve
         // cc.noharry from mavenLocal() (~/.m2/repository).
         val agentRuntimeRepo = providers.gradleProperty("agentRuntimeRepo").orNull?.takeIf { it.isNotEmpty() }
-        val agentRuntimeVersion = providers.gradleProperty("agentRuntimeVersion").orNull.orEmpty()
+        val agentRuntimeVersion = inheritedDesktopRuntimeVersion
+            ?: providers.gradleProperty("agentRuntimeVersion").orNull.orEmpty()
         when {
             agentRuntimeRepo != null -> exclusiveContent {
                 forRepository { maven { url = file(agentRuntimeRepo).toURI() } }

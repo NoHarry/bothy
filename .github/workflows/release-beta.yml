@@ -107,14 +107,37 @@ jobs:
           -PbothyDesktopGui=false
           -PagentRuntimeDir="$GITHUB_WORKSPACE/kmp-agent-runtime"
 
-      - name: Stage and publish @noharry/bothy@beta to npm (OIDC Trusted Publishing)
+      - name: Stage, verify upgrade suite, and publish @noharry/bothy@beta to npm (OIDC Trusted Publishing)
+        env:
+          RUNTIME_SHA: ${{ steps.meta.outputs.runtime_ref }}
         run: |
           version="${{ steps.meta.outputs.version }}"
           stage_dir="$RUNNER_TEMP/npm-beta-stage"
+          node --test bothy/workspace/apps/desktop/npm/test/npm-scripts.test.cjs
           bash bothy/workspace/apps/desktop/npm/pack-beta.sh \
             --version "$version" \
             --agent-runtime-dir "$GITHUB_WORKSPACE/kmp-agent-runtime" \
             --skip-build \
             --stage-only "$stage_dir"
+          node - "$stage_dir" "$version" "$RUNTIME_SHA" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const [stageDir, expectedVer, expectedSha] = process.argv.slice(2);
+          const pkg = JSON.parse(fs.readFileSync(path.join(stageDir, 'package.json'), 'utf8'));
+          const meta = JSON.parse(fs.readFileSync(path.join(stageDir, 'build-meta.json'), 'utf8'));
+          assert.equal(pkg.name, '@noharry/bothy');
+          assert.equal(pkg.version, expectedVer);
+          assert.equal(meta.channel, 'beta');
+          assert.equal(meta.agentRuntimeCommit, expectedSha);
+          const { resolveNpmTarget } = require(path.join(stageDir, 'scripts', 'update.js'));
+          const stub = (args) => ({ status: 0, stdout: `${args[1].includes('@beta') ? expectedVer : '1.0.2'}\n` });
+          assert.deepEqual(resolveNpmTarget('npm:@noharry/bothy@beta', { version: '1.0.2' }, false, false, stub), {
+            kind: 'npm',
+            spec: '@noharry/bothy@beta',
+            latestVersion: expectedVer,
+          });
+          console.log(`Verified staged beta upgrade target 1.0.2 -> ${expectedVer} (runtime ${expectedSha.slice(0, 12)})`);
+          NODE
           npm --version
           (cd "$stage_dir" && npm publish --provenance --access public --tag beta)

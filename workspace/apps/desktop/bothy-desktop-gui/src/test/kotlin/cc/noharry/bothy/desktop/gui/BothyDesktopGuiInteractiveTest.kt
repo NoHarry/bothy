@@ -91,7 +91,7 @@ class BothyDesktopGuiInteractiveTest {
             }
             waitForIdle()
             verifyWelcomeAndSlashPopup(captureDir)
-            verifyConversationTurn(captureDir)
+            verifyConversationTurn(session, captureDir)
             verifyCommandPaletteAndZoom(shortcuts, captureDir)
             verifySettingsModalFlows(shortcuts, captureDir)
             verifyInspectorAndSidebar(shortcuts, captureDir)
@@ -128,12 +128,21 @@ class BothyDesktopGuiInteractiveTest {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.verifyConversationTurn(captureDir: Path?) {
+    private fun ComposeUiTest.verifyConversationTurn(session: DesktopGuiSession, captureDir: Path?) {
         onNodeWithText("梳理项目架构").performClick()
         waitForIdle()
         onNodeWithContentDescription("发送").performClick()
-        waitUntil(timeoutMillis = 10_000L) {
-            onAllNodesWithText("Mock response.", substring = true).fetchSemanticsNodes().isNotEmpty()
+        try {
+            waitUntil(timeoutMillis = 10_000L) {
+                onAllNodesWithText("Mock response.", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (t: Throwable) {
+            val st = session.store.state.value
+            throw AssertionError(
+                "Timed out waiting for Mock response. phase=${st.connectionPhase}, " +
+                    "isRunning=${st.isRunning}, lastActionError=${st.lastActionError}, items=${st.items.size}",
+                t,
+            )
         }
         waitForIdle()
         onAllNodesWithText("总结当前仓库", substring = true).onFirst().assertIsDisplayed()

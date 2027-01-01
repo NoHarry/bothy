@@ -1,6 +1,6 @@
 {
   "version": "2.0",
-  "generated_at": "2027-01-01T03:02:27Z",
+  "generated_at": "2027-01-01T08:26:28Z",
   "project": "bothy",
   "violations": [
     {
@@ -590,15 +590,6 @@
       "function": "resolveUpdateTarget",
       "length": 77,
       "message": "Function resolveUpdateTarget spans 77 lines, above the limit of 50."
-    },
-    {
-      "file": "workspace/apps/desktop/npm/scripts/update.js",
-      "line": 317,
-      "rule": "max_function_lines",
-      "owner": "",
-      "function": "runUpdateCli",
-      "length": 71,
-      "message": "Function runUpdateCli spans 71 lines, above the limit of 50."
     }
   ]
 }
