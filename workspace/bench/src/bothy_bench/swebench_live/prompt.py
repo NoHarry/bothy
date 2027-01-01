@@ -16,8 +16,9 @@ Follow these general workflow instructions:
 4. Run the relevant existing tests and your reproduction check to verify the fix and ensure no regressions.
 5. Before finishing:
    - Remove any temporary reproduction or debug files you created.
-   - If your fix legitimately requires a brand-new tracked file, stage it with `git add <file>`.
-   - Run `git status` and `git diff` to verify your changes are clean and minimal.
+   - Keep your final `git diff` strictly limited to the core production source fix: revert or delete any unit test files or test-file edits (`*_test.*`, `test_*.*`, `*.test.*`, etc.) you added solely for local verification, unless the issue description explicitly asks you to modify tests or test infrastructure. External test suites will be applied cleanly on top of your diff.
+   - If your non-test fix legitimately requires a brand-new tracked file, stage it with `git add <file>`.
+   - Run `git status` and `git diff` to verify your final changes are clean, minimal, and free of unintended test-file edits.
 6. Do not inspect remote/future git history or external websites; solve strictly from the local repository and issue description above.
 """
 
