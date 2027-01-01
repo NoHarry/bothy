@@ -2,6 +2,7 @@ package cc.noharry.bothy.tui
 
 import cc.noharry.agent.appserver.protocol.ApprovalDecision
 import cc.noharry.agent.appserver.protocol.ApprovalMode
+import cc.noharry.agent.appserver.protocol.AssignmentUpdatedNotification
 import cc.noharry.agent.appserver.protocol.ConfigSnapshotDto
 import cc.noharry.agent.appserver.protocol.InitializeResult
 import cc.noharry.agent.appserver.protocol.SandboxMode
@@ -291,55 +292,76 @@ internal fun applyResyncedTurnItems(
     }
 }
 
-/** Lossless Channel A collector keeping [TuiSwarmState] synchronized with `board/updated` and `swarm/rosterChanged`. */
+/** Lossless Channel A collector keeping [TuiSwarmState] synchronized with `board/updated`, `swarm/rosterChanged`, and `assignment/updated`. */
 internal class TuiSwarmWatcher(private val state: TuiSwarmState) {
     private var watcherScope: CoroutineScope? = null
     private var watcherCallback: (() -> Unit)? = null
+    private var watcherError: ((Throwable) -> Unit)? = null
+    private var watcherAssignment: ((AssignmentUpdatedNotification) -> Unit)? = null
     private var boardJob: Job? = null
     private var rosterJob: Job? = null
+    private var assignmentJob: Job? = null
 
-    fun start(scope: CoroutineScope, client: AppClient, onUpdated: () -> Unit = {}, onError: (Throwable) -> Unit = {}) {
+    fun start(
+        scope: CoroutineScope,
+        client: AppClient,
+        onUpdated: () -> Unit = {},
+        onError: (Throwable) -> Unit = {},
+        onAssignmentUpdated: (AssignmentUpdatedNotification) -> Unit = {},
+    ) {
         watcherScope = scope
         watcherCallback = onUpdated
+        watcherError = onError
+        watcherAssignment = onAssignmentUpdated
         stopJobs()
-        boardJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                client.notificationsOf(ServerNotifications.BOARD_UPDATED).collect { notice ->
-                    if (runCatching { state.applyBoardUpdated(notice) }.getOrDefault(false)) onUpdated()
-                }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (err: Throwable) {
-                onError(err)
+        boardJob = scope.observe(onError) {
+            client.notificationsOf(ServerNotifications.BOARD_UPDATED).collect { notice ->
+                if (runCatching { state.applyBoardUpdated(notice) }.getOrDefault(false)) onUpdated()
             }
         }
-        rosterJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                client.notificationsOf(ServerNotifications.SWARM_ROSTER_CHANGED).collect { notice ->
-                    if (runCatching { state.applyRosterChanged(notice) }.getOrDefault(false)) onUpdated()
-                }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (err: Throwable) {
-                onError(err)
+        rosterJob = scope.observe(onError) {
+            client.notificationsOf(ServerNotifications.SWARM_ROSTER_CHANGED).collect { notice ->
+                if (runCatching { state.applyRosterChanged(notice) }.getOrDefault(false)) onUpdated()
+            }
+        }
+        assignmentJob = scope.observe(onError) {
+            client.notificationsOf(ServerNotifications.ASSIGNMENT_UPDATED).collect { notice ->
+                if (!runCatching { state.applyAssignmentUpdated(notice) }.getOrDefault(false)) return@collect
+                val canonical = state.canonicalAssignment(notice.assignment.assignmentId)
+                if (canonical != null) onAssignmentUpdated(notice.copy(assignment = canonical, result = canonical.latestResult))
+                onUpdated()
             }
         }
     }
 
+    private fun CoroutineScope.observe(onError: (Throwable) -> Unit, collect: suspend () -> Unit): Job =
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                collect()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                onError(err)
+            }
+        }
+
     fun rebind(client: AppClient) {
         val sc = watcherScope ?: return
         val cb = watcherCallback ?: return
-        start(sc, client, cb)
+        start(sc, client, cb, watcherError ?: {}, watcherAssignment ?: {})
     }
 
     fun stop() {
         stopJobs()
         watcherScope = null
         watcherCallback = null
+        watcherError = null
+        watcherAssignment = null
     }
 
     private fun stopJobs() {
         boardJob?.cancel(); boardJob = null
         rosterJob?.cancel(); rosterJob = null
+        assignmentJob?.cancel(); assignmentJob = null
     }
 }

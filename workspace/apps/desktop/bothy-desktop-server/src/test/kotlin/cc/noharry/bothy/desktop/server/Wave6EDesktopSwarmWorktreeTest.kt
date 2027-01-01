@@ -129,9 +129,9 @@ class Wave6EDesktopSwarmWorktreeTest {
                     toolCall("pm1", "post_message", """{"text":"@coordinator read_result: denied=$denied unavailable=$unavailable leaked=$leaked"}""")
                 }
                 "try-read-after-restart" in lastUser && turnTools.size == 2 ->
-                    toolCall("sw2", "swarm_wait", """{"mentions_only":true}""")
-                "swarm member '$workerName'" in lastUser && turnTools.isEmpty() ->
-                    toolCall("sw1", "swarm_wait", """{"mentions_only":true}""")
+                    toolCall("sw2", "report_and_park", """{"mentions_only":true}""")
+                "swarm member '@$workerName'" in lastUser && turnTools.isEmpty() ->
+                    toolCall("sw1", "report_and_park", """{"report":"standing by","mentions_only":true}""")
                 else -> textResp("done")
             }
         }

@@ -106,7 +106,7 @@ class BothyStore(
     private val clientInfo: ClientInfo = initPolicy.clientInfo,
     private val requestTimeoutMs: Long = BothyRpcPeer.DEFAULT_TIMEOUT_MS,
     private val deltaFlushIntervalMs: Long = DEFAULT_DELTA_FLUSH_MS,
-    private val defaultScene: String = DEFAULT_SCENE,
+    internal val defaultScene: String = DEFAULT_SCENE,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     internal val storeDispatcher: CoroutineDispatcher = dispatcher

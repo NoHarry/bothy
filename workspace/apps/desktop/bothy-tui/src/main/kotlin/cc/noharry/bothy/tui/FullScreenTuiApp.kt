@@ -52,8 +52,8 @@ internal class FullScreenTuiApp(
     private val flows = FullScreenTuiFlows(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
     private val extraFlows = FullScreenExtraFlows(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
     private val childInspector = TuiChildInspector(session, model, scope) { block -> actions.trySend(UiAction.RunUi(block)) }
-    private val swarmFlows = FullScreenSwarmFlows(session, model, scope, { block -> actions.trySend(UiAction.RunUi(block)) }) { display, modelPrompt ->
-        launchUserTurn(modelPrompt, displayPrompt = display)
+    private val swarmFlows = FullScreenSwarmFlows(session, model, scope, { block -> actions.trySend(UiAction.RunUi(block)) }) { task ->
+        launchSwarmTask(task)
     }
 
     private val streamPacer = TuiStreamPacer()
@@ -141,6 +141,7 @@ internal class FullScreenTuiApp(
                 if (item.kind == "user_message" || item.kind == "user_steer") item.text?.let(model::appendUserMessage)
                 else emitSessionItemCompleted(item, TuiTurnListener(model::onTraceEvent))
             }
+            model.syncOneShotAssignments(session.swarmState.snapshot().assignments)
         } else {
             val created = session.createAndFocusSession(approvalMode = null)
             model.applySnapshot(snapshot, created.sessionId, effectivePolicy)
@@ -150,6 +151,13 @@ internal class FullScreenTuiApp(
         }
         session.startSwarmWatcher(
             scope = scope,
+            onError = { err -> appendTuiLog("Swarm watcher error: ${err::class.simpleName}: ${err.message}") },
+            onAssignmentUpdated = { notice ->
+                actions.trySend(UiAction.RunUi { model.onAssignmentUpdated(notice) })
+            },
+            onAssignmentsSynced = { assignments ->
+                actions.trySend(UiAction.RunUi { model.syncOneShotAssignments(assignments) })
+            },
             onUpdated = {
                 actions.trySend(
                     UiAction.RunUi {
@@ -157,7 +165,6 @@ internal class FullScreenTuiApp(
                     },
                 )
             },
-            onError = { err -> appendTuiLog("Swarm watcher error: ${err::class.simpleName}: ${err.message}") },
         )
         scope.launch { model.filePicker.refresh(model.workspaceDir) }
         scope.launch {
@@ -417,6 +424,10 @@ internal class FullScreenTuiApp(
     }
 
     private fun dispatchWhileTurnRunning(text: String): Boolean {
+        TuiSwarmCommandParser.parseDirectWorkerPost(text, session.swarmState.snapshot().members)?.let { post ->
+            swarmFlows.postSwarmMessage(post.body, post.directedTo)
+            return true
+        }
         val parts = text.split(Regex("\\s+"), limit = 2)
         val cmd = parts[0].lowercase()
         val arg = parts.getOrNull(1)?.trim().orEmpty()
@@ -530,7 +541,14 @@ internal class FullScreenTuiApp(
     }
 
     private fun dispatchInput(text: String): Boolean {
-        if (!text.startsWith("/")) { launchUserTurn(text); return true }
+        if (!text.startsWith("/")) {
+            TuiSwarmCommandParser.parseDirectWorkerPost(text, session.swarmState.snapshot().members)?.let { post ->
+                swarmFlows.postSwarmMessage(post.body, post.directedTo)
+                return true
+            }
+            launchUserTurn(text)
+            return true
+        }
         val parts = text.split(Regex("\\s+"), limit = 2)
         val cmd = parts[0].lowercase()
         val arg = parts.getOrNull(1)?.trim().orEmpty()
@@ -573,6 +591,30 @@ internal class FullScreenTuiApp(
         }
         model.appendNotice("Unknown command '$cmd'. Type / for commands.", NoticeKind.WARN)
         return true
+    }
+
+    private fun launchSwarmTask(task: String) {
+        val displayPrompt = "/swarm $task"
+        model.appendUserMessage(displayPrompt)
+        model.startTurnUi()
+        val pol = model.approvalMode
+        val effort = model.reasoningEffort
+        scope.launch {
+            try {
+                val summary = session.runSwarmLaunch(
+                    task = task,
+                    listener = TuiTurnListener { ev -> actions.trySend(UiAction.Trace(ev)) },
+                    approvalMode = pol,
+                    interactive = true,
+                    reasoningEffort = effort,
+                    titleHint = displayPrompt,
+                    onStarted = { tid -> if (tid.isNotBlank()) activeTurnIdRef.set(tid) },
+                )
+                actions.trySend(UiAction.TurnFinished(summary))
+            } catch (e: Exception) {
+                actions.trySend(UiAction.TurnError(e.message ?: e::class.simpleName ?: "Swarm launch error"))
+            }
+        }
     }
 
     private fun launchUserTurn(prompt: String, displayPrompt: String = prompt) {
@@ -635,7 +677,9 @@ internal class FullScreenTuiApp(
     private fun handleMouseSelection(ev: TuiKeyEvent): Boolean = when (ev) {
         is TuiKeyEvent.MouseLeftPress -> {
             copyFeedbackJob?.cancel()
-            model.beginSelection(ev.col, ev.row)
+            // JLine NativeWinSysTerminal emits repeated left-press (without 0x20 motion bit) during Windows drag.
+            if (model.selection?.dragging == true) model.updateSelection(ev.col, ev.row)
+            else model.beginSelection(ev.col, ev.row)
             true
         }
         is TuiKeyEvent.MouseLeftDrag -> {

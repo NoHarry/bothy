@@ -28,6 +28,8 @@ internal data class TuiDockAgent(
     val stateLabel: String,
     val isSwarm: Boolean,
     val parked: Boolean = false,
+    val missingResult: Boolean = false,
+    val reported: Boolean = false,
 )
 
 /** Interactive action dispatched on a zero-drag mouse click in [FullScreenTuiApp]. */
@@ -129,29 +131,61 @@ internal class TuiTopDockRenderer(
     private val redactor: TuiRedactor = TuiRedactor(),
 ) {
     fun collectAgents(swarm: TuiSwarmSnapshot, subagents: List<TuiSubagentRecord>): List<TuiDockAgent> {
-        val out = ArrayList<TuiDockAgent>(swarm.members.size + subagents.size)
+        val out = ArrayList<TuiDockAgent>(swarm.members.size + swarm.assignments.size + subagents.size)
         val seenSessions = HashSet<String>()
         for (m in swarm.members) {
             seenSessions += m.sessionId
-            val running = m.state == SwarmMemberStateDto.RUNNING || m.state == SwarmMemberStateDto.READY || m.state == SwarmMemberStateDto.PARKING
-            val failed = m.state == SwarmMemberStateDto.FAILED || m.state == SwarmMemberStateDto.BLOCKED
-            val parked = m.state == SwarmMemberStateDto.PARKED
+            val honest = swarm.honestStatusFor(m)
             out += TuiDockAgent(
-                id = m.memberId, sessionId = m.sessionId, label = "@${sanitizeTerminalText(redactor.clean(m.name))}",
-                role = m.preset.lowercase(), running = running, failed = failed,
-                stateLabel = m.state.name.lowercase(), isSwarm = true, parked = parked,
+                id = m.memberId,
+                sessionId = m.sessionId,
+                label = "@${sanitizeTerminalText(redactor.clean(m.name))}",
+                role = m.preset.lowercase(),
+                running = honest.tone == HonestAssignmentTone.RUNNING,
+                failed = honest.tone == HonestAssignmentTone.FAILED,
+                stateLabel = honest.label,
+                isSwarm = true,
+                parked = honest.tone == HonestAssignmentTone.IDLE && m.state == SwarmMemberStateDto.PARKED,
+                missingResult = honest.tone == HonestAssignmentTone.MISSING_RESULT,
+                reported = honest.tone == HonestAssignmentTone.REPORTED,
+            )
+        }
+        for (a in swarm.oneShotAssignments()) {
+            if (!seenSessions.add(a.childSessionId)) continue
+            val honest = swarm.honestStatusForAssignment(a)
+            val display = a.label?.takeIf { it.isNotBlank() } ?: a.displayName.ifBlank { a.handle }
+            out += TuiDockAgent(
+                id = a.assignmentId,
+                sessionId = a.childSessionId,
+                label = sanitizeTerminalText(redactor.clean(display)),
+                role = a.preset.lowercase(),
+                running = honest.tone == HonestAssignmentTone.RUNNING,
+                failed = honest.tone == HonestAssignmentTone.FAILED,
+                stateLabel = honest.label,
+                isSwarm = false,
+                missingResult = honest.tone == HonestAssignmentTone.MISSING_RESULT,
+                reported = honest.tone == HonestAssignmentTone.REPORTED,
             )
         }
         for (sa in subagents) {
-            if (sa.childSessionId in seenSessions) continue
-            out += TuiDockAgent(
-                id = sa.childSessionId, sessionId = sa.childSessionId, label = sanitizeTerminalText(redactor.clean(sa.label)),
-                role = "subagent", running = sa.isRunning, failed = sa.status == "FAILED",
-                stateLabel = sa.status.lowercase(), isSwarm = false,
-            )
+            if (!seenSessions.add(sa.childSessionId)) continue
+            out += legacyAgent(sa)
         }
         return out
     }
+
+    private fun legacyAgent(sa: TuiSubagentRecord): TuiDockAgent = TuiDockAgent(
+        id = sa.childSessionId,
+        sessionId = sa.childSessionId,
+        label = sanitizeTerminalText(redactor.clean(sa.label)),
+        role = "subagent",
+        running = sa.isRunning,
+        failed = sa.status == "FAILED",
+        stateLabel = sa.status.lowercase().replace('_', ' '),
+        isSwarm = false,
+        missingResult = sa.status == "MISSING_RESULT",
+        reported = sa.status == "COMPLETED" || sa.status == "REPORTED",
+    )
 
     fun render(
         agents: List<TuiDockAgent>,
@@ -232,14 +266,18 @@ internal class TuiTopDockRenderer(
 
     private fun formatAgentsSummary(agents: List<TuiDockAgent>): String {
         val runCount = agents.count { it.running }
+        val reportedCount = agents.count { it.reported }
+        val missingCount = agents.count { it.missingResult }
         val parkedCount = agents.count { it.parked }
-        val blockedCount = agents.count { it.failed }
-        val doneCount = agents.count { !it.running && !it.parked && !it.failed }
+        val failedCount = agents.count { it.failed }
+        val otherCount = agents.count { !it.running && !it.reported && !it.missingResult && !it.parked && !it.failed }
         val stats = buildList {
             if (runCount > 0) add("$runCount running")
+            if (reportedCount > 0) add("$reportedCount reported")
+            if (missingCount > 0) add("$missingCount missing result")
             if (parkedCount > 0) add("$parkedCount parked")
-            if (blockedCount > 0) add("$blockedCount blocked")
-            if (doneCount > 0) add("$doneCount done")
+            if (failedCount > 0) add("$failedCount failed")
+            if (otherCount > 0) add("$otherCount done")
         }.joinToString(" · ")
         return if (stats.isNotEmpty()) "Agents (${agents.size}) · $stats" else "Agents (${agents.size})"
     }
@@ -308,9 +346,14 @@ internal class TuiTopDockRenderer(
             add(Triple(formatChip("●", "Main", mainActive, isRunning = false, isFailed = false), mainActive, TuiClickAction.SelectMain as TuiClickAction))
             agents.forEach { ag ->
                 val active = inspectedAgent?.sessionId == ag.sessionId && !swarmPanelOpen
-                val glyph = when { ag.failed -> "!"; ag.running -> "●"; else -> "○" }
+                val glyph = when {
+                    ag.failed || ag.missingResult -> "!"
+                    ag.running -> "●"
+                    ag.reported -> "✓"
+                    else -> "○"
+                }
                 val shortLabel = TuiTheme.truncatePlain(ag.label, 18)
-                add(Triple(formatChip(glyph, shortLabel, active, ag.running, ag.failed), active, TuiClickAction.InspectAgent(ag)))
+                add(Triple(formatChip(glyph, shortLabel, active, ag.running, ag.failed, ag.missingResult), active, TuiClickAction.InspectAgent(ag)))
             }
         }
         val lineBuf = StringBuilder()
@@ -334,10 +377,18 @@ internal class TuiTopDockRenderer(
         if (lineBuf.isNotEmpty()) rows += pad + " " + lineBuf.toString()
     }
 
-    private fun formatChip(glyph: String, label: String, selected: Boolean, isRunning: Boolean, isFailed: Boolean): String {
+    private fun formatChip(
+        glyph: String,
+        label: String,
+        selected: Boolean,
+        isRunning: Boolean,
+        isFailed: Boolean,
+        isMissingResult: Boolean = false,
+    ): String {
         if (selected) return theme.selectedRow(" $glyph $label ")
         val iconStyled = when {
             isFailed -> theme.err(glyph)
+            isMissingResult -> theme.warn(glyph)
             isRunning -> theme.accent(glyph)
             glyph == "●" -> theme.dim(glyph)
             else -> theme.ok(glyph)

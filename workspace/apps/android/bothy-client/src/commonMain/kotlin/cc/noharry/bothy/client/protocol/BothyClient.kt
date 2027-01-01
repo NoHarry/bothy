@@ -713,6 +713,9 @@ class BothyClient(
     suspend fun respondDesktopAcpPermission(params: DesktopAcpPermissionRespondParams): DesktopAcpPermissionRespondResult =
         peer.request(DesktopAcpClientMethods.PERMISSION_RESPOND, params)
 
+    suspend fun swarmLaunch(params: DesktopSwarmLaunchParams): DesktopSwarmLaunchResult =
+        peer.request(DesktopClientMethods.SWARM_LAUNCH, params)
+
     suspend fun swarmStatus(sessionId: String): SwarmStatusResult =
         peer.request(ClientRequests.SWARM_STATUS, SwarmStatusParams(sessionId))
 

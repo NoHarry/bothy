@@ -415,9 +415,11 @@ internal class FullScreenTranscriptRenderer(
         val secs = (((entry.finishedAtMs ?: System.currentTimeMillis()) - entry.startedAtMs).coerceAtLeast(0L)) / 1000.0
         val (icon, stateText) = when (entry.status) {
             "RUNNING" -> theme.accent("◇") to theme.accent(String.format(Locale.US, "running · %.1fs", secs))
+            "MISSING_RESULT" -> theme.warn("!") to theme.warn(String.format(Locale.US, "missing result · %.1fs", secs))
             "FAILED" -> theme.err("✗") to theme.err(String.format(Locale.US, "failed · %.1fs", secs))
             "INTERRUPTED" -> theme.warn("·") to theme.warn(String.format(Locale.US, "interrupted · %.1fs", secs))
-            else -> theme.ok("✓") to theme.ok(String.format(Locale.US, "done · %.1fs", secs))
+            "CANCELLED" -> theme.dim("×") to theme.dim(String.format(Locale.US, "cancelled · %.1fs", secs))
+            else -> theme.ok("✓") to theme.ok(String.format(Locale.US, "reported · %.1fs", secs))
         }
         val label = TuiTheme.truncatePlain(sanitizeTerminalText(redactor.clean(entry.label)), (contentWidth - 32).coerceAtLeast(14))
         val idTag = theme.dim(sanitizeTerminalText(entry.childSessionId.take(8)))
@@ -433,8 +435,9 @@ internal class FullScreenTranscriptRenderer(
         "list_dir", "list_files" -> "List"
         "kill_process", "terminate_process" -> "Stop"
         "swarm_add", "spawn_subagent" -> "Spawn"
-        "swarm_wait" -> "Wait"
-        "await_subagent" -> "Await"
+        "swarm_wait", "wait_for_updates" -> "Wait"
+        "await_subagent", "await_results" -> "Await"
+        "report_and_park" -> "Report"
         "post_message" -> "Post"
         "read_board" -> "Board"
         "swarm_status" -> "Swarm"

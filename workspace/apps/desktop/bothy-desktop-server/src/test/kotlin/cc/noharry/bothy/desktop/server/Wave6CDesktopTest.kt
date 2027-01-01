@@ -90,39 +90,11 @@ class Wave6CDesktopTest {
                     )
                     val rootId = client.createSession(SessionCreateParams(approvalMode = ApprovalMode.APPROVE_ALL)).sessionId
                     val startedAt = System.currentTimeMillis()
-                    client.subscribe(rootId, focus = true)
-                    val durable = client.openDurableChannel()
-                    try {
-                        val started = client.startTurn(TurnStartParams(rootId, "root-task", ApprovalMode.APPROVE_ALL, deadlineMillis = 1_100L, interactive = false))
-                        var rootDone = false
-                        for (n in durable) {
-                            if (n.method == cc.noharry.agent.appserver.protocol.ServerNotifications.TURN_COMPLETED.name && n.params.toString().contains(started.turnId)) {
-                                rootDone = true; break
-                            }
-                            if (n.method == cc.noharry.agent.appserver.protocol.ServerNotifications.TURN_FAILED.name && n.params.toString().contains(started.turnId)) {
-                                error("Root turn unexpectedly failed: ${n.params}")
-                            }
-                        }
-                        assertTrue("Root must finish early", rootDone)
-                    } finally { durable.cancel() }
+                    runAndAwaitEarlyRoot(client, rootId)
                     val rootElapsed = System.currentTimeMillis() - startedAt
                     assertTrue("Root should complete well before 1100ms deadline, took ${rootElapsed}ms", rootElapsed < 700L)
 
-                    // Wait for child -> grandchild to spawn and settle under inherited root deadline.
-                    var grandchildId: String? = null
-                    var grandchildItems: List<cc.noharry.agent.appserver.protocol.SessionItemDto> = emptyList()
-                    val pollDeadline = System.currentTimeMillis() + 5_000L
-                    while (System.currentTimeMillis() < pollDeadline) {
-                        val all = client.listSessions().items
-                        grandchildId = all.firstOrNull { it.sessionId.count { ch -> ch == ':' } >= 2 }?.sessionId
-                        if (grandchildId != null) {
-                            val items = client.readSession(SessionReadParams(grandchildId, afterSeq = 0L)).items
-                            if (items.any { it.kind == "turn_failed" || it.kind == "turn_completed" }) {
-                                grandchildItems = items; break
-                            }
-                        }
-                        delay(40)
-                    }
+                    val (grandchildId, grandchildItems) = awaitGrandchild(client, rootId)
                     val totalElapsed = System.currentTimeMillis() - startedAt
                     assertTrue("Expected grandchild session to be spawned", grandchildId != null)
                     assertFalse("Grandchild must NOT escape allowShell=false", Files.exists(ws.resolve("escape.txt")))
@@ -140,11 +112,76 @@ class Wave6CDesktopTest {
         } finally { scope.cancel() }
     }
 
+    private suspend fun runAndAwaitEarlyRoot(client: AppClient, rootId: String) {
+        client.subscribe(rootId, focus = true)
+        val durable = client.openDurableChannel()
+        try {
+            val started = client.startTurn(TurnStartParams(rootId, "root-task", ApprovalMode.APPROVE_ALL, deadlineMillis = 1_100L, interactive = false))
+            var rootDone = false
+            for (n in durable) {
+                if (n.method == cc.noharry.agent.appserver.protocol.ServerNotifications.TURN_COMPLETED.name && n.params.toString().contains(started.turnId)) {
+                    rootDone = true; break
+                }
+                if (n.method == cc.noharry.agent.appserver.protocol.ServerNotifications.TURN_FAILED.name && n.params.toString().contains(started.turnId)) {
+                    error("Root turn unexpectedly failed: ${n.params}")
+                }
+            }
+            assertTrue("Root must finish early", rootDone)
+        } finally { durable.cancel() }
+    }
+
+    private suspend fun awaitGrandchild(client: AppClient, rootId: String): Pair<String?, List<cc.noharry.agent.appserver.protocol.SessionItemDto>> {
+        // Wait for child -> grandchild to spawn and settle under inherited root deadline.
+        var grandchildId: String? = null
+        var grandchildItems: List<cc.noharry.agent.appserver.protocol.SessionItemDto> = emptyList()
+        val pollDeadline = System.currentTimeMillis() + 5_000L
+        while (System.currentTimeMillis() < pollDeadline) {
+            val all = client.listSessions().items
+            val childIds = all.filter { it.parentSessionId == rootId }.mapTo(HashSet()) { it.sessionId }
+            grandchildId = all.firstOrNull { it.parentSessionId in childIds }?.sessionId
+            if (grandchildId != null) {
+                val items = client.readSession(SessionReadParams(grandchildId, afterSeq = 0L)).items
+                if (items.any { it.kind == "turn_failed" || it.kind == "turn_completed" }) {
+                    grandchildItems = items; break
+                }
+            }
+            delay(40)
+        }
+        return grandchildId to grandchildItems
+    }
+
     @Test(timeout = 15000)
     fun serializedToolProviderMaintainsPeakConcurrencyOneWithTrustedAutoApproveConfigured() = runBlocking {
-        val inFlight = AtomicInteger(0)
         val peak = AtomicInteger(0)
         val calls = AtomicInteger(0)
+        val server = serializedPatchServer(peak, calls)
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val (c1End, s1End) = DesktopTransports.inProcessPair()
+            val (c2End, s2End) = DesktopTransports.inProcessPair()
+            server.attach(s1End); server.attach(s2End)
+            val c1 = AppClient(c1End, scope); val c2 = AppClient(c2End, scope)
+            try {
+                c1.initTestClient(approvalMode = ApprovalMode.APPROVE_ALL)
+                c2.initTestClient(approvalMode = ApprovalMode.APPROVE_ALL)
+                val sid1 = c1.createSession(SessionCreateParams(approvalMode = ApprovalMode.APPROVE_ALL)).sessionId
+                val sid2 = c2.createSession(SessionCreateParams(approvalMode = ApprovalMode.APPROVE_ALL)).sessionId
+                val r1 = async { c1.runTurnAndAwait(sid1, "run 1", approvalMode = ApprovalMode.APPROVE_ALL, interactive = false) }
+                val r2 = async { c2.runTurnAndAwait(sid2, "run 2", approvalMode = ApprovalMode.APPROVE_ALL, interactive = false) }
+                assertTrue(r1.await().succeeded)
+                assertTrue(r2.await().succeeded)
+                assertEquals("Both sessions must execute slow_patch", 2, calls.get())
+                assertEquals("serialized() provider MUST preserve peak concurrency == 1 with trustedAutoApproveProviderIds set", 1, peak.get())
+            } finally { c1.close(); c2.close() }
+        } finally {
+            scope.cancel()
+            server.shutdown()
+        }
+    }
+
+    private fun serializedPatchServer(peak: AtomicInteger, calls: AtomicInteger): AppServer {
+        val inFlight = AtomicInteger(0)
         val serializedProvider = object : ToolProvider {
             override val providerId: String = "serial-patch"
             override val providerConcurrency = ProviderConcurrencyDeclaration.serialized()
@@ -176,7 +213,7 @@ class Wave6CDesktopTest {
             }
         }
         val ws = temp.newFolder("ws-serial").toPath()
-        val server = AppServer(
+        return AppServer(
             AppServerConfig(
                 store = MemorySessionStore(),
                 clientFactory = modelFactory,
@@ -190,29 +227,6 @@ class Wave6CDesktopTest {
                 trustedAutoApproveProviderIds = setOf("unrelated-mcp"),
             ),
         )
-        server.start()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val (c1End, s1End) = DesktopTransports.inProcessPair()
-            val (c2End, s2End) = DesktopTransports.inProcessPair()
-            server.attach(s1End); server.attach(s2End)
-            val c1 = AppClient(c1End, scope); val c2 = AppClient(c2End, scope)
-            try {
-                c1.initTestClient(approvalMode = ApprovalMode.APPROVE_ALL)
-                c2.initTestClient(approvalMode = ApprovalMode.APPROVE_ALL)
-                val sid1 = c1.createSession(SessionCreateParams(approvalMode = ApprovalMode.APPROVE_ALL)).sessionId
-                val sid2 = c2.createSession(SessionCreateParams(approvalMode = ApprovalMode.APPROVE_ALL)).sessionId
-                val r1 = async { c1.runTurnAndAwait(sid1, "run 1", approvalMode = ApprovalMode.APPROVE_ALL, interactive = false) }
-                val r2 = async { c2.runTurnAndAwait(sid2, "run 2", approvalMode = ApprovalMode.APPROVE_ALL, interactive = false) }
-                assertTrue(r1.await().succeeded)
-                assertTrue(r2.await().succeeded)
-                assertEquals("Both sessions must execute slow_patch", 2, calls.get())
-                assertEquals("serialized() provider MUST preserve peak concurrency == 1 with trustedAutoApproveProviderIds set", 1, peak.get())
-            } finally { c1.close(); c2.close() }
-        } finally {
-            scope.cancel()
-            server.shutdown()
-        }
     }
 
     @Test(timeout = 25000)
@@ -266,13 +280,13 @@ class Wave6CDesktopTest {
                     val t0 = System.currentTimeMillis()
                     client.startTurn(TurnStartParams(rootId, "root-$tag", ApprovalMode.APPROVE_ALL, deadlineMillis = rootDeadlineMs, interactive = false))
                     childStarted.await()
-                    val childId = client.listSessions().items.first { it.sessionId.count { ch -> ch == ':' } == 1 }.sessionId
+                    val childId = client.listSessions().items.first { it.parentSessionId == rootId }.sessionId
                     client.startTurn(TurnStartParams(childId, "followup-$tag", ApprovalMode.APPROVE_ALL, deadlineMillis = followUpDeadlineMs, interactive = false))
                     allowChildSpawn.complete(Unit)
 
                     val pollEnd = System.currentTimeMillis() + 6_000L
                     while (System.currentTimeMillis() < pollEnd) {
-                        val gcId = client.listSessions().items.firstOrNull { it.sessionId.count { ch -> ch == ':' } >= 2 }?.sessionId
+                        val gcId = client.listSessions().items.firstOrNull { it.parentSessionId == childId }?.sessionId
                         if (gcId != null) {
                             val items = client.readSession(SessionReadParams(gcId, afterSeq = 0L)).items
                             if (items.any { it.kind == "turn_failed" || it.kind == "turn_completed" }) {

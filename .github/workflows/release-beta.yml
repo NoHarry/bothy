@@ -1,0 +1,120 @@
+name: Release Beta
+
+# Publishes prerelease @noharry/bothy versions (dist-tag: beta) to npm via OIDC Trusted Publishing
+# by building Bothy Desktop against an immutable pinned commit of NoHarry/kmp-agent-runtime
+# (-PagentRuntimeDir) — requiring ZERO Maven Central release quota.
+on:
+  push:
+    tags: ["v*-beta.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Prerelease semver without leading 'v' (e.g. 1.1.0-beta.1)"
+        required: true
+        type: string
+      runtime_ref:
+        description: "Full 40-character lowercase hexadecimal commit SHA of NoHarry/kmp-agent-runtime"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  npm-beta:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Bothy
+        uses: actions/checkout@v4
+        with:
+          path: bothy
+          fetch-depth: 0
+
+      - name: Resolve and validate beta version and immutable runtime ref
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RUNTIME_REF: ${{ inputs.runtime_ref }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, re
+          from pathlib import Path
+
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              version = os.environ["INPUT_VERSION"].removeprefix("v")
+              ref = os.environ["INPUT_RUNTIME_REF"]
+          else:
+              version = os.environ["REF_NAME"].removeprefix("v")
+              pin = Path("bothy/workspace/apps/desktop/npm/beta-runtime-ref.txt")
+              if not pin.is_file():
+                  raise SystemExit(f"::error::Missing {pin}. Pin the runtime commit before pushing beta tags.")
+              ref = "\n".join(line for line in pin.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#"))
+          if not re.fullmatch(r"\d+\.\d+\.\d+-beta\.\d+(?:\.[0-9A-Za-z-]+)?", version):
+              raise SystemExit("::error::Beta version must match X.Y.Z-beta.N.")
+          if not re.fullmatch(r"[0-9a-f]{40}", ref):
+              raise SystemExit("::error::Pin exactly one 40-character lowercase hexadecimal runtime commit SHA.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
+              print(f"runtime_ref={ref}", file=output)
+          PYTHON
+
+      - name: Checkout kmp-agent-runtime at pinned immutable ref
+        uses: actions/checkout@v4
+        with:
+          repository: NoHarry/kmp-agent-runtime
+          ref: ${{ steps.meta.outputs.runtime_ref }}
+          path: kmp-agent-runtime
+          fetch-depth: 1
+          token: ${{ secrets.RUNTIME_REPO_TOKEN || github.token }}
+
+      - name: Verify checked-out kmp-agent-runtime contains Phase 3 MultiAgentPlugin & SwarmLaunchManager
+        env:
+          RUNTIME_SHA: ${{ steps.meta.outputs.runtime_ref }}
+        run: |
+          if [[ "$(git -C kmp-agent-runtime rev-parse HEAD)" != "$RUNTIME_SHA" ]]; then
+            echo "::error::Checked-out runtime HEAD differs from the pinned commit."
+            exit 1
+          fi
+          for req in \
+            "kmp-agent-runtime/agent-kit/src/commonMain/kotlin/cc/noharry/agent/appserver/multiagent/MultiAgentPlugin.kt" \
+            "kmp-agent-runtime/agent-kit/src/commonMain/kotlin/cc/noharry/agent/appserver/multiagent/SwarmLaunchManager.kt" \
+            "kmp-agent-runtime/agent-kit/src/commonMain/kotlin/cc/noharry/agent/kit/execution/ChildExecutionService.kt"; do
+            if [[ ! -f "$req" ]]; then
+              echo "::error::Pinned kmp-agent-runtime ($RUNTIME_SHA) is missing $req. Push and pin the 1.1.0 multi-agent refactor commit first."
+              exit 1
+            fi
+          done
+          echo "Verified kmp-agent-runtime compatibility at $(git -C kmp-agent-runtime rev-parse HEAD)"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Build Desktop CLI against pinned runtime source checkout
+        working-directory: bothy/workspace/apps/desktop
+        run: >
+          ./gradlew :bothy-desktop-server:installDist :bothy-tui:installDist --stacktrace
+          -PbothyDesktopGui=false
+          -PagentRuntimeDir="$GITHUB_WORKSPACE/kmp-agent-runtime"
+
+      - name: Stage and publish @noharry/bothy@beta to npm (OIDC Trusted Publishing)
+        run: |
+          version="${{ steps.meta.outputs.version }}"
+          stage_dir="$RUNNER_TEMP/npm-beta-stage"
+          bash bothy/workspace/apps/desktop/npm/pack-beta.sh \
+            --version "$version" \
+            --agent-runtime-dir "$GITHUB_WORKSPACE/kmp-agent-runtime" \
+            --skip-build \
+            --stage-only "$stage_dir"
+          npm --version
+          (cd "$stage_dir" && npm publish --provenance --access public --tag beta)

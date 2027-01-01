@@ -44,7 +44,7 @@ class InteractiveTuiApp(
         syncFromConfig(updated, updatePolicy = true)
     }
     private val swarmCommands = InteractiveSwarmCommands(
-        session, console, theme, FullScreenSwarmPanel(theme, session.redactor), onLaunchTask = ::executeUserTurn,
+        session, console, theme, FullScreenSwarmPanel(theme, session.redactor), onLaunchSwarm = ::executeSwarmLaunch,
     )
 
     suspend fun runLoop(): Int {
@@ -154,7 +154,12 @@ class InteractiveTuiApp(
         trimmed.isEmpty() -> true
         trimmed == "/" -> openCommandPalette()
         trimmed.startsWith("/") -> handleSlashCommand(trimmed)
-        else -> { executeUserTurn(trimmed); true }
+        else -> {
+            val directPost = TuiSwarmCommandParser.parseDirectWorkerPost(trimmed, session.swarmState.snapshot().members)
+            if (directPost != null) swarmCommands.runSwarmPost(directPost.body, directPost.directedTo)
+            else executeUserTurn(trimmed)
+            true
+        }
     }
 
     private suspend fun openCommandPalette(): Boolean {
@@ -170,6 +175,26 @@ class InteractiveTuiApp(
         console.stopSpinner(); console.printlnRaw()
         console.printlnStyled(theme.warn("  [interrupting active turn ${sanitizeTerminalText(turnId.take(8))}…]"))
         scope.launch { runCatching { session.interruptTurn("user_interrupt") } }
+    }
+
+    private suspend fun executeSwarmLaunch(task: String) {
+        try {
+            console.startSpinner("Launching swarm...")
+            val summary = session.runSwarmLaunch(
+                task = task,
+                listener = renderer,
+                approvalMode = currentPolicy,
+                interactive = console.isInteractiveTty,
+                reasoningEffort = reasoningEffort,
+                onStarted = { tid -> if (tid.isNotBlank()) activeTurnIdRef.set(tid) },
+            )
+            if (!summary.succeeded) anyFailure = true
+            pendingQuestionId = summary.pendingQuestionId
+            renderer.renderTurnFooter(summary)
+        } finally {
+            console.stopSpinner()
+            activeTurnIdRef.set(null)
+        }
     }
 
     private suspend fun executeUserTurn(prompt: String) {

@@ -50,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import cc.noharry.bothy.client.state.AppPreferencesSnapshot
 import cc.noharry.bothy.client.state.BothyState
 import cc.noharry.bothy.client.state.BothyStore
+import cc.noharry.bothy.client.protocol.FEATURE_SWARM_LAUNCH_V1
+import cc.noharry.bothy.client.state.desktopSwarmPrompt
+import cc.noharry.bothy.client.state.launchSwarmTask
 import cc.noharry.bothy.client.state.setPlanMode
 import cc.noharry.bothy.desktop.protocol.DesktopSkillItemDto
 import cc.noharry.bothy.ui.design.BothyDivider
@@ -264,8 +267,8 @@ private fun dispatchComposerSubmit(
             controller.clearDraft()
             scope.launch { store.setPlanMode(action.enabled ?: !state.planMode) }
         }
-        is ComposerSubmitAction.SwarmTask -> submitPromptTurn(
-            controller, store, state, scope, rawTrimmed, action.modelPrompt, { onSlashCommand("/swarm") }, onMessageSubmitted,
+        is ComposerSubmitAction.SwarmTask -> submitSwarmTurn(
+            controller, store, state, scope, rawTrimmed, action, { onSlashCommand("/swarm") }, onMessageSubmitted,
         )
         is ComposerSubmitAction.SkillInvocation -> submitPromptTurn(
             controller, store, state, scope, rawTrimmed, action.modelPrompt, {}, onMessageSubmitted,
@@ -273,6 +276,39 @@ private fun dispatchComposerSubmit(
         is ComposerSubmitAction.SendMessage -> submitPromptTurn(
             controller, store, state, scope, rawTrimmed, action.text, {}, onMessageSubmitted,
         )
+    }
+}
+
+private fun submitSwarmTurn(
+    controller: ComposerDraftController,
+    store: BothyStore,
+    state: BothyState,
+    scope: CoroutineScope,
+    expectedDraft: String,
+    action: ComposerSubmitAction.SwarmTask,
+    onBeforeSend: () -> Unit,
+    onMessageSubmitted: () -> Unit,
+) {
+    if (!state.connected || controller.submitting) return
+    controller.submitting = true
+    onBeforeSend()
+    scope.launch {
+        try {
+            val ok = if (state.isRunning) {
+                val prompt = if (FEATURE_SWARM_LAUNCH_V1 in state.features) {
+                    desktopSwarmPrompt(action.task, structured = true)
+                } else action.modelPrompt
+                store.steerMessage(prompt)
+            } else {
+                store.launchSwarmTask(task = action.task)
+            }
+            if (ok) {
+                onMessageSubmitted()
+                if (controller.draft.text.trim() == expectedDraft) controller.clearDraft()
+            }
+        } finally {
+            controller.submitting = false
+        }
     }
 }
 

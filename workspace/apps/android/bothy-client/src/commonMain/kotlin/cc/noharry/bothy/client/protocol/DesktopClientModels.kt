@@ -1,11 +1,17 @@
 package cc.noharry.bothy.client.protocol
 
+import cc.noharry.agent.appserver.protocol.ApprovalMode
 import cc.noharry.agent.appserver.protocol.Empty
 import cc.noharry.agent.appserver.protocol.jsonrpc.RequestMethod
 import kotlinx.serialization.Serializable
 
+/** Protocol v3 feature flag advertised by hosts supporting structured `swarm/launch`. */
+const val FEATURE_SWARM_LAUNCH_V1: String = "swarm.launch.v1"
+
 /** Optional Desktop extension RPC methods exposed by `bothy-desktop-server`. */
 object DesktopClientMethods {
+    val SWARM_LAUNCH: RequestMethod<DesktopSwarmLaunchParams, DesktopSwarmLaunchResult> =
+        RequestMethod("swarm/launch", DesktopSwarmLaunchParams.serializer(), DesktopSwarmLaunchResult.serializer())
     val TURN_UNDO: RequestMethod<TurnUndoParams, TurnUndoResult> =
         RequestMethod("turn/undo", TurnUndoParams.serializer(), TurnUndoResult.serializer())
     val CHECKPOINT_LIST: RequestMethod<CheckpointListParams, CheckpointListResult> =
@@ -179,4 +185,37 @@ data class DesktopProviderDeleteParams(
 data class DesktopProviderDeleteResult(
     val deleted: Boolean,
     val activeProviderId: String? = null,
+)
+
+@Serializable
+data class DesktopSwarmLaunchMemberSpecDto(
+    val name: String,
+    val preset: String = "WORKER",
+    val brief: String,
+    val displayName: String? = null,
+    val workspaceId: String? = null,
+    val modelAlias: String? = null,
+)
+
+@Serializable
+data class DesktopSwarmLaunchParams(
+    val sessionId: String,
+    val task: String,
+    val members: List<DesktopSwarmLaunchMemberSpecDto> = emptyList(),
+    val requestId: String? = null,
+    val approvalMode: ApprovalMode? = null,
+    val maxRounds: Int? = null,
+    val deadlineMillis: Long? = null,
+    val interactive: Boolean? = null,
+    val maxToolCallsPerTurn: Int? = null,
+    val reasoningEffort: String? = null,
+)
+
+@Serializable
+data class DesktopSwarmLaunchResult(
+    val sessionId: String,
+    val treeId: String,
+    val turnId: String,
+    val configRevision: Long = 0L,
+    val launchedMemberIds: List<String> = emptyList(),
 )

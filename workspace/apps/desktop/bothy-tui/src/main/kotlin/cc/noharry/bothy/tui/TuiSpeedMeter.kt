@@ -62,7 +62,13 @@ internal class TuiSpeedMeter(
     fun onUsageSnapshot(usage: UsageDto, nowMs: Long = clockMs()) {
         val generated = maxOf(usage.outputTokens, usage.reasoningTokens).toLong()
         if (generated <= 0L) return
+        val preDeltaMs = if (roundFirstDeltaMs > 0L && roundStartMs > 0L) (roundFirstDeltaMs - roundStartMs).coerceAtLeast(0L) else 0L
+        val postDeltaMs = if (roundFirstDeltaMs > 0L) (nowMs - roundFirstDeltaMs).coerceAtLeast(100L) else 0L
+        val impliedPostRate = if (postDeltaMs > 0L) generated * 1000.0 / postDeltaMs.toDouble() else 0.0
+        val hasHiddenNonStreamedTokens = usage.reasoningTokens > 0 ||
+            (preDeltaMs >= 3_000L && (generated > roundDeltaChars * 2L + 200L || impliedPostRate > 1_000.0))
         val start = when {
+            hasHiddenNonStreamedTokens && roundStartMs > 0L -> roundStartMs
             roundFirstDeltaMs > 0L -> roundFirstDeltaMs
             roundStartMs > 0L -> roundStartMs
             else -> turnStartMs

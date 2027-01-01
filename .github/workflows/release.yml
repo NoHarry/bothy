@@ -6,7 +6,9 @@ name: Release
 # speech key and an AMap key).
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
+      - "!v*-*"
 
 permissions:
   contents: write

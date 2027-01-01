@@ -1,6 +1,13 @@
 package cc.noharry.bothy.tui
 
 import cc.noharry.agent.appserver.protocol.ApprovalMode
+import cc.noharry.agent.appserver.protocol.AssignmentDto
+import cc.noharry.agent.appserver.protocol.AssignmentListResult
+import cc.noharry.agent.appserver.protocol.AssignmentModeDto
+import cc.noharry.agent.appserver.protocol.AssignmentResultDto
+import cc.noharry.agent.appserver.protocol.AssignmentResultStatusDto
+import cc.noharry.agent.appserver.protocol.AssignmentStateDto
+import cc.noharry.agent.appserver.protocol.AssignmentUpdatedNotification
 import cc.noharry.agent.appserver.protocol.BoardMessageDto
 import cc.noharry.agent.appserver.protocol.BoardTaskDto
 import cc.noharry.agent.appserver.protocol.BoardUpdatedNotification
@@ -13,11 +20,18 @@ import cc.noharry.agent.appserver.protocol.SessionSubscribeResult
 import cc.noharry.agent.appserver.protocol.SessionSummaryDto
 import cc.noharry.agent.appserver.protocol.SwarmBoardResult
 import cc.noharry.agent.appserver.protocol.SwarmCloseResult
+import cc.noharry.agent.appserver.protocol.SwarmLaunchMemberSpecDto
+import cc.noharry.agent.appserver.protocol.SwarmLaunchParams
+import cc.noharry.agent.appserver.protocol.SwarmLaunchResult
 import cc.noharry.agent.appserver.protocol.SwarmMemberDto
 import cc.noharry.agent.appserver.protocol.SwarmMemberStateDto
 import cc.noharry.agent.appserver.protocol.SwarmPostResult
 import cc.noharry.agent.appserver.protocol.SwarmRosterChangedNotification
 import cc.noharry.agent.appserver.protocol.SwarmStatusResult
+import cc.noharry.agent.appserver.protocol.TurnCompletedNotification
+import cc.noharry.agent.appserver.protocol.TurnStartParams
+import cc.noharry.agent.appserver.protocol.TurnStartResult
+import cc.noharry.agent.appserver.protocol.TurnStatus
 import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.agent.appserver.protocol.jsonrpc.JsonRpcPeer
 import cc.noharry.agent.appserver.protocol.jsonrpc.ProtocolJson
@@ -81,6 +95,8 @@ class TuiSwarmBoardTest {
         ClientRequests.SWARM_BOARD.name -> ProtocolJson.encodeToJsonElement(SwarmBoardResult.serializer(), SwarmBoardResult("s-1", "s-1", 2L))
         ClientRequests.SWARM_POST.name -> ProtocolJson.encodeToJsonElement(SwarmPostResult.serializer(), SwarmPostResult("s-1", "s-1", 3L, listOf("m-w1")))
         ClientRequests.SWARM_CLOSE.name -> ProtocolJson.encodeToJsonElement(SwarmCloseResult.serializer(), SwarmCloseResult("s-1", listOf("m-w1")))
+        ClientRequests.SWARM_LAUNCH.name -> ProtocolJson.encodeToJsonElement(SwarmLaunchResult.serializer(), SwarmLaunchResult("s-1", "s-1", "turn-swarm-1", 1L, listOf("m-w1")))
+        ClientRequests.ASSIGNMENT_LIST.name -> ProtocolJson.encodeToJsonElement(AssignmentListResult.serializer(), AssignmentListResult("s-1", "s-1", emptyList()))
         DesktopExtensionMethods.WORKTREE_LIST.name -> ProtocolJson.encodeToJsonElement(WorktreeListResult.serializer(), WorktreeListResult(listOf(sampleWorktree())))
         DesktopExtensionMethods.WORKTREE_DIFF.name -> ProtocolJson.encodeToJsonElement(WorktreeDiffResult.serializer(), WorktreeDiffResult(true, "wt-1", "bothy-swarm/s-1/m-w1", "abc1234", listOf("src/App.kt"), "+val ok = true\n"))
         DesktopExtensionMethods.WORKTREE_INTEGRATE.name -> ProtocolJson.encodeToJsonElement(WorktreeIntegrateResult.serializer(), WorktreeIntegrateResult(true, "wt-1", mergedSha = "def987654321", message = "Merged cleanly"))
@@ -281,7 +297,7 @@ class TuiSwarmBoardTest {
                     try {
                         session.initialize(interactive = true, maxApprovalMode = ApprovalMode.APPROVE_ALL)
                         val created = session.createAndFocusSession(title = null)
-                        val sum = session.runTurn(prompt = "[Swarm Mode] task", titleHint = "/swarm 绘制鹈鹕骑车动画")
+                        val sum = session.runSwarmLaunch(task = "绘制鹈鹕骑车动画", titleHint = "/swarm 绘制鹈鹕骑车动画")
                         assertEquals("绘制鹈鹕骑车动画", sum.sessionTitle)
                         assertEquals("绘制鹈鹕骑车动画", session.listSessions().items.first { it.sessionId == created.sessionId }.title)
                         val status = session.swarmStatus()
@@ -291,6 +307,8 @@ class TuiSwarmBoardTest {
                         assertTrue(posted.seq >= 1L)
                         val board = session.swarmBoard(sinceSeq = 0L)
                         assertTrue(board.messages.any { it.body == "hello swarm board" })
+                        val assignments = session.listAssignments()
+                        assertEquals(created.sessionId, assignments.sessionId)
                         val worktrees = session.listWorktrees()
                         assertTrue(worktrees.worktrees.isEmpty())
                     } finally {
@@ -302,6 +320,236 @@ class TuiSwarmBoardTest {
             scope.cancel()
             Files.deleteIfExists(sock)
             Files.deleteIfExists(sock.parent)
+        }
+    }
+
+    @Test
+    fun honestAssignmentStatesDirectWorkerShortcutAndRefreshErrorsSurfaceCleanly() = runBlocking {
+        val state = TuiSwarmState()
+        val mReported = SwarmMemberDto("m-r", "arch", "EXPLORER", "s-1:sub-r", state = SwarmMemberStateDto.PARKED, generation = 1L)
+        val mMissing = SwarmMemberDto("m-m", "silent", "EXPLORER", "s-1:sub-m", state = SwarmMemberStateDto.PARKED, generation = 1L)
+        val mClosed = SwarmMemberDto("m-c", "old", "WORKER", "s-1:sub-c", state = SwarmMemberStateDto.CLOSED, generation = 2L)
+        state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 1L, mReported, "parked"))
+        state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 2L, mMissing, "parked"))
+        state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 3L, mClosed, "closed"))
+        val resReported = AssignmentResultDto("asg:s-1:sub-r", "g0", "s-1:sub-r", "t1", AssignmentResultStatusDto.SUCCEEDED, summary = "Mapped 4 modules")
+        val resMissing = AssignmentResultDto("asg:s-1:sub-m", "g0", "s-1:sub-m", "t2", AssignmentResultStatusDto.MISSING_RESULT, missingResultReason = "Parked without report")
+        assertTrue(state.applyAssignmentUpdated(AssignmentUpdatedNotification("s-1", "s-1", AssignmentDto("asg:s-1:sub-r", "s-1", "s-1", "s-1:sub-r", AssignmentModeDto.PERSISTENT, "arch", "arch", "EXPLORER", state = AssignmentStateDto.SETTLED, latestResult = resReported), resReported)))
+        assertTrue(state.applyAssignmentUpdated(AssignmentUpdatedNotification("s-1", "s-1", AssignmentDto("asg:s-1:sub-m", "s-1", "s-1", "s-1:sub-m", AssignmentModeDto.PERSISTENT, "silent", "silent", "EXPLORER", state = AssignmentStateDto.SETTLED, latestResult = resMissing), resMissing)))
+        val oneShotRes = AssignmentResultDto("asg:s-1:sub-os", "a1", "s-1:sub-os", "t3", AssignmentResultStatusDto.MISSING_RESULT, missingResultReason = "Empty response")
+        assertTrue(state.applyAssignmentUpdated(AssignmentUpdatedNotification("s-1", "s-1", AssignmentDto("asg:s-1:sub-os", "s-1", "s-1", "s-1:sub-os", AssignmentModeDto.ONE_SHOT, "audit", "Audit Auth", "EXPLORER", label = "Audit Auth", state = AssignmentStateDto.SETTLED, latestResult = oneShotRes), oneShotRes)))
+
+        val snap = state.snapshot()
+        assertEquals(1, snap.reportedCount)
+        assertEquals(1, snap.missingResultCount)
+        assertEquals(HonestAssignmentTone.REPORTED, snap.honestStatusFor(mReported).tone)
+        assertEquals(HonestAssignmentTone.MISSING_RESULT, snap.honestStatusFor(mMissing).tone)
+        assertEquals(HonestAssignmentTone.CANCELLED, snap.honestStatusFor(mClosed).tone)
+
+        val panel = FullScreenSwarmPanel(TuiTheme(ansi = false), TuiRedactor())
+        val rendered = panel.renderLines(snap, 100).joinToString("\n")
+        assertTrue("Panel must display [REPORTED]:\n$rendered", "[REPORTED]" in rendered)
+        assertTrue("Panel must display [MISSING RESULT] and reason:\n$rendered", "[MISSING RESULT]" in rendered && "Parked without report" in rendered)
+        assertTrue("Panel must display [CANCELLED]:\n$rendered", "[CANCELLED]" in rendered)
+        assertTrue("Panel must display one-shot assignment from assignment/updated:\n$rendered", "Audit Auth" in rendered)
+
+        // Direct @worker <msg> shortcut matches active handle, targets member privately, ignores closed members & @file paths.
+        assertEquals(ParsedSwarmCommand.Post("@arch check auth.kt", directedTo = "m-r"), TuiSwarmCommandParser.parseDirectWorkerPost("@arch check auth.kt", snap.members))
+        assertEquals(null, TuiSwarmCommandParser.parseDirectWorkerPost("@old ping", snap.members))
+        assertEquals(null, TuiSwarmCommandParser.parseDirectWorkerPost("@src/Main.kt explain", snap.members))
+        assertEquals(null, TuiSwarmCommandParser.parseDirectWorkerPost("@arch", snap.members))
+    }
+
+    @Test
+    fun cancelledAssignmentOverridesLaggingActiveRosterAndStaleAttempt() {
+        for (state in listOf(SwarmMemberStateDto.RUNNING, SwarmMemberStateDto.READY, SwarmMemberStateDto.PARKING)) {
+            val member = sampleMember(state)
+            val assign = AssignmentDto(
+                "a", "s-1", "s-1", member.sessionId, AssignmentModeDto.PERSISTENT, "alpha", "Alpha", "WORKER",
+                state = AssignmentStateDto.CANCELLED, activeAttemptId = "old", cancelReason = "discarded",
+            )
+            val snapshot = TuiSwarmSnapshot(members = listOf(member), assignments = listOf(assign))
+            assertEquals(0, snapshot.runningCount)
+            assertEquals(HonestAssignmentTone.CANCELLED, snapshot.honestStatusFor(member).tone)
+            assertEquals(HonestAssignmentTone.CANCELLED, snapshot.honestStatusForAssignment(assign).tone)
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun legacySwarmLaunchUsesTurnStartAndOriginalWaitTool() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val (clientCh, serverCh) = InProcessChannels.pair(capacity = 128)
+        val calls = mutableListOf<String>()
+        lateinit var params: TurnStartParams
+        lateinit var peer: JsonRpcPeer
+        peer = JsonRpcPeer(serverCh, scope, onRequest = { req ->
+            calls += req.method
+            if (req.method == ClientRequests.TURN_START.name) {
+                params = ProtocolJson.decodeFromJsonElement(TurnStartParams.serializer(), requireNotNull(req.params))
+                peer.notify(ServerNotifications.TURN_COMPLETED, TurnCompletedNotification("s-1", "legacy", 1, TurnStatus.COMPLETED, "done"))
+                ProtocolJson.encodeToJsonElement(TurnStartResult.serializer(), TurnStartResult("s-1", "legacy"))
+            } else encodeMockResponse(req.method)
+        }, onNotification = {}).also { it.start() }
+        val session = TuiClientSession(AppClient(clientCh, scope))
+        try {
+            session.initialize()
+            session.createAndFocusSession()
+            var started = ""
+            val result = session.runSwarmLaunch(
+                "Audit auth", approvalMode = ApprovalMode.ASK, interactive = false, maxRounds = 4,
+                maxToolCallsPerTurn = 3, deadlineMillis = 2000L, onStarted = { started = it },
+            )
+            assertTrue(result.succeeded)
+            assertEquals("legacy", started)
+            assertTrue(ClientRequests.SWARM_LAUNCH.name !in calls)
+            assertEquals(1, calls.count { it == ClientRequests.TURN_START.name })
+            assertTrue("swarm_wait" in params.inputText && "Audit auth" in params.inputText)
+            assertFalse("wait_for_updates" in params.inputText || "await_results" in params.inputText)
+            assertEquals(ApprovalMode.ASK, params.approvalMode)
+            assertEquals(false, params.interactive)
+            assertEquals(4, params.maxRounds)
+            assertEquals(3, params.maxToolCallsPerTurn)
+            assertEquals(2_000L, params.deadlineMillis)
+        } finally {
+            session.client.close(); peer.close(); scope.cancel()
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun negotiatedLaunchUsesModernToolsAndKeepsExplicitMemberTaskClean() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val (clientCh, serverCh) = InProcessChannels.pair(capacity = 128)
+        val launches = mutableListOf<SwarmLaunchParams>()
+        lateinit var peer: JsonRpcPeer
+        peer = JsonRpcPeer(serverCh, scope, onRequest = { req ->
+            when (req.method) {
+                ClientRequests.INITIALIZE.name -> ProtocolJson.encodeToJsonElement(
+                    InitializeResult.serializer(), InitializeResult(serverName = "mock", features = setOf("swarm.launch.v1")),
+                )
+                ClientRequests.SWARM_LAUNCH.name -> {
+                    launches += ProtocolJson.decodeFromJsonElement(SwarmLaunchParams.serializer(), requireNotNull(req.params))
+                    val turn = "launch-${launches.size}"
+                    peer.notify(ServerNotifications.TURN_COMPLETED, TurnCompletedNotification("s-1", turn, launches.size.toLong(), TurnStatus.COMPLETED, "done"))
+                    ProtocolJson.encodeToJsonElement(SwarmLaunchResult.serializer(), SwarmLaunchResult("s-1", "s-1", turn))
+                }
+                else -> encodeMockResponse(req.method)
+            }
+        }, onNotification = {}).also { it.start() }
+        val session = TuiClientSession(AppClient(clientCh, scope))
+        try {
+            session.initialize()
+            session.createAndFocusSession()
+            assertTrue(session.runSwarmLaunch("Audit auth").succeeded)
+            val prompt = launches.single().task
+            assertTrue("wait_for_updates" in prompt && "await_results" in prompt && "Audit auth" in prompt)
+            assertFalse("swarm_wait" in prompt)
+            val members = listOf(SwarmLaunchMemberSpecDto("alpha", brief = "Inspect auth.kt"))
+            assertTrue(session.runSwarmLaunch("  Audit auth  ", members).succeeded)
+            assertEquals(2, launches.size)
+            assertEquals("Audit auth", launches.last().task)
+            assertEquals(members, launches.last().members)
+        } finally {
+            session.client.close(); peer.close(); scope.cancel()
+        }
+    }
+
+    @Test
+    fun activePrecedenceClosedReportedWarningLineSummaryAndSyncHydration() {
+        val state = TuiSwarmState()
+        val mRunningAfterSuccess = SwarmMemberDto("m-run", "builder", "WORKER", "s-1:sub-run", state = SwarmMemberStateDto.RUNNING, generation = 2L)
+        val mClosedAfterReport = SwarmMemberDto("m-done", "analyst", "EXPLORER", "s-1:sub-done", state = SwarmMemberStateDto.CLOSED, generation = 1L)
+        state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 1L, mRunningAfterSuccess, "running"))
+        state.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 2L, mClosedAfterReport, "closed"))
+        val priorSuccess = AssignmentResultDto("asg:run", "g1", "s-1:sub-run", "t1", AssignmentResultStatusDto.SUCCEEDED, summary = "Old round ok")
+        val finalReport = AssignmentResultDto("asg:done", "g1", "s-1:sub-done", "t2", AssignmentResultStatusDto.SUCCEEDED, summary = "Final findings")
+        val runningAssign = AssignmentDto("asg:run", "s-1", "s-1", "s-1:sub-run", AssignmentModeDto.PERSISTENT, "builder", "builder", "WORKER", state = AssignmentStateDto.RUNNING, activeAttemptId = "g2", latestResult = priorSuccess)
+        val closedReportedAssign = AssignmentDto("asg:done", "s-1", "s-1", "s-1:sub-done", AssignmentModeDto.PERSISTENT, "analyst", "analyst", "EXPLORER", state = AssignmentStateDto.CANCELLED, latestResult = finalReport)
+        val oneShotRunning = AssignmentDto("asg:os", "s-1", "s-1", "s-1:sub-os", AssignmentModeDto.ONE_SHOT, "audit", "Audit Auth", "EXPLORER", label = "Audit Auth", state = AssignmentStateDto.RUNNING, activeAttemptId = "a2", latestResult = AssignmentResultDto("asg:os", "a1", "s-1:sub-os", "t3", AssignmentResultStatusDto.MISSING_RESULT, missingResultReason = "stale"))
+        val oneShotSettled = oneShotRunning.copy(state = AssignmentStateDto.SETTLED, activeAttemptId = null, latestResult = AssignmentResultDto("asg:os", "a2", "s-1:sub-os", "t4", AssignmentResultStatusDto.SUCCEEDED, summary = "Auth clean"))
+        state.applyAssignmentList(AssignmentListResult("s-1", "s-1", listOf(runningAssign, closedReportedAssign, oneShotRunning)))
+
+        val snap = state.snapshot()
+        assertEquals(HonestAssignmentTone.RUNNING, snap.honestStatusFor(mRunningAfterSuccess).tone)
+        assertEquals(HonestAssignmentTone.CANCELLED, snap.honestStatusFor(mClosedAfterReport).tone)
+        assertEquals(HonestAssignmentTone.CANCELLED, snap.honestStatusForAssignment(closedReportedAssign).tone)
+        assertEquals(HonestAssignmentTone.RUNNING, snap.honestStatusForAssignment(oneShotRunning).tone)
+
+        val panel = FullScreenSwarmPanel(TuiTheme(ansi = false), TuiRedactor())
+        val renderedPanel = panel.renderLines(snap, 100, warningBanner = "Refresh failed: timeout").joinToString("\n")
+        assertTrue("Warning banner must render inside open swarm panel:\n$renderedPanel", "! Refresh failed: timeout" in renderedPanel)
+        val summaryLines = panel.renderSummaryCardLines(snap, 100).joinToString("\n")
+        assertTrue("Line-mode summary must include one-shot subagents:\n$summaryLines", "Subagents (1):" in summaryLines && "Audit Auth" in summaryLines)
+
+        // Delayed RUNNING notification after SETTLED must be rejected and NEVER regress transcript.
+        val model = FullScreenTuiModel(TuiTheme(ansi = false), TuiRedactor())
+        model.resetSessionState("s-1")
+        model.swarmState.applyAssignmentList(AssignmentListResult("s-1", "s-1", listOf(oneShotRunning)))
+        model.syncOneShotAssignments(listOf(oneShotRunning))
+        val runningFrame = model.renderFrame(100, 28).rows.joinToString("\n")
+        assertTrue("Expected Audit Auth running in transcript:\n$runningFrame", "Audit Auth" in runningFrame && "running" in runningFrame.lowercase())
+        assertTrue(model.dockAgents().any { it.sessionId == "s-1:sub-os" && it.running })
+        model.swarmState.applyAssignmentList(AssignmentListResult("s-1", "s-1", listOf(oneShotSettled)))
+        model.syncOneShotAssignments(listOf(oneShotSettled))
+        val settledFrame = model.renderFrame(100, 28).rows.joinToString("\n")
+        assertTrue("Expected Audit Auth settled in transcript:\n$settledFrame", "Audit Auth" in settledFrame && "reported" in settledFrame.lowercase())
+        assertTrue(model.dockAgents().any { it.sessionId == "s-1:sub-os" && !it.running })
+        val staleRunningNotice = AssignmentUpdatedNotification("s-1", "s-1", oneShotRunning, oneShotRunning.latestResult)
+        assertFalse("Delayed RUNNING notification must be rejected monotonically", model.swarmState.applyAssignmentUpdated(staleRunningNotice))
+        assertEquals(AssignmentStateDto.SETTLED, model.swarmState.canonicalAssignment("asg:os")?.state)
+
+        assertPinnedWarningAndResume(model, mRunningAfterSuccess)
+    }
+
+    private fun assertPinnedWarningAndResume(model: FullScreenTuiModel, mRunningAfterSuccess: SwarmMemberDto) {
+        // Long board (> viewport height) scrolled to bottom MUST keep swarmPanelWarning pinned visibly at top.
+        for (i in 1L..30L) {
+            model.swarmState.applyBoardUpdated(
+                BoardUpdatedNotification("s-1", "s-1", i, message = BoardMessageDto(seq = i, fromMemberId = "m-run", fromName = "builder", body = "Long board message #$i", createdAtEpochMillis = i * 1000L)),
+            )
+        }
+        model.swarmPanelOpen = true
+        model.swarmPanelWarning = "Refresh failed: timeout"
+        model.scrollOffset = 0
+        val longBoardFrame = model.renderFrame(100, 22).rows.joinToString("\n")
+        assertTrue("Refresh warning must stay pinned on long scrolled board:\n$longBoardFrame", "! Refresh failed: timeout" in longBoardFrame)
+
+        // Full-screen resume with preserveSwarmState = true MUST retain hydrated roster, messages, and assignments.
+        model.swarmState.applyRosterChanged(SwarmRosterChangedNotification("s-1", "s-1", 31L, mRunningAfterSuccess, "running"))
+        model.resetSessionState("s-1", title = "resumed", preserveSwarmState = true)
+        assertEquals(1, model.swarmState.snapshot().members.size)
+        assertEquals(1, model.swarmState.snapshot().assignments.size)
+        assertTrue(model.swarmState.snapshot().messages.size >= 30)
+    }
+
+    @Test
+    fun openAndFocusSessionHydratesActiveSwarmOnResume() = runBlocking {
+        val ws = temp.newFolder("uds-resume-ws").toPath()
+        val store = temp.newFolder("uds-resume-store").toPath()
+        val sock = Files.createTempDirectory(Path.of("/tmp"), "bothy-resume-").resolve("rpc.sock")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val overrides = DesktopConfigOverrides(workspaceDir = ws, storageDir = store, protocol = "mock", model = "mock-swarm", approvalPolicy = "approve_all")
+        try {
+            DesktopLauncher.open(overrides).use { server ->
+                server.listenUnixSocket(sock).use {
+                    val s1 = TuiClientSession(AppClient(DesktopTransports.connectUnixSocket(sock), scope))
+                    val sid = try {
+                        s1.initialize(interactive = true, maxApprovalMode = ApprovalMode.APPROVE_ALL)
+                        val created = s1.createAndFocusSession(title = "resume-swarm")
+                        s1.swarmPost("persisted-note")
+                        created.sessionId
+                    } finally { s1.client.close() }
+
+                    val s2 = TuiClientSession(AppClient(DesktopTransports.connectUnixSocket(sock), scope))
+                    try {
+                        s2.initialize(interactive = true, maxApprovalMode = ApprovalMode.APPROVE_ALL)
+                        s2.openAndFocusSession(sid)
+                        assertEquals(sid, s2.swarmState.snapshot().sessionId)
+                        assertTrue("Expected board headSeq hydrated on openAndFocusSession", s2.swarmState.snapshot().headSeq >= 1L)
+                    } finally { s2.client.close() }
+                }
+            }
+        } finally {
+            scope.cancel(); Files.deleteIfExists(sock); Files.deleteIfExists(sock.parent)
         }
     }
 }

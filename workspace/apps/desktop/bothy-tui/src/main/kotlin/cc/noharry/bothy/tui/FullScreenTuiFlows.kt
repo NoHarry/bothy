@@ -425,13 +425,15 @@ internal class FullScreenTuiFlows(
     private fun resumeSessionById(id: String, title: String?) {
         scope.launch {
             val (summary, read) = session.openAndFocusSession(id)
+            val hydratedAssignments = session.swarmState.snapshot().assignments
             postUi {
-                model.resetSessionState(summary.sessionId, title = title ?: summary.title)
+                model.resetSessionState(summary.sessionId, title = title ?: summary.title, preserveSwarmState = true)
                 model.clearTranscript()
                 read.items.forEach { item ->
                     if (item.kind == "user_message" || item.kind == "user_steer") item.text?.let(model::appendUserMessage)
                     else emitSessionItemCompleted(item, TuiTurnListener(model::onTraceEvent))
                 }
+                model.syncOneShotAssignments(hydratedAssignments)
                 model.appendNotice("Resumed session: ${title?.takeIf { it.isNotBlank() } ?: summary.sessionId.take(8)}", NoticeKind.OK)
             }
         }

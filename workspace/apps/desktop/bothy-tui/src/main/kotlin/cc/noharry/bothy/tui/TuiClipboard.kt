@@ -15,9 +15,11 @@ internal object TuiClipboard {
 
     fun copyToSystemClipboard(text: String): Boolean {
         if (text.isEmpty()) return false
-        val commands = candidateCommands(System.getProperty("os.name", "").lowercase())
+        val os = System.getProperty("os.name", "").lowercase()
+        val isWin = "win" in os
+        val commands = candidateCommands(os)
         for (cmd in commands) {
-            if (runClipboardProcess(cmd, text)) return true
+            if (runClipboardProcess(cmd, text, utf16LeBom = isWin && cmd.firstOrNull() == "clip")) return true
         }
         return false
     }
@@ -40,10 +42,15 @@ internal object TuiClipboard {
         )
     }
 
-    private fun runClipboardProcess(cmd: List<String>, text: String): Boolean = runCatching {
+    private fun runClipboardProcess(cmd: List<String>, text: String, utf16LeBom: Boolean = false): Boolean = runCatching {
         val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
         proc.outputStream.use { out ->
-            out.write(text.toByteArray(StandardCharsets.UTF_8))
+            if (utf16LeBom) {
+                out.write(byteArrayOf(0xFF.toByte(), 0xFE.toByte()))
+                out.write(text.toByteArray(StandardCharsets.UTF_16LE))
+            } else {
+                out.write(text.toByteArray(StandardCharsets.UTF_8))
+            }
             out.flush()
         }
         if (!proc.waitFor(PROCESS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {

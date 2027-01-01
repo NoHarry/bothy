@@ -1,0 +1,5 @@
+# Pinned 40-character lowercase hexadecimal commit SHA of NoHarry/kmp-agent-runtime
+# required by .github/workflows/release-beta.yml on v*-beta.* tag pushes.
+# Replace the placeholder below with the pushed commit SHA of the kmp-agent-runtime 1.1.0 refactor
+# before pushing a v*-beta.* tag (or pass runtime_ref via workflow_dispatch).
+UNPINNED_SET_40_CHAR_RUNTIME_COMMIT_SHA

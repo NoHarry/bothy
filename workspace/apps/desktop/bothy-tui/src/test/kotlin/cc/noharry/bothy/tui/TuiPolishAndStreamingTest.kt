@@ -335,6 +335,43 @@ class TuiPolishAndStreamingTest {
         assertEquals(TuiKeyEvent.CtrlT, TuiKeyReader.readNext(NonBlockingReaderImpl("ctrl-t", StringReader("\u0014")), 50L))
     }
 
+    @Test
+    fun hiddenReasoningSpeedIdleParkedDockAndFooterWaitingOmissionWorkCleanly() {
+        // Hidden encrypted reasoning (2600 out tokens over 34.2s, final text burst in last 0.5s) must not spike to 4600 tok/s.
+        val now = AtomicLong(1_000L)
+        val meter = TuiSpeedMeter(clockMs = { now.get() })
+        meter.startTurn(1_000L)
+        now.set(34_640L); meter.onGenerationDelta(180, 34_640L)
+        now.set(35_200L); meter.onUsageSnapshot(UsageDto(inputTokens = 9_100, outputTokens = 2_600), 35_200L)
+        val rate = meter.lastExactTokPerSec!!
+        assertTrue("Hidden reasoning speed must reflect whole 34.2s round (~76 tok/s), got $rate", rate in 70.0..85.0)
+
+        // During initial Thinking wait, Footer 1 must not duplicate "waiting Ns" below Activity bar.
+        val parkedSwarm = TuiSwarmState().apply {
+            applyStatus(
+                SwarmStatusResult(
+                    sessionId = "s-1", treeId = "tr-1", boardHeadSeq = 6L, stalled = false,
+                    members = listOf(
+                        SwarmMemberDto("m1", "arch", "explorer", "s-m1", state = SwarmMemberStateDto.PARKED, generation = 1L),
+                        SwarmMemberDto("m2", "docs", "explorer", "s-m2", state = SwarmMemberStateDto.PARKED, generation = 1L),
+                    ),
+                    tasks = emptyList(),
+                ),
+            )
+        }
+        val model = FullScreenTuiModel(TuiTheme(ansi = false), TuiRedactor(), "in-process", parkedSwarm)
+        applySampleSnapshot(model)
+        model.startTurnUi()
+        val runningFooter = model.renderFrame(116, 24).rows.takeLast(2).joinToString("\n") { TuiTheme.stripAnsi(it) }
+        assertFalse("Footer must not show redundant waiting/connecting label:\n$runningFooter", "waiting " in runningFooter || "connecting" in runningFooter)
+
+        // Once turn finishes and all members are parked, idle bottom dock auto-hides and Footer 2 hints Ctrl+B swarm count.
+        model.finishTurnUi(sampleTurnSummary())
+        val idlePlain = model.renderFrame(116, 24).rows.joinToString("\n") { TuiTheme.stripAnsi(it) }
+        assertFalse("Idle parked-only dock must hide after turn completes:\n$idlePlain", "── Agents (" in idlePlain)
+        assertTrue("Footer 2 must keep subtle Ctrl+B swarm hint:\n$idlePlain", "ctrl+b swarm (2)" in idlePlain)
+    }
+
     private fun applySampleSnapshot(model: FullScreenTuiModel) {
         val init = InitializeResult(
             protocolVersion = 3,

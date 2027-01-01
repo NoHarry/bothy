@@ -4,6 +4,7 @@ import cc.noharry.bothy.client.state.LosslessJsonArray
 import cc.noharry.bothy.client.state.LosslessJsonObject
 import cc.noharry.bothy.client.state.LosslessJsonString
 import cc.noharry.bothy.client.state.LosslessJsonValue
+import cc.noharry.bothy.client.state.desktopSwarmPrompt
 import cc.noharry.bothy.client.state.tryParseLosslessJson
 import cc.noharry.bothy.desktop.protocol.DesktopSkillItemDto
 
@@ -84,13 +85,8 @@ fun buildDesktopSkillSlashCommands(skills: List<DesktopSkillItemDto>): List<Slas
 fun mergeDesktopSlashCommands(skills: List<DesktopSkillItemDto>): List<SlashCommandSpec> =
     DESKTOP_SLASH_COMMANDS + buildDesktopSkillSlashCommands(skills)
 
-/** Builds the coordinator Swarm Mode prompt matching Bothy TUI's `/swarm <task>` flow. */
-fun buildDesktopSwarmTaskPrompt(task: String): String =
-    "[Swarm Mode] You are the Swarm Coordinator (@coordinator). Do NOT implement the whole task solo:\n" +
-        "1. Immediately on Turn 1, decompose the task into 2+ focused, non-overlapping specialist roles and launch them in parallel via `swarm_add` (for a single deliverable, split independent concerns such as structure/visual design vs logic/animation, or parallel specialist drafts / static review).\n" +
-        "2. In each member brief, require a concise report via `post_message` mentioning `@coordinator` (omit `directed_to`; no `@all` peer chatter) and pass all user constraints verbatim.\n" +
-        "3. Wait for results with `swarm_wait` (never run shell `sleep` loops, never call `await_subagent` on swarm members), inspect results via `read_board`, integrate/polish, close finished workers with `swarm_close`, and summarize.\n\n" +
-        task.trim()
+/** Steering without a negotiated launch feature uses the 1.0.2 vocabulary. */
+fun buildDesktopSwarmTaskPrompt(task: String): String = desktopSwarmPrompt(task, structured = false)
 
 /** Resolves composer submission into a built-in slash command, `/plan`, `/swarm <task>`, `/<skill-name> [args]`, or chat message. */
 fun resolveComposerSubmitAction(

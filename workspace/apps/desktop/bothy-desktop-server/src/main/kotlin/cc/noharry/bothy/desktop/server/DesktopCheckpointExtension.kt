@@ -9,6 +9,7 @@ package cc.noharry.bothy.desktop.server
 import cc.noharry.agent.TurnStatus
 import cc.noharry.agent.appserver.plugin.AppServerPlugin
 import cc.noharry.agent.appserver.plugin.HostTurnLifecycleHook
+import cc.noharry.agent.appserver.plugin.PluginCapability
 import cc.noharry.agent.appserver.plugin.PluginRegistrar
 import cc.noharry.agent.appserver.plugin.PluginRuntimeBridge
 import cc.noharry.agent.appserver.protocol.jsonrpc.ProtocolJson
@@ -16,6 +17,8 @@ import cc.noharry.agent.appserver.rpc.ExtensionRoute
 import cc.noharry.agent.appserver.rpc.ExtensionRpcHandler
 import cc.noharry.agent.session.SessionId
 import cc.noharry.agent.session.TurnId
+import cc.noharry.agent.session.TurnLookup
+import cc.noharry.agent.session.TurnOutcomeReader
 import cc.noharry.agent.store.SessionStore
 import cc.noharry.agent.store.StreamId
 import cc.noharry.bothy.desktop.protocol.CheckpointListParams
@@ -57,8 +60,10 @@ internal class DesktopCheckpointExtension(
     private val isIsolatedWorktreeSession: suspend (String) -> Boolean = { false },
 ) : AppServerPlugin, HostTurnLifecycleHook {
     override val pluginId: String = "desktop-checkpoints"
+    override val requestedCapabilities: Set<PluginCapability> = setOf(PluginCapability.SESSION_TREE)
 
     private val closed = AtomicBoolean(false)
+    private var turnOutcomes: TurnOutcomeReader? = null
     private val commitMutexes = ConcurrentHashMap<String, Mutex>()
     private val activeBaselines = ConcurrentHashMap<String, WorkspaceCheckpointManager.TurnBaseline>()
     private val activeHeadlessHolds = ConcurrentHashMap<String, AutoCloseable>()
@@ -69,6 +74,7 @@ internal class DesktopCheckpointExtension(
     } else null
 
     override suspend fun register(registrar: PluginRegistrar, runtimeBridge: PluginRuntimeBridge) {
+        turnOutcomes = runtimeBridge.scopedRuntime?.turnOutcomes
         registrar.addTurnLifecycleHook(this)
         registrar.addFeatureFlag("checkpoints")
         registrar.addExtensionRoute(ExtensionRoute(DesktopExtensionMethods.TURN_UNDO.name, pluginId, false, ExtensionRpcHandler { raw, _ -> handleUndoRpc(raw) }))
@@ -212,13 +218,12 @@ internal class DesktopCheckpointExtension(
     private fun awaitFinishingCommits(sessionId: String?) {
         val matching = inFlightTurns.entries.filter { sessionId == null || it.key.first == sessionId }
         if (matching.isEmpty()) return
+        val reader = turnOutcomes ?: return
         runBlocking {
             for ((key, latch) in matching) {
                 val sid = SessionId(key.first)
                 val finished = runCatching {
-                    val rec = store.getSummary(sid, includeDeleted = true) ?: return@runCatching false
-                    store.loadEvents(rec.treeId, StreamId.forSession(sid), turnId = TurnId(key.second))
-                        .any { it.type == "v2.turn.finished" }
+                    reader.inspectTurn(sid, TurnId(key.second)) is TurnLookup.Finished
                 }.getOrDefault(false)
                 if (finished) withTimeoutOrNull(5_000L) { latch.await() }
             }

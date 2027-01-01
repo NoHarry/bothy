@@ -62,8 +62,8 @@ internal object DesktopAgentsLoader {
             if (webFetch) add(if (webSearch) "web research (`web_fetch`, `web_search`)" else "web fetch (`web_fetch`)")
             if (enableAskUser) add("interactive clarification (`ask_user`)")
             add("task checklist (`update_todo`)")
-            if (enableSubagents) add("subagent (`spawn_subagent`, `await_subagent`, `list_subagents`, `close_subagent`)")
-            if (enableSwarm) add("swarm collaboration (`swarm_add`, `swarm_wait`, `post_message`, `read_board`, `swarm_status`, `swarm_close`)")
+            if (enableSubagents) add("subagent (`spawn_subagent`, `await_subagent`, `steer_subagent`, `list_subagents`, `close_subagent`)")
+            if (enableSwarm) add("swarm collaboration (`swarm_add`, `wait_for_updates`, `await_results`, `report_and_park`, `post_message`, `read_board`, `swarm_status`, `swarm_close`)")
         }.joinToString(", ")
         return buildString {
             append("Core runtime rules:\n")
@@ -81,10 +81,10 @@ internal object DesktopAgentsLoader {
                 append("- Live task tracking: for multi-step tasks (3+ steps), use `update_todo` to maintain a concise ordered checklist, keeping at most one item `in_progress` and marking completed steps promptly.\n")
             }
             if (enableSubagents) {
-                append("- Proactive delegation: use `spawn_subagent` (batching independent calls in one turn) for parallel codebase research, independent multi-file subtasks, or independent review so the main context stays focused. Use `await_subagent` only for `spawn_subagent` children (never for `swarm_add` members).\n")
+                append("- Delegation: use `spawn_subagent` / `await_subagent` for independent one-shot subtasks (batching independent calls together) when parallel exploration, editing, or verification helps keep the main context focused.\n")
             }
             if (enableSwarm) {
-                append("- Swarm mode (`/swarm`): act as coordinator (`@coordinator`). Decompose the task immediately on Turn 1 and spawn 2+ focused parallel members via `swarm_add` with non-overlapping ownership, wait cleanly with `swarm_wait` (never shell `sleep` loops), inspect updates via `read_board`, synthesize results, and `swarm_close` finished members. Always honor explicit user constraints (e.g. if the user asks to skip tests, do not run tests).\n")
+                append("- Shared-board teams: when collaborating in a swarm, use `wait_for_updates` / `await_results` (coordinator) or `report_and_park` (worker) instead of shell `sleep` loops, and honor explicit user constraints.\n")
             }
             append("- Act and converge on evidence: once core requirements are clear, build or edit a minimal working candidate early and let real tests or differential checks guide any deeper investigation—avoid speculative dives into unrelated internals. For optimization tasks, stop iterating once measured gains plateau or fall within noise.\n")
             append("- Verify changes proportionally and stop when sufficient: for code edits, run targeted checks/tests when appropriate; for simple file operations, confirming the state directly is sufficient. Once the relevant evidence passes with no material uncertainty, conclude rather than running redundant follow-up checks; investigate further when a check fails or real uncertainty remains. Never claim checks or tests passed without running them.")

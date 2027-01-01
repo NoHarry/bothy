@@ -209,6 +209,8 @@ class DesktopComposerTriggersTest {
         val swarmTask = resolveComposerSubmitAction("/swarm build a snake game") as ComposerSubmitAction.SwarmTask
         assertEquals("build a snake game", swarmTask.task)
         assertTrue("swarm_add" in swarmTask.modelPrompt)
+        assertTrue("swarm_wait" in swarmTask.modelPrompt)
+        assertTrue("wait_for_updates" !in swarmTask.modelPrompt && "await_results" !in swarmTask.modelPrompt)
         assertTrue("build a snake game" in swarmTask.modelPrompt)
         assertEquals(ComposerSubmitAction.SlashCommand("/swarm"), resolveComposerSubmitAction("/swarm"))
         assertEquals(ComposerSubmitAction.PlanModeCommand(null), resolveComposerSubmitAction("/plan"))

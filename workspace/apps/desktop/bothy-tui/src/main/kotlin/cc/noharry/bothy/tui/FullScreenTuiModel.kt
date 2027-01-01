@@ -1,6 +1,8 @@
 package cc.noharry.bothy.tui
 
 import cc.noharry.agent.appserver.protocol.ApprovalMode
+import cc.noharry.agent.appserver.protocol.AssignmentDto
+import cc.noharry.agent.appserver.protocol.AssignmentUpdatedNotification
 import cc.noharry.agent.appserver.protocol.ConfigSnapshotDto
 import cc.noharry.agent.appserver.protocol.SandboxMode
 import cc.noharry.agent.appserver.protocol.SessionItemDto
@@ -28,6 +30,7 @@ internal class FullScreenTuiModel(
     internal val filePicker = TuiFilePicker()
     private val topDock = TuiTopDockRenderer(theme, redactor)
     var swarmPanelOpen: Boolean = false
+    var swarmPanelWarning: String? = null
     var todoCollapsed: Boolean = true
     var showDetails: Boolean = false
     var planMode: Boolean = false
@@ -103,6 +106,7 @@ internal class FullScreenTuiModel(
         private set
 
     private val entries = mutableListOf<TranscriptEntry>()
+    private val subagentTranscript = FullScreenSubagentTranscript(entries, redactor, subagentTracker)
     private val internalTools = mutableSetOf<String>()
     private val mainLifecycle = TurnEventLifecycle()
     private val inspectedLifecycle = TurnEventLifecycle()
@@ -126,6 +130,9 @@ internal class FullScreenTuiModel(
 
     fun hasRunningTool(toolName: String): Boolean =
         activeRunningTools.values.any { it.equals(toolName, ignoreCase = true) }
+
+    fun hasRunningSwarmWait(): Boolean =
+        hasRunningTool("wait_for_updates") || hasRunningTool("await_results") || hasRunningTool("swarm_wait")
 
     fun runningToolCount(): Int = activeRunningTools.size
 
@@ -177,11 +184,13 @@ internal class FullScreenTuiModel(
         planMode = config.planMode
     }
 
-    fun resetSessionState(sessionId: String, title: String? = null) {
+    fun resetSessionState(sessionId: String, title: String? = null, preserveSwarmState: Boolean = false) {
         activeSessionId = sessionId; sessionTitle = title?.takeIf { it.isNotBlank() }; pendingQuestionId = null
+        swarmPanelWarning = null
         contextUsedTokens = 0; latestRoundContextTokens = 0; lastOutputTokensPerSec = null; liveOutputTokens = 0
         queuedFollowUps.clear(); mainLifecycle.clear(); streamSanitizer.clear()
-        swarmState.reset(sessionId); subagentTracker.clear(); todoTracker.clear(); selectMainView()
+        if (!preserveSwarmState || swarmState.snapshot().sessionId != sessionId) swarmState.reset(sessionId)
+        subagentTracker.clear(); todoTracker.clear(); selectMainView()
     }
 
     fun enqueueFollowUp(text: String) { if (text.isNotBlank()) queuedFollowUps.addLast(text) }
@@ -561,12 +570,18 @@ internal class FullScreenTuiModel(
     }
 
     private fun renderBottomWorkingDock(liveAgents: List<TuiDockAgent>, width: Int, height: Int, railWidth: Int, railPad: Int): TuiTopDockRender {
+        val todos = activeTodos()
+        val hasLiveAgent = liveAgents.any { it.running || it.failed || it.missingResult }
+        // Hide idle parked-only dock after turn finishes so normal chat returns to a clean canvas; Ctrl+B still opens Board anytime.
+        if (!turnRunning && inspectedAgent == null && !hasLiveAgent && todoCollapsed) {
+            return TuiTopDockRender(emptyList(), emptyList())
+        }
         val snap = swarmState.snapshot()
         val inspectedPosts = inspectedAgent?.takeIf { it.isSwarm }?.let { ag ->
             snap.messages.count { it.fromMemberId == ag.id || "@${it.fromName}".equals(ag.label, ignoreCase = true) }
         } ?: 0
         return topDock.render(
-            liveAgents, activeTodos(), inspectedAgent, swarmPanelOpen, todoCollapsed,
+            liveAgents, todos, inspectedAgent, swarmPanelOpen, todoCollapsed,
             width, height, railWidth, railPad, startRow = 0,
             latestBoardMessage = snap.messages.lastOrNull(),
             maxRows = (height - 11).coerceIn(0, 6),
@@ -632,7 +647,7 @@ internal class FullScreenTuiModel(
                 findTool(event.itemId)?.let { it.streamedOutput.append(event.text); it.revision++ }
             }
             is TuiTraceEvent.ToolCompleted -> applyToolCompleted(event)
-            is TuiTraceEvent.SubagentEvent -> applySubagentEvent(event)
+            is TuiTraceEvent.SubagentEvent -> subagentTranscript.applySubagentEvent(event)
             is TuiTraceEvent.FileChanged -> entries += TranscriptEntry.FileChange(event.path, event.added, event.removed)
             is TuiTraceEvent.OutputInvalidated -> applyInvalidated(event)
             is TuiTraceEvent.QuestionAsked -> entries += TranscriptEntry.Notice("? ${event.text}", NoticeKind.WARN)
@@ -747,7 +762,9 @@ internal class FullScreenTuiModel(
     }
 
     private fun formatToolSpinnerLabel(rawTool: String): String = when (rawTool.substringAfterLast("__").lowercase()) {
-        "swarm_wait" -> "Waiting for swarm…"
+        "swarm_wait", "wait_for_updates" -> "Waiting for swarm…"
+        "await_results" -> "Waiting for swarm results…"
+        "report_and_park" -> "Reporting to swarm…"
         "swarm_add", "spawn_subagent" -> "Spawning agent…"
         "await_subagent" -> "Waiting for subagent…"
         "update_todo" -> "Updating tasks…"
@@ -756,16 +773,9 @@ internal class FullScreenTuiModel(
         else -> "Running ${rawTool.substringAfterLast("__")}…"
     }
 
-    private fun applySubagentEvent(event: TuiTraceEvent.SubagentEvent) {
-        val cleanEvent = event.copy(label = event.label?.let(redactor::clean))
-        val rec = subagentTracker.onEvent(cleanEvent)
-        val existing = entries.asReversed().filterIsInstance<TranscriptEntry.SubagentBlock>().firstOrNull { it.childSessionId == rec.childSessionId }
-        if (existing != null) {
-            existing.label = rec.label; existing.status = rec.status; existing.finishedAtMs = rec.finishedAtMs; existing.revision++
-        } else {
-            entries += TranscriptEntry.SubagentBlock(rec.childSessionId, rec.label, rec.status, rec.startedAtMs, rec.finishedAtMs)
-        }
-    }
+    fun onAssignmentUpdated(notice: AssignmentUpdatedNotification) = subagentTranscript.onAssignmentUpdated(notice)
+
+    fun syncOneShotAssignments(assignments: List<AssignmentDto>) = subagentTranscript.syncOneShotAssignments(assignments)
 
     private fun closeOpenReasoning() {
         val now = System.currentTimeMillis()
@@ -800,7 +810,18 @@ internal class FullScreenTuiModel(
     private fun buildViewportRows(width: Int, viewportHeight: Int, contentWidth: Int, leftMargin: Int): MutableList<String> {
         val rows = MutableList(viewportHeight) { "" }
         if (swarmPanelOpen) {
-            val panelLines = swarmPanel.renderLines(swarmState.snapshot(), contentWidth, subagentTracker.all())
+            val warn = swarmPanelWarning?.trim()?.takeIf { it.isNotEmpty() }
+            if (warn != null && viewportHeight >= 2) {
+                val clipped = TuiTheme.truncatePlain(sanitizeTerminalText(redactor.clean(warn)), (contentWidth - 4).coerceAtLeast(16))
+                val indent = " ".repeat(leftMargin)
+                rows[0] = chrome.padToWidth("$indent  ${theme.warn("! $clipped")}", width)
+                val panelLines = swarmPanel.renderLines(swarmState.snapshot(), contentWidth, subagentTracker.all(), warningBanner = null)
+                val bodyRows = MutableList(viewportHeight - 1) { "" }
+                renderScrollableContent(bodyRows, panelLines, width, leftMargin, viewportHeight - 1)
+                for (i in bodyRows.indices) rows[i + 1] = bodyRows[i]
+                return rows
+            }
+            val panelLines = swarmPanel.renderLines(swarmState.snapshot(), contentWidth, subagentTracker.all(), warn)
             renderScrollableContent(rows, panelLines, width, leftMargin, viewportHeight)
             return rows
         }

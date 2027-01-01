@@ -210,14 +210,14 @@ class PhaseBDesktopSwarmWorktreeTest {
     private fun parallelWorkersTransport(): HttpTransport = scriptTransport { msgs, tools ->
         val all = msgs.toString()
         when {
-            "swarm member 'alpha'" in all && tools.isEmpty() -> toolCall("wa", "write_file", """{"path":"shared.txt","content":"alpha-version\n"}""")
-            "swarm member 'alpha'" in all && tools.size == 1 -> toolCall("va", "exec_command", """{"command":"cat shared.txt"}""")
-            "swarm member 'alpha'" in all && tools.size == 2 -> toolCall("pa", "post_message", """{"text":"@coordinator alpha done"}""")
-            "swarm member 'alpha'" in all && tools.size == 3 -> toolCall("sa", "swarm_wait", """{"mentions_only":true}""")
-            "swarm member 'beta'" in all && tools.isEmpty() -> toolCall("wb", "write_file", """{"path":"shared.txt","content":"beta-version\n"}""")
-            "swarm member 'beta'" in all && tools.size == 1 -> toolCall("vb", "exec_command", """{"command":"cat shared.txt"}""")
-            "swarm member 'beta'" in all && tools.size == 2 -> toolCall("pb", "post_message", """{"text":"@coordinator beta done"}""")
-            "swarm member 'beta'" in all && tools.size == 3 -> toolCall("sb", "swarm_wait", """{"mentions_only":true}""")
+            "swarm member '@alpha'" in all && tools.isEmpty() -> toolCall("wa", "write_file", """{"path":"shared.txt","content":"alpha-version\n"}""")
+            "swarm member '@alpha'" in all && tools.size == 1 -> toolCall("va", "exec_command", """{"command":"cat shared.txt"}""")
+            "swarm member '@alpha'" in all && tools.size == 2 -> toolCall("pa", "post_message", """{"text":"@coordinator alpha done"}""")
+            "swarm member '@alpha'" in all && tools.size == 3 -> toolCall("sa", "report_and_park", """{"mentions_only":true}""")
+            "swarm member '@beta'" in all && tools.isEmpty() -> toolCall("wb", "write_file", """{"path":"shared.txt","content":"beta-version\n"}""")
+            "swarm member '@beta'" in all && tools.size == 1 -> toolCall("vb", "exec_command", """{"command":"cat shared.txt"}""")
+            "swarm member '@beta'" in all && tools.size == 2 -> toolCall("pb", "post_message", """{"text":"@coordinator beta done"}""")
+            "swarm member '@beta'" in all && tools.size == 3 -> toolCall("sb", "report_and_park", """{"mentions_only":true}""")
             "start-two-workers" in all && tools.isEmpty() -> toolCall("a1", "swarm_add", """{"name":"alpha","preset":"worker","brief":"edit alpha"}""")
             "start-two-workers" in all && tools.size == 1 -> toolCall("a2", "swarm_add", """{"name":"beta","preset":"worker","brief":"edit beta"}""")
             else -> textResp("done")
@@ -227,13 +227,13 @@ class PhaseBDesktopSwarmWorktreeTest {
     private fun profiledWorkerTransport(): HttpTransport = scriptTransport { msgs, tools ->
         val all = msgs.toString()
         when {
-            "swarm member 'w1'" in all && tools.isEmpty() -> toolCall("ex1", "exec_command", """{"command":"echo hi"}""")
-            "swarm member 'w1'" in all && tools.size == 1 -> {
+            "swarm member '@w1'" in all && tools.isEmpty() -> toolCall("ex1", "exec_command", """{"command":"echo hi"}""")
+            "swarm member '@w1'" in all && tools.size == 1 -> {
                 val out = tools.first().jsonObject["content"]?.jsonPrimitive?.content.orEmpty()
                 val denied = "denied" in out.lowercase() || "not permitted" in out.lowercase() || "\"ok\":false" in out || "error" in out.lowercase()
                 toolCall("pm1", "post_message", """{"text":"@coordinator exec_denied=$denied"}""")
             }
-            "swarm member 'w1'" in all && tools.size == 2 -> toolCall("sw1", "swarm_wait", """{"mentions_only":true}""")
+            "swarm member '@w1'" in all && tools.size == 2 -> toolCall("sw1", "report_and_park", """{"mentions_only":true}""")
             "start-profiled-worker" in all && tools.isEmpty() -> toolCall("aw1", "swarm_add", """{"name":"w1","preset":"worker","brief":"try shell","user_profile":"---\n---\n","project_profile":""}""")
             else -> textResp("done")
         }

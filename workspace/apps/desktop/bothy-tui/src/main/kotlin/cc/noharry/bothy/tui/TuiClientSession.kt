@@ -1,6 +1,10 @@
 package cc.noharry.bothy.tui
 
 import cc.noharry.agent.appserver.protocol.ApprovalMode
+import cc.noharry.agent.appserver.protocol.AssignmentDto
+import cc.noharry.agent.appserver.protocol.AssignmentListParams
+import cc.noharry.agent.appserver.protocol.AssignmentListResult
+import cc.noharry.agent.appserver.protocol.AssignmentUpdatedNotification
 import cc.noharry.agent.appserver.protocol.ConfigConnectParams
 import cc.noharry.agent.appserver.protocol.ConfigFetchModelsParams
 import cc.noharry.agent.appserver.protocol.ConfigFetchModelsResult
@@ -10,6 +14,7 @@ import cc.noharry.agent.appserver.protocol.ConfigSnapshotDto
 import cc.noharry.agent.appserver.protocol.ConnectionCeilingDto
 import cc.noharry.agent.appserver.protocol.InitializeParams
 import cc.noharry.agent.appserver.protocol.InitializeResult
+import cc.noharry.agent.appserver.protocol.ProtocolFeatures
 import cc.noharry.agent.appserver.protocol.ServerNotifications
 import cc.noharry.agent.appserver.protocol.SessionCreateParams
 import cc.noharry.agent.appserver.protocol.SessionExportMetricsResult
@@ -27,9 +32,12 @@ import cc.noharry.agent.appserver.protocol.SwarmBoardParams
 import cc.noharry.agent.appserver.protocol.SwarmBoardResult
 import cc.noharry.agent.appserver.protocol.SwarmCloseParams
 import cc.noharry.agent.appserver.protocol.SwarmCloseResult
+import cc.noharry.agent.appserver.protocol.SwarmLaunchMemberSpecDto
+import cc.noharry.agent.appserver.protocol.SwarmLaunchParams
 import cc.noharry.agent.appserver.protocol.SwarmPostParams
 import cc.noharry.agent.appserver.protocol.SwarmPostResult
 import cc.noharry.agent.appserver.protocol.SwarmStatusResult
+import java.util.UUID
 import cc.noharry.agent.appserver.protocol.TurnStartParams
 import cc.noharry.agent.appserver.protocol.TurnStatus
 import cc.noharry.agent.appserver.protocol.TurnSteerParams
@@ -94,6 +102,7 @@ class TuiClientSession(
     val swarmState: TuiSwarmState = TuiSwarmState()
 
     private val swarmWatcher = TuiSwarmWatcher(swarmState)
+    private val assignmentsSyncedHandler = AtomicReference<((List<AssignmentDto>) -> Unit)?>(null)
 
     private var lastInteractive: Boolean = true
     private var lastMaxApprovalMode: ApprovalMode = ApprovalMode.APPROVE_ALL
@@ -148,12 +157,16 @@ class TuiClientSession(
     fun startSwarmWatcher(
         scope: CoroutineScope,
         onError: (Throwable) -> Unit = {},
+        onAssignmentUpdated: (AssignmentUpdatedNotification) -> Unit = {},
+        onAssignmentsSynced: (List<AssignmentDto>) -> Unit = {},
         onUpdated: () -> Unit = {},
     ) {
-        swarmWatcher.start(scope, client, onUpdated, onError)
+        assignmentsSyncedHandler.set(onAssignmentsSynced)
+        swarmWatcher.start(scope, client, onUpdated, onError, onAssignmentUpdated)
     }
 
     fun stopSwarmWatcher() {
+        assignmentsSyncedHandler.set(null)
         swarmWatcher.stop()
     }
 
@@ -179,6 +192,7 @@ class TuiClientSession(
         focusedSessionTitle = summary.title?.takeIf { it.isNotBlank() }
         lastCursorSeq = maxOf(read.cursorSeq, sub.cursorSeq)
         swarmState.reset(summary.sessionId)
+        hydrateActiveSwarmState()
         return summary to read
     }
 
@@ -245,6 +259,23 @@ class TuiClientSession(
 
     suspend fun swarmClose(memberId: String? = null, reason: String? = null, sessionId: String = focusedSessionId): SwarmCloseResult =
         client.swarmClose(SwarmCloseParams(sessionId = sessionId, memberId = memberId, reason = reason))
+
+    suspend fun listAssignments(sessionId: String = focusedSessionId, includeLegacy: Boolean = false): AssignmentListResult =
+        client.listAssignments(AssignmentListParams(sessionId = sessionId, includeLegacy = includeLegacy)).also { res ->
+            swarmState.applyAssignmentList(res)
+            if (sessionId == focusedSessionId) {
+                assignmentsSyncedHandler.get()?.invoke(swarmState.snapshot().assignments)
+            }
+        }
+
+    /** Hydrates roster, board messages, assignments, and worktree branches for the focused session. */
+    suspend fun hydrateActiveSwarmState(sessionId: String = focusedSessionId) {
+        if (sessionId.isBlank()) return
+        runCatching { swarmStatus(sessionId) }
+        runCatching { swarmBoard(sessionId = sessionId) }
+        runCatching { listAssignments(sessionId) }
+        runCatching { listWorktrees() }
+    }
 
     suspend fun listWorktrees(swarmId: String? = null): WorktreeListResult =
         client.listWorktrees(swarmId).also { res ->
@@ -326,6 +357,7 @@ class TuiClientSession(
             val rs = resyncScope; val rh = resyncHandler
             if (rs != null && rh != null) startResyncWatcher(rs, rh)
             swarmWatcher.rebind(fresh)
+            hydrateActiveSwarmState()
             runCatching { oldClient.close() }
         } catch (t: Throwable) {
             runCatching { fresh.close() }; throw t
@@ -354,9 +386,70 @@ class TuiClientSession(
         reasoningEffort: String? = defaultReasoningEffort,
         titleHint: String? = null,
         onStarted: (turnId: String) -> Unit = {},
+    ): TuiTurnSummary = runCollectedTurn(titleHint ?: prompt, listener, onStarted) { sid ->
+        client.startTurn(
+            TurnStartParams(
+                sessionId = sid, inputText = prompt, approvalMode = approvalMode,
+                maxRounds = maxRounds, deadlineMillis = deadlineMillis, interactive = interactive,
+                maxToolCallsPerTurn = maxToolCallsPerTurn, reasoningEffort = reasoningEffort,
+            ),
+        ).turnId
+    }
+
+    /** Uses structured `swarm/launch` when advertised and a coordinator turn on legacy daemons. */
+    suspend fun runSwarmLaunch(
+        task: String,
+        members: List<SwarmLaunchMemberSpecDto> = emptyList(),
+        listener: TuiTurnListener = TuiTurnListener.NOOP,
+        approvalMode: ApprovalMode? = null,
+        interactive: Boolean = true,
+        maxRounds: Int? = defaultMaxRounds,
+        deadlineMillis: Long? = defaultDeadlineMillis,
+        maxToolCallsPerTurn: Int? = defaultMaxToolCallsPerTurn,
+        reasoningEffort: String? = defaultReasoningEffort,
+        titleHint: String? = "/swarm $task",
+        requestId: String? = "swarm-${UUID.randomUUID()}",
+        onStarted: (turnId: String) -> Unit = {},
+    ): TuiTurnSummary {
+        val cleanTask = task.trim()
+        val structured = ProtocolFeatures.SWARM_LAUNCH_V1 in lastInit?.features.orEmpty()
+        val coordinatorTask = if (structured && members.isNotEmpty()) cleanTask else {
+            val waitTools = if (structured) "`wait_for_updates` / `await_results`" else "`swarm_wait`"
+            "[Swarm] Coordinate this task with specialist swarm workers using `swarm_add`, $waitTools, `read_board`, and `swarm_close`.\n\n$cleanTask"
+        }
+        if (!structured) {
+            return runTurn(
+                prompt = coordinatorTask, listener = listener, approvalMode = approvalMode, interactive = interactive,
+                maxRounds = maxRounds, deadlineMillis = deadlineMillis, maxToolCallsPerTurn = maxToolCallsPerTurn,
+                reasoningEffort = reasoningEffort, titleHint = titleHint ?: "/swarm $cleanTask", onStarted = onStarted,
+            )
+        }
+        return runCollectedTurn(titleHint ?: "/swarm $cleanTask", listener, onStarted) { sid ->
+            client.swarmLaunch(
+                SwarmLaunchParams(
+                    sessionId = sid,
+                    task = coordinatorTask,
+                    members = members,
+                    approvalMode = approvalMode,
+                    interactive = interactive,
+                    maxRounds = maxRounds,
+                    deadlineMillis = deadlineMillis,
+                    maxToolCallsPerTurn = maxToolCallsPerTurn,
+                    reasoningEffort = reasoningEffort,
+                    requestId = requestId,
+                ),
+            ).turnId
+        }
+    }
+
+    private suspend fun runCollectedTurn(
+        titleSeed: String,
+        listener: TuiTurnListener,
+        onStarted: (turnId: String) -> Unit,
+        startTurnBlock: suspend (sid: String) -> String,
     ): TuiTurnSummary = coroutineScope {
         val sid = focusedSessionId.also { require(it.isNotBlank()) { "No focused session." } }
-        val persistedTitle = maybePersistAutoTitle(sid, titleHint ?: prompt)
+        val persistedTitle = maybePersistAutoTitle(sid, titleSeed)
         val state = TurnCollectState(sid, System.currentTimeMillis())
         val activePair = state to listener
         activeTurnRef.set(activePair)
@@ -365,16 +458,10 @@ class TuiClientSession(
         }
         val jobs = launchTurnCollectors(client, state, listener, ::advanceCursor) + listOfNotNull(scopedResyncJob)
         try {
-            val started = client.startTurn(
-                TurnStartParams(
-                    sessionId = sid, inputText = prompt, approvalMode = approvalMode,
-                    maxRounds = maxRounds, deadlineMillis = deadlineMillis, interactive = interactive,
-                    maxToolCallsPerTurn = maxToolCallsPerTurn, reasoningEffort = reasoningEffort,
-                ),
-            )
-            state.turnIdRef.set(started.turnId)
-            onStarted(started.turnId)
-            state.resolveTerminal(started.turnId, listener, ::advanceCursor)
+            val turnId = startTurnBlock(sid)
+            state.turnIdRef.set(turnId)
+            onStarted(turnId)
+            state.resolveTerminal(turnId, listener, ::advanceCursor)
             val summary = state.doneRef.await()
             if (summary.sessionTitle.isNullOrBlank() && !persistedTitle.isNullOrBlank()) summary.copy(sessionTitle = persistedTitle) else summary
         } finally {
@@ -418,6 +505,7 @@ class TuiClientSession(
         } else {
             resyncHandler?.invoke(read, notice.reason)
         }
+        if (targetId == focusedSessionId) hydrateActiveSwarmState(targetId)
     }
 
     private fun advanceCursor(seq: Long) {

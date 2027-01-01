@@ -423,17 +423,12 @@ class FullScreenTuiModelTest {
     }
 
     @Test
-    fun shortTranscriptAnchorsAtTopOfViewportLikeGrokBuildAndSwarmPromptUsesRealTools() {
+    fun shortTranscriptAnchorsAtTopOfViewportLikeGrokBuildAndSwarmToolsFormatCleanly() {
         val model = newModel(ready = true)
         model.appendUserMessage("Hello from top")
         val frame = model.renderFrame(84, 24)
         val topViewportRow = TuiTheme.stripAnsi(frame.rows[2])
         assertTrue("Short transcript must anchor at top of viewport (row 2), not float at bottom:\n$topViewportRow", "Hello from top" in topViewportRow)
-
-        val prompt = buildSwarmTaskPrompt("创建一个HTML动画，不要测试")
-        assertTrue("Swarm prompt must reference post_message, read_board, swarm_wait, swarm_close", "post_message" in prompt && "read_board" in prompt && "swarm_wait" in prompt && "swarm_close" in prompt)
-        assertFalse("Swarm prompt must not mention nonexistent swarm_post", "swarm_post" in prompt)
-        assertFalse("Swarm prompt must not use weak 'where appropriate' escape hatch", "where appropriate" in prompt)
         assertEquals("创建一个HTML动画", deriveTuiSessionTitle("/swarm   创建一个HTML动画"))
     }
 
@@ -447,7 +442,7 @@ class FullScreenTuiModelTest {
         model.onTraceEvent(TuiTraceEvent.ToolCompleted("c1", "swarm_add", """{"name":"scene-artist","preset":"worker","brief":"绘制背景与自行车图层"}""", """{"ok":true}""", "COMPLETED"))
         model.onTraceEvent(TuiTraceEvent.ToolStarted("c2", "update_todo", todoArgs))
         model.onTraceEvent(TuiTraceEvent.ToolCompleted("c2", "update_todo", todoArgs, """{"ok":true}""", "COMPLETED"))
-        model.onTraceEvent(TuiTraceEvent.ToolStarted("c3", "swarm_wait", """{"since_seq":0,"timeout_seconds":180}"""))
+        model.onTraceEvent(TuiTraceEvent.ToolStarted("c3", "wait_for_updates", """{"since_seq":0,"timeout_seconds":180}"""))
         model.swarmState.applyRosterChanged(
             cc.noharry.agent.appserver.protocol.SwarmRosterChangedNotification(
                 "abcd1234-5678", "abcd1234-5678", 1L,

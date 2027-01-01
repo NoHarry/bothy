@@ -10,15 +10,23 @@ import cc.noharry.agent.ApprovalPolicy
 import cc.noharry.agent.appserver.core.*
 import cc.noharry.agent.appserver.core.SandboxMode as ServerSandboxMode
 import cc.noharry.agent.appserver.models.CoreModelsPlugin
+import cc.noharry.agent.appserver.multiagent.MultiAgentPlugin
+import cc.noharry.agent.appserver.multiagent.MultiAgentPluginConfig
+import cc.noharry.agent.appserver.plugin.PluginCapability
+import cc.noharry.agent.appserver.plugin.PluginGrant
 import cc.noharry.agent.appserver.protocol.*
 import cc.noharry.agent.appserver.protocol.SandboxMode as ProtocolSandboxMode
 import cc.noharry.agent.appserver.protocol.client.AppClient
 import cc.noharry.agent.appserver.protocol.transport.MessageChannel
+import cc.noharry.agent.kit.board.BoardMemberState
 import cc.noharry.agent.kit.subagent.AgentHostProfileCeiling
+import cc.noharry.agent.kit.subagent.AgentPreset
 import cc.noharry.agent.kit.subagent.SubagentToolProvider
 import cc.noharry.agent.kit.swarm.SwarmToolProvider
 import cc.noharry.agent.mcp.*
 import cc.noharry.agent.models.defaultAgentModelsHttpTransport
+import cc.noharry.agent.session.SessionId
+import cc.noharry.agent.session.SessionLifecycle
 import cc.noharry.agent.spi.*
 import cc.noharry.agent.spi.SandboxMode as ToolSandboxMode
 import cc.noharry.agent.store.*
@@ -58,6 +66,7 @@ class DesktopProfileHost private constructor(
     internal val checkpointExtension: DesktopCheckpointExtension,
     internal val kitPlugin: DesktopKitPlugin,
     internal val worktreeManager: DesktopWorktreeManager,
+    internal val multiAgentPlugin: MultiAgentPlugin,
     private val primaryResources: WorkspaceResources,
     private val extraCloseables: List<AutoCloseable>,
 ) : AutoCloseable {
@@ -170,7 +179,7 @@ class DesktopProfileHost private constructor(
             val onTreeDeletedRef = AtomicReference<(String) -> Unit>({})
             val wrappedStore = DeleteCallbackSessionStore(rawFlog) { onTreeDeletedRef.get().invoke(it) }
             val primaryRef = AtomicReference<WorkspaceResources?>(); val worktreeRef = AtomicReference<DesktopWorktreeManager?>()
-            val serverRef = AtomicReference<AppServer?>(); val swarmProviderRef = AtomicReference<ToolProvider?>()
+            val serverRef = AtomicReference<AppServer?>()
             val kitRef = AtomicReference<DesktopKitPlugin?>()
             val extraCloseables = mutableListOf<AutoCloseable>()
             val checkpointExt = DesktopCheckpointExtension(
@@ -195,14 +204,15 @@ class DesktopProfileHost private constructor(
                 val built = buildToolProviders(config, worktreeMgr, mcpHttpTransport, extraCloseables, envLookup, planModeSupplier)
                 val enforcedSandbox = resolveEnforcedSandboxMode(config.sandboxMode, sandbox.capabilities())
                 val profileId = "ws-" + sha256(canonicalWs.toString()).take(12); val secrets = collectSecrets(config, envLookup)
-                val kitPlugin = createKitPlugin(wrappedStore, canonicalWs, canonicalStorage, canonicalHome, effectiveUserHome, pathGuard, config, profileId, built.mcpIds, secrets, swarmProviderRef, worktreeMgr, serverRef, planModeSupplier, webProvider, agentsMgr).also(kitRef::set)
+                val kitPlugin = createKitPlugin(canonicalWs, canonicalStorage, canonicalHome, effectiveUserHome, pathGuard, config, profileId, built.mcpIds, secrets, serverRef, planModeSupplier, webProvider, agentsMgr).also(kitRef::set)
+                val multiAgentPlugin = createMultiAgentPlugin(config, canonicalHome, pathGuard, worktreeMgr)
                 val acpPlugin = DesktopAcpPlugin(cfgFile, canonicalWs).also { extraCloseables += it }
-                val consolePlugin = createConsoleSupportPlugin(wrappedStore, cfgFile, envLookup, built.mcpIds, kitPlugin, checkpointExt, worktreeMgr, acpPlugin, primaryResources, serverRef)
-                val server = AppServer(buildServerConfig(config, overrides, wrappedStore, canonicalWs, profileId, agents, built, enforcedSandbox, checkpointExt, kitPlugin, worktreeMgr, consolePlugin, acpPlugin, envLookup, modelHttpTransport, allowUnconfiguredModel)).also(serverRef::set)
-                worktreeMgr.bindServer(server); swarmProviderRef.set(server.swarmToolProvider)
+                val consolePlugin = createConsoleSupportPlugin(wrappedStore, cfgFile, envLookup, built.mcpIds, kitPlugin, checkpointExt, worktreeMgr, acpPlugin, multiAgentPlugin, primaryResources, serverRef)
+                val server = AppServer(buildServerConfig(config, overrides, wrappedStore, canonicalWs, profileId, agents, built, enforcedSandbox, multiAgentPlugin, checkpointExt, kitPlugin, worktreeMgr, consolePlugin, acpPlugin, envLookup, modelHttpTransport, allowUnconfiguredModel)).also(serverRef::set)
+                bindWorktreeExecution(multiAgentPlugin, worktreeMgr)
                 server.start()
                 if (secrets.isNotEmpty()) extraCloseables += server.registerSecrets(explicitShortLiterals = true) { secrets }
-                return DesktopProfileHost(config, canonicalWs, canonicalStorage, server, rawFlog, checkpointExt, kitPlugin, worktreeMgr, primaryResources, extraCloseables)
+                return DesktopProfileHost(config, canonicalWs, canonicalStorage, server, rawFlog, checkpointExt, kitPlugin, worktreeMgr, multiAgentPlugin, primaryResources, extraCloseables)
             } catch (t: Throwable) {
                 checkpointExt.closeSync(); runCatching { worktreeRef.get()?.close() }; runCatching { primaryRef.get()?.close() }
                 extraCloseables.forEach { runCatching { it.close() } }; runCatching { rawFlog.close() }
@@ -223,36 +233,134 @@ class DesktopProfileHost private constructor(
             worktreeMgr?.allActiveResources()?.forEach { it.clearSubdirectoryInstructions(treeId) }
         }
 
-        private fun createKitPlugin(
-            store: SessionStore, canonicalWs: Path, canonicalStorage: Path, canonicalHome: Path, userHome: Path,
-            pathGuard: WorkspacePathGuard, config: DesktopHostConfig, profileId: String,
-            mcpIds: List<String>, secrets: Set<String>, swarmProviderRef: AtomicReference<ToolProvider?>,
-            worktreeMgr: DesktopWorktreeManager, serverRef: AtomicReference<AppServer?>,
-            planModeSupplier: () -> Boolean, webProvider: DesktopWebToolProvider?, agentsManager: DesktopAgentsManager,
-        ): DesktopKitPlugin {
-            val ceiling = AgentHostProfileCeiling(config.enablePatchTool, config.enableShellTools, allowSpawn = true, maxSpawnDepth = 2)
-            return DesktopKitPlugin(
-                store = store, workspaceRoot = canonicalWs, storageDir = canonicalStorage, bothyHome = canonicalHome,
-                pathGuard = pathGuard, hostCeiling = ceiling, profileId = profileId, budget = config.budget,
-                reasoningEffortSupplier = { serverRef.get()?.currentConfig()?.reasoningEffort ?: config.model.reasoningEffort },
-                mcpServerIds = mcpIds, runtimeVersion = resolvedRuntimeVersion(), secretsSupplier = { secrets },
-                swarmToolProviderSupplier = { swarmProviderRef.get() }, headless = config.headless,
-                strictVerification = config.strictVerification, worktreeManager = worktreeMgr,
-                contextWindowSupplier = { resolveLiveContextWindow(config, serverRef.get()?.currentConfig()) },
-                planModeSupplier = planModeSupplier,
-                onSwarmActivityStarted = { treeId ->
-                    serverRef.get()?.swarmCoordinator?.let { coord ->
-                        coord.startStallMonitor(treeId, coord.config.stallTimeoutMillis.coerceIn(5_000L, 60_000L))
-                    }
-                },
-                webToolProvider = webProvider,
-                userHome = userHome,
-                agentsManager = agentsManager,
-                enableAskUserTool = config.enableAskUserTool,
-                enableSubagentTools = config.enableSubagentTools,
-                enableSwarmTools = config.enableSwarmTools,
-            )
+        private fun bindWorktreeExecution(plugin: MultiAgentPlugin, manager: DesktopWorktreeManager) {
+            manager.bindSwarmMemberLookup { treeId, sid ->
+                plugin.boardService.snapshot(treeId).members.values.singleOrNull {
+                    it.sessionId == sid && it.state != BoardMemberState.CLOSED
+                }
+            }
+            manager.bindExecutionCanceller { treeId, _, _, workspaceId, reason ->
+                stopWorktreeExecution(plugin, manager, treeId, workspaceId, reason)
+            }
         }
+
+        private suspend fun stopWorktreeExecution(
+            plugin: MultiAgentPlugin,
+            manager: DesktopWorktreeManager,
+            treeId: TreeId,
+            workspaceId: String,
+            reason: String,
+        ): Boolean {
+            val targets = manager.boundSessionIdsForWorkspace(workspaceId).toMutableSet()
+            // Board names and assignment handles have separate namespaces. Only durable IDs join them.
+            fun matches(workspace: String?, session: String) = workspace == workspaceId || session in targets
+            val members = plugin.boardService.snapshot(treeId).members.values.filter {
+                matches(it.workspaceId, it.sessionId)
+            }
+            for (member in members) {
+                targets += member.sessionId
+                if (member.state != BoardMemberState.CLOSED &&
+                    !plugin.swarmCoordinator.closeMember(treeId, member.memberId, reason)
+                ) return false
+            }
+            val assignments = plugin.executionService.snapshot(treeId).assignments.values.filter {
+                matches(it.workspaceId, it.childSessionId)
+            }
+            for (assignment in assignments) {
+                targets += assignment.childSessionId
+                if (assignment.isActive &&
+                    !plugin.executionService.cancelAssignment(treeId, assignment.assignmentId, reason)
+                ) return false
+            }
+            if (!targets.all { stopBoundSession(manager, SessionId(it), reason) }) return false
+            return plugin.boardService.snapshot(treeId).members.values.none {
+                it.state != BoardMemberState.CLOSED && matches(it.workspaceId, it.sessionId)
+            } && plugin.executionService.snapshot(treeId).assignments.values.none {
+                it.isActive && matches(it.workspaceId, it.childSessionId)
+            }
+        }
+
+        private suspend fun stopBoundSession(manager: DesktopWorktreeManager, sid: SessionId, reason: String): Boolean {
+            val runtime = manager.scopedRuntime() ?: return false
+            return try {
+                runtime.sessionTree.closeSubtree(sid, reason)
+                runtime.executionSupervisor.cancelSubtree(sid, reason)
+                runtime.sessionTree.inspect(sid).lifecycle != SessionLifecycle.ACTIVE &&
+                    !runtime.executionSupervisor.interrupt(sid, reason).wasRunning
+            } catch (_: NoSuchElementException) {
+                true // An already removed session has no remaining turn.
+            }
+        }
+
+        private fun createMultiAgentPlugin(
+            config: DesktopHostConfig,
+            canonicalHome: Path,
+            pathGuard: WorkspacePathGuard,
+            worktreeMgr: DesktopWorktreeManager,
+        ): MultiAgentPlugin {
+            val ceiling = AgentHostProfileCeiling(config.enablePatchTool, config.enableShellTools, allowSpawn = true, maxSpawnDepth = 2)
+            val pluginRef = AtomicReference<MultiAgentPlugin?>()
+            val plugin = MultiAgentPlugin(
+                MultiAgentPluginConfig(
+                    enableSubagentTools = config.enableSubagentTools,
+                    enableSwarmTools = config.enableSwarmTools,
+                    maxActiveMembers = 6,
+                    maxDepth = 2,
+                    maxConcurrentChildren = 6,
+                    hostProfileCeiling = ceiling,
+                    workspaceProvisioner = worktreeMgr,
+                    subagentPolicyInterceptor = { _, preset, _ ->
+                        DesktopAgentsLoader.resolveAgentProfile(canonicalHome, pathGuard, preset, ceiling)
+                    },
+                    swarmProfileLoader = { name, preset ->
+                        loadSwarmMarkdownProfilePair(canonicalHome, pathGuard, name, preset)
+                    },
+                    onSubagentChildCreated = { parentSid, childSid, policy ->
+                        worktreeMgr.provisionForSubagent(parentSid, childSid, policy)
+                    },
+                    onSwarmActivityStarted = { treeId ->
+                        pluginRef.get()?.swarmCoordinator?.let { coord ->
+                            coord.startStallMonitor(treeId, coord.config.stallTimeoutMillis.coerceIn(5_000L, 60_000L))
+                        }
+                    },
+                ),
+            )
+            pluginRef.set(plugin)
+            return plugin
+        }
+
+        private fun loadSwarmMarkdownProfilePair(
+            bothyHome: Path,
+            pathGuard: WorkspacePathGuard,
+            name: String?,
+            preset: AgentPreset,
+        ): Pair<String?, String?> {
+            val named = name?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                ?.let { DesktopAgentsLoader.loadMarkdownProfilePair(bothyHome, pathGuard, it) }
+                ?: (null to null)
+            val base = DesktopAgentsLoader.loadMarkdownProfilePair(bothyHome, pathGuard, preset.name.lowercase())
+            return (named.first ?: base.first) to (named.second ?: base.second)
+        }
+
+        private fun createKitPlugin(
+            canonicalWs: Path, canonicalStorage: Path, canonicalHome: Path, userHome: Path,
+            pathGuard: WorkspacePathGuard, config: DesktopHostConfig, profileId: String,
+            mcpIds: List<String>, secrets: Set<String>,
+            serverRef: AtomicReference<AppServer?>,
+            planModeSupplier: () -> Boolean, webProvider: DesktopWebToolProvider?, agentsManager: DesktopAgentsManager,
+        ): DesktopKitPlugin = DesktopKitPlugin(
+            workspaceRoot = canonicalWs, storageDir = canonicalStorage, bothyHome = canonicalHome,
+            pathGuard = pathGuard, profileId = profileId, budget = config.budget,
+            reasoningEffortSupplier = { serverRef.get()?.currentConfig()?.reasoningEffort ?: config.model.reasoningEffort },
+            mcpServerIds = mcpIds, runtimeVersion = resolvedRuntimeVersion(), secretsSupplier = { secrets },
+            headless = config.headless, strictVerification = config.strictVerification,
+            contextWindowSupplier = { resolveLiveContextWindow(config, serverRef.get()?.currentConfig()) },
+            planModeSupplier = planModeSupplier,
+            webToolProvider = webProvider,
+            userHome = userHome,
+            agentsManager = agentsManager,
+            enableAskUserTool = config.enableAskUserTool,
+        )
 
         private fun resolveLiveContextWindow(config: DesktopHostConfig, live: ConfigSnapshotDto?): Long? {
             config.budget.explicitContextWindowTokens?.takeIf { it > 0L }?.let { return it }
@@ -288,6 +396,7 @@ class DesktopProfileHost private constructor(
             config: DesktopHostConfig, overrides: DesktopConfigOverrides, store: SessionStore,
             canonicalWs: Path, profileId: String, agents: ResolvedDesktopAgents,
             built: BuiltToolProviders, enforcedSandbox: ServerSandboxMode,
+            multiAgentPlugin: MultiAgentPlugin,
             checkpointExt: DesktopCheckpointExtension, kitPlugin: DesktopKitPlugin, worktreeMgr: DesktopWorktreeManager,
             consolePlugin: DesktopConsoleSupportPlugin, acpPlugin: DesktopAcpPlugin,
             envLookup: (String) -> String?, modelHttpTransport: HttpTransport, allowUnconfiguredModel: Boolean,
@@ -296,6 +405,13 @@ class DesktopProfileHost private constructor(
             val baseUrl = DesktopConfigLoader.resolveEffectiveBaseUrl(config.model.protocol, wire, config.model.baseUrl)
             val configGuard = config.configFile?.let { DesktopConfigWriteGuard(it, config, overrides, envLookup) }
             val stableSystemPrefix = config.systemPrompt?.takeIf { it.isNotBlank() } ?: agents.groundingText
+            val hostPluginGrants = mapOf(
+                checkpointExt.pluginId to PluginGrant.hostToolPlugin(setOf(PluginCapability.SESSION_TREE)),
+                kitPlugin.pluginId to PluginGrant.hostToolPlugin(setOf(PluginCapability.CONVERSATION_HOOKS)),
+                worktreeMgr.pluginId to PluginGrant.hostToolPlugin(setOf(PluginCapability.SESSION_TREE, PluginCapability.SUPERVISOR)),
+                consolePlugin.pluginId to PluginGrant.hostToolPlugin(),
+                acpPlugin.pluginId to PluginGrant.hostToolPlugin(),
+            )
             return AppServerConfig(
                 store = store, clientFactory = DesktopWireModelClientFactory(config.model.mockScript, allowUnconfiguredModel),
                 serverName = "bothy-desktop-server", serverVersion = "1.0.0", profileId = profileId,
@@ -310,14 +426,15 @@ class DesktopProfileHost private constructor(
                 configFileReader = configGuard?.let { g -> { g.readForProfileConfigStore() } },
                 configFileWriter = configGuard?.let { g -> { bytes -> g.writeFromProfileConfigStore(bytes) } },
                 systemInstructions = listOfNotNull(stableSystemPrefix, config.runContext).joinToString("\n\n"),
-                toolProviders = built.providers, plugins = listOf(CoreModelsPlugin, checkpointExt, kitPlugin, worktreeMgr, consolePlugin, acpPlugin),
+                toolProviders = built.providers,
+                plugins = listOf(CoreModelsPlugin, multiAgentPlugin, checkpointExt, kitPlugin, worktreeMgr, consolePlugin, acpPlugin),
+                pluginGrants = hostPluginGrants,
                 enforcedSandboxMode = enforcedSandbox, providerTrustLevels = built.trustLevels,
                 requiredProviderIds = built.requiredIds, trustedAutoApproveProviderIds = built.trustedAutoApproveIds,
                 defaultMaxRounds = config.budget.maxModelRounds,
                 defaultMaxToolCallsPerTurn = config.budget.maxToolCallsPerTurn,
                 defaultReasoningEffort = config.model.reasoningEffort, maxHistoryChars = computeMaxHistoryChars(config.budget),
                 maxSubagentDepth = 2, maxConcurrentSubagents = 6,
-                swarmConfig = SwarmHostConfig(enableTools = config.enableSwarmTools, maxActiveMembers = 6, maxDepth = 2, workspaceProvisioner = worktreeMgr),
                 initialPlanMode = config.planMode,
             )
         }
@@ -331,6 +448,7 @@ class DesktopProfileHost private constructor(
             checkpointExt: DesktopCheckpointExtension,
             worktreeMgr: DesktopWorktreeManager,
             acpPlugin: DesktopAcpPlugin,
+            multiAgentPlugin: MultiAgentPlugin,
             primaryResources: WorkspaceResources,
             serverRef: AtomicReference<AppServer?>,
         ): DesktopConsoleSupportPlugin = DesktopConsoleSupportPlugin(
@@ -339,7 +457,7 @@ class DesktopProfileHost private constructor(
             envLookup = envLookup,
             mcpServerIds = mcpIds,
             memoryStore = kitPlugin.memoryStore,
-            pluginIdsSupplier = { listOf("models", checkpointExt.pluginId, kitPlugin.pluginId, worktreeMgr.pluginId, "desktop-console-support", acpPlugin.pluginId) },
+            pluginIdsSupplier = { listOf("models", multiAgentPlugin.pluginId, checkpointExt.pluginId, kitPlugin.pluginId, worktreeMgr.pluginId, "desktop-console-support", acpPlugin.pluginId) },
             currentConfigSupplier = { serverRef.get()?.currentConfig() },
             reloadServerConfig = { serverRef.get()?.let { srv -> reloadServerInProcess(srv) } },
             listProcesses = { params -> listDesktopProcesses(primaryResources, worktreeMgr, params) },

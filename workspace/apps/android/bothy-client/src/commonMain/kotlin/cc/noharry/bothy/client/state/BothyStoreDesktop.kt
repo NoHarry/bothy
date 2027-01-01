@@ -4,10 +4,73 @@ package cc.noharry.bothy.client.state
 
 import cc.noharry.agent.appserver.protocol.SessionSummaryDto
 import cc.noharry.bothy.client.protocol.ConversationItem
+import cc.noharry.bothy.client.protocol.DesktopSwarmLaunchMemberSpecDto
+import cc.noharry.bothy.client.protocol.DesktopSwarmLaunchParams
+import cc.noharry.bothy.client.protocol.FEATURE_SWARM_LAUNCH_V1
 import cc.noharry.bothy.client.protocol.ToolCallItem
 import cc.noharry.bothy.client.protocol.ToolCallStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
+
+/** Coordinator instructions for the tool vocabulary advertised by the connected daemon. */
+fun desktopSwarmPrompt(task: String, structured: Boolean): String {
+    val waitTools = if (structured) "`wait_for_updates` / `await_results`" else "`swarm_wait`"
+    return "[Swarm] Coordinate this task with specialist swarm workers using `swarm_add`, $waitTools, `read_board`, and `swarm_close`.\n\n${task.trim()}"
+}
+
+/**
+ * Starts a Swarm-coordinated turn using structured `swarm/launch` RPC when the connected server
+ * advertises `swarm.launch.v1`, falling back to `turn/start` only on legacy servers.
+ */
+suspend fun BothyStore.launchSwarmTask(
+    task: String,
+    fallbackPrompt: String? = null,
+    members: List<DesktopSwarmLaunchMemberSpecDto> = emptyList(),
+): Boolean {
+    val trimmed = task.trim()
+    if (trimmed.isEmpty()) return false
+    return guardAction {
+        val client = requireClient()
+        var sid = currentState.focusedSessionId
+        var created: SessionSummaryDto? = null
+        if (sid.isEmpty()) {
+            created = client.createSession(scene = defaultScene)
+            sid = created.sessionId
+            focusSession(client, sid)
+        }
+        val autoTitled = maybeAutoTitleOnSend(client, sid, trimmed, created)
+        if (created != null && !autoTitled) scope.launch { refreshSessions() }
+        val supportsStructured = FEATURE_SWARM_LAUNCH_V1 in currentState.features
+        val optimisticText = if (supportsStructured && members.isNotEmpty()) trimmed else {
+            fallbackPrompt?.trim()?.takeIf { it.isNotEmpty() } ?: desktopSwarmPrompt(trimmed, supportsStructured)
+        }
+        val optimisticId = appendOptimisticUserMessage(sid, optimisticText, steering = false)
+        try {
+            val turnId = if (supportsStructured) {
+                client.swarmLaunch(
+                    DesktopSwarmLaunchParams(
+                        sessionId = sid,
+                        task = optimisticText,
+                        members = members,
+                        interactive = true,
+                        reasoningEffort = currentState.config.reasoningEffort,
+                    ),
+                ).turnId
+            } else {
+                client.startTurn(
+                    sessionId = sid,
+                    inputText = optimisticText,
+                    reasoningEffort = currentState.config.reasoningEffort,
+                ).turnId
+            }
+            bindOptimisticUserTurnId(sid, optimisticId, turnId)
+        } catch (t: Throwable) {
+            removeOptimisticUserMessage(sid, optimisticId)
+            throw t
+        }
+    }
+}
 
 /** Toggles server Plan Mode (read-only exploration & planning) via `config/setOption("planMode", ...)`. */
 suspend fun BothyStore.setPlanMode(enabled: Boolean): Boolean = guardAction {

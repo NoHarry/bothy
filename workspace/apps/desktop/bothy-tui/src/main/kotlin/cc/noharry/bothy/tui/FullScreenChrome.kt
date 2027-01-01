@@ -39,10 +39,15 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
             val brief = obj.strField("brief")?.let { flattenSingleLine(it) }.orEmpty()
             listOf("$name$preset".trim(), brief).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { null }
         }
-        "swarm_wait" -> {
+        "swarm_wait", "wait_for_updates" -> {
             val since = (obj["since_seq"] as? JsonPrimitive)?.longOrNull ?: (obj["since"] as? JsonPrimitive)?.longOrNull
             if (since != null) "swarm updates (since #$since)" else "swarm updates"
         }
+        "await_results" -> {
+            val members = (obj["members"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            if (members.isNotEmpty()) members.joinToString(", ") { "@${it.removePrefix("@")}" } else "all swarm results"
+        }
+        "report_and_park" -> obj.strField("report")?.let(::flattenSingleLine) ?: "park on board"
         "post_message" -> {
             val to = obj.strField("directed_to")?.let { "→ @$it · " }.orEmpty()
             val text = obj.strField("text") ?: obj.strField("body") ?: ""
@@ -110,7 +115,9 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
         val sep = " ${theme.border("·")} "
         val planPart = if (m.planMode) "${theme.warn("PLAN")}$sep" else ""
         val effort = "${theme.dim("effort")} ${theme.accent(FullScreenTranscriptRenderer.formatReasoningLabel(m.reasoningEffort))}"
-        val left = "$planPart$effort$sep${formatSpeedPart(m)}$sep${formatContextPart(m)}"
+        val speed = formatSpeedPart(m)
+        val speedSegment = if (speed.isNotEmpty()) "$sep$speed" else ""
+        val left = "$planPart$effort$speedSegment$sep${formatContextPart(m)}"
         val approvalText = "approval:${m.approvalMode.wireLabel()}"
         val approvalStyled = if (m.approvalMode.wireLabel() == "approve_all") theme.warn(approvalText) else theme.dim(approvalText)
         val right = if (TuiTheme.visibleWidth(left) + TuiTheme.visibleWidth(approvalStyled) + 2 <= width) approvalStyled else ""
@@ -120,6 +127,7 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
     fun buildSessionFooterRow(m: FullScreenTuiModel, width: Int): String {
         val dir = TuiTheme.shortenPath(sanitizeTerminalText(m.workspaceDir), (width / 3).coerceIn(10, 30))
         val toast = m.transientToast?.takeIf { it.isNotBlank() }
+        val swarmCount = m.swarmState.snapshot().members.size
         val right = if (toast != null) {
             theme.ok(toast)
         } else {
@@ -128,6 +136,7 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
                 m.swarmPanelOpen -> "Swarm · /swarm close · esc back"
                 m.turnRunning -> "$detailHint · esc interrupt"
                 m.scrollOffset > 0 -> "PgUp/PgDn · End bottom"
+                swarmCount > 0 && width >= 92 -> "ctrl+b swarm ($swarmCount) · $detailHint · /effort"
                 width >= 92 -> "$detailHint · /effort · / commands"
                 else -> "/effort · / commands"
             }
@@ -173,12 +182,14 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
     }
 
     private fun resolveRunningActivityLabel(m: FullScreenTuiModel): String {
-        if (m.hasRunningTool("swarm_wait")) {
+        if (m.hasRunningSwarmWait()) {
             val snap = m.swarmState.snapshot()
             if (snap.members.isNotEmpty()) {
                 val parts = buildList {
                     add("Swarm ${snap.runningCount} running")
-                    if (snap.parkedCount > 0) add("${snap.parkedCount} parked")
+                    if (snap.reportedCount > 0) add("${snap.reportedCount} reported")
+                    if (snap.missingResultCount > 0) add("${snap.missingResultCount} missing result")
+                    if (snap.parkedCount > 0 && snap.reportedCount == 0 && snap.missingResultCount == 0) add("${snap.parkedCount} parked")
                     if (snap.blockedCount > 0) add("${snap.blockedCount} blocked")
                     add("#${snap.headSeq}")
                     if (snap.lastEventAtMillis > 0L) {
@@ -307,21 +318,14 @@ internal class FullScreenChrome(private val theme: TuiTheme) {
 
     private fun formatSpeedPart(m: FullScreenTuiModel): String = when {
         m.turnRunning -> when {
-            m.hasRunningTool("swarm_wait") -> theme.accent("swarm active")
+            m.hasRunningSwarmWait() -> theme.accent("swarm active")
             else -> {
                 val (rate, isEst) = m.speedMeter.liveRate()
                 if (rate != null && rate > 0.0) {
                     val prefix = if (isEst) "~" else ""
                     theme.accent(String.format(Locale.US, "%s%.1f tok/s", prefix, rate))
-                } else if (!m.speedMeter.isToolPaused()) {
-                    val idleSec = m.speedMeter.idleMillis() / 1000L
-                    when {
-                        idleSec >= 30L -> theme.warn("waiting ${idleSec}s")
-                        idleSec >= 5L -> theme.dim("waiting ${idleSec}s")
-                        else -> theme.dim("connecting…")
-                    }
                 } else {
-                    theme.dim("running tool")
+                    ""
                 }
             }
         }

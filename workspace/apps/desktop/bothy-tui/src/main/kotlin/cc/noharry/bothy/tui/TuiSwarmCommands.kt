@@ -20,12 +20,12 @@ internal class FullScreenSwarmFlows(
     private val model: FullScreenTuiModel,
     private val scope: CoroutineScope,
     private val postUi: (() -> Unit) -> Unit,
-    private val onLaunchTask: (displayPrompt: String, modelPrompt: String) -> Unit = { _, _ -> },
+    private val onLaunchSwarm: (task: String) -> Unit = {},
 ) {
     fun handleSwarmCommand(rawArg: String) {
         when (val parsed = TuiSwarmCommandParser.parseSwarm(rawArg)) {
             ParsedSwarmCommand.ToggleOrShow -> toggleAndRefreshBoard()
-            is ParsedSwarmCommand.LaunchTask -> onLaunchTask("/swarm ${parsed.prompt}", buildSwarmTaskPrompt(parsed.prompt))
+            is ParsedSwarmCommand.LaunchTask -> onLaunchSwarm(parsed.prompt)
             is ParsedSwarmCommand.Post -> postSwarmMessage(parsed.body, parsed.directedTo)
             is ParsedSwarmCommand.Close -> closeSwarmMember(parsed.memberId, parsed.reason)
             is ParsedSwarmCommand.UsageError -> model.appendNotice(parsed.message, NoticeKind.INFO)
@@ -45,20 +45,38 @@ internal class FullScreenSwarmFlows(
     private fun toggleAndRefreshBoard() {
         val opened = model.toggleSwarmPanel()
         if (!opened) return
+        model.swarmPanelWarning = null
         scope.launch {
-            runCancellable { session.swarmStatus() }
-            runCancellable { session.swarmBoard() }
-            runCancellable { session.listWorktrees() }
-            postUi { }
+            val errors = mutableListOf<String>()
+            runCancellable { session.swarmStatus() }.onFailure { errors += "status: ${it.message ?: it::class.simpleName}" }
+            runCancellable { session.swarmBoard() }.onFailure { errors += "board: ${it.message ?: it::class.simpleName}" }
+            runCancellable { session.listAssignments() }.onFailure { errors += "assignments: ${it.message ?: it::class.simpleName}" }
+            runCancellable { session.listWorktrees() }.onFailure { errors += "worktrees: ${it.message ?: it::class.simpleName}" }
+            val syncedAssignments = session.swarmState.snapshot().assignments
+            postUi {
+                model.syncOneShotAssignments(syncedAssignments)
+                if (errors.isNotEmpty()) {
+                    val summary = "Swarm refresh error (${errors.joinToString("; ")})"
+                    model.swarmPanelWarning = summary
+                    model.appendNotice(summary, NoticeKind.WARN)
+                } else {
+                    model.swarmPanelWarning = null
+                }
+            }
         }
     }
 
-    private fun postSwarmMessage(body: String, directedTo: String?) {
+    internal fun postSwarmMessage(body: String, directedTo: String?) {
         scope.launch {
             runCancellable { session.swarmPost(body, directedTo) }
                 .onSuccess { res ->
-                    runCancellable { session.swarmBoard(sinceSeq = (res.seq - 1L).coerceAtLeast(0L)) }
-                    postUi { model.appendNotice("Posted to swarm board (#${res.seq}).", NoticeKind.OK) }
+                    val refreshErr = runCancellable { session.swarmBoard(sinceSeq = (res.seq - 1L).coerceAtLeast(0L)) }.exceptionOrNull()
+                    postUi {
+                        model.appendNotice("Posted to swarm board (#${res.seq}).", NoticeKind.OK)
+                        if (refreshErr != null) {
+                            model.appendNotice("Swarm board refresh failed: ${refreshErr.message ?: refreshErr::class.simpleName}", NoticeKind.WARN)
+                        }
+                    }
                 }
                 .onFailure { e -> postUi { model.appendNotice("Swarm post failed: ${e.message ?: e::class.simpleName}", NoticeKind.ERROR) } }
         }
@@ -68,9 +86,15 @@ internal class FullScreenSwarmFlows(
         scope.launch {
             runCancellable { session.swarmClose(memberId, reason) }
                 .onSuccess { res ->
-                    runCancellable { session.swarmStatus() }
+                    val statusErr = runCancellable { session.swarmStatus() }.exceptionOrNull()
+                    runCancellable { session.listAssignments() }
                     val label = if (res.closedMemberIds.isEmpty()) "No active swarm members closed." else "Closed ${res.closedMemberIds.size} member(s)."
-                    postUi { model.appendNotice(label, NoticeKind.OK) }
+                    postUi {
+                        model.appendNotice(label, NoticeKind.OK)
+                        if (statusErr != null) {
+                            model.appendNotice("Swarm status refresh failed: ${statusErr.message ?: statusErr::class.simpleName}", NoticeKind.WARN)
+                        }
+                    }
                 }
                 .onFailure { e -> postUi { model.appendNotice("Swarm close failed: ${e.message ?: e::class.simpleName}", NoticeKind.ERROR) } }
         }
@@ -125,14 +149,14 @@ internal class InteractiveSwarmCommands(
     private val console: TuiConsole,
     private val theme: TuiTheme,
     private val panel: FullScreenSwarmPanel,
-    private val onLaunchTask: (suspend (String) -> Unit)? = null,
+    private val onLaunchSwarm: (suspend (String) -> Unit)? = null,
 ) {
     suspend fun handleSwarm(rawArg: String) {
         when (val parsed = TuiSwarmCommandParser.parseSwarm(rawArg)) {
             ParsedSwarmCommand.ToggleOrShow -> showSwarmSummary()
             is ParsedSwarmCommand.LaunchTask -> {
-                val launch = onLaunchTask
-                if (launch != null) launch(buildSwarmTaskPrompt(parsed.prompt))
+                val launch = onLaunchSwarm
+                if (launch != null) launch(parsed.prompt)
                 else console.printlnStyled(theme.dim("Swarm task launch is unavailable in this mode."))
             }
             is ParsedSwarmCommand.Post -> runSwarmPost(parsed.body, parsed.directedTo)
@@ -151,18 +175,23 @@ internal class InteractiveSwarmCommands(
         }
     }
 
-    private suspend fun showSwarmSummary() {
-        runCancellable { session.swarmStatus() }
-        runCancellable { session.swarmBoard() }
-        runCancellable { session.listWorktrees() }
-        val lines = panel.renderSummaryCardLines(session.swarmState.snapshot(), console.terminalWidth.coerceIn(60, 96))
-        lines.forEach { console.printlnStyled(it) }
-    }
-
-    private suspend fun runSwarmPost(body: String, directedTo: String?) {
+    internal suspend fun runSwarmPost(body: String, directedTo: String?) {
         runCancellable { session.swarmPost(body, directedTo) }
             .onSuccess { res -> console.printlnStyled(theme.ok("✓ Posted to swarm board (#${res.seq}).")) }
             .onFailure { e -> console.printlnStyled(theme.err("Swarm post failed: ${sanitizeTerminalText(e.message.orEmpty())}")) }
+    }
+
+    private suspend fun showSwarmSummary() {
+        val errors = mutableListOf<String>()
+        runCancellable { session.swarmStatus() }.onFailure { errors += "status: ${it.message ?: it::class.simpleName}" }
+        runCancellable { session.swarmBoard() }.onFailure { errors += "board: ${it.message ?: it::class.simpleName}" }
+        runCancellable { session.listAssignments() }.onFailure { errors += "assignments: ${it.message ?: it::class.simpleName}" }
+        runCancellable { session.listWorktrees() }.onFailure { errors += "worktrees: ${it.message ?: it::class.simpleName}" }
+        if (errors.isNotEmpty()) {
+            console.printlnStyled(theme.warn("! Swarm refresh warning: ${sanitizeTerminalText(errors.joinToString("; "))}"))
+        }
+        val lines = panel.renderSummaryCardLines(session.swarmState.snapshot(), console.terminalWidth.coerceIn(60, 96))
+        lines.forEach { console.printlnStyled(it) }
     }
 
     private suspend fun runSwarmClose(memberId: String?, reason: String?) {
@@ -201,13 +230,6 @@ internal class InteractiveSwarmCommands(
             .onFailure { e -> console.printlnStyled(theme.err("Worktree discard failed: ${sanitizeTerminalText(e.message.orEmpty())}")) }
     }
 }
-
-internal fun buildSwarmTaskPrompt(task: String): String =
-    "[Swarm Mode] You are the Swarm Coordinator (@coordinator). Do NOT implement the whole task solo:\n" +
-        "1. Immediately on Turn 1, decompose the task into 2+ focused, non-overlapping specialist roles and launch them in parallel via `swarm_add` (for a single deliverable, split independent concerns such as structure/visual design vs logic/animation, or parallel specialist drafts / static review).\n" +
-        "2. In each member brief, require a concise report via `post_message` mentioning `@coordinator` (omit `directed_to`; no `@all` peer chatter) and pass all user constraints verbatim.\n" +
-        "3. Wait for results with `swarm_wait` (never run shell `sleep` loops, never call `await_subagent` on swarm members), inspect results via `read_board`, integrate/polish, close finished workers with `swarm_close`, and summarize.\n\n" +
-        task
 
 internal fun formatIntegrateOutcome(id: String, res: WorktreeIntegrateResult): String = when {
     res.ok -> res.message.ifBlank { "Merged worktree '$id'${res.mergedSha?.let { " → ${it.take(8)}" }.orEmpty()}." }

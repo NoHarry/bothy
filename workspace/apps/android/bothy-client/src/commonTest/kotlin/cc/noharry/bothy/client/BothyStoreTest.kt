@@ -11,6 +11,7 @@ import cc.noharry.agent.appserver.protocol.ModelProvider
 import cc.noharry.agent.appserver.protocol.ProviderEndpoint
 import cc.noharry.bothy.client.l10n.AppStrings
 import cc.noharry.bothy.client.l10n.settingsModelsTitle
+import cc.noharry.bothy.client.protocol.DesktopSwarmLaunchMemberSpecDto
 import cc.noharry.bothy.client.protocol.MessageItem
 import cc.noharry.bothy.client.protocol.UserMessageItem
 import cc.noharry.bothy.client.state.AppLanguage
@@ -21,6 +22,7 @@ import cc.noharry.bothy.client.state.InMemoryPreferencesStorage
 import cc.noharry.bothy.client.state.TransportKind
 import cc.noharry.bothy.client.state.clearData
 import cc.noharry.bothy.client.state.decideApproval
+import cc.noharry.bothy.client.state.launchSwarmTask
 import cc.noharry.bothy.client.state.loadPageHtml
 import cc.noharry.bothy.client.state.loadPictureBytes
 import cc.noharry.bothy.client.state.openAccessibilitySettings
@@ -197,6 +199,96 @@ class BothyStoreTest {
         assertEquals("Bothy", AppStrings.forLanguageTag("zh-CN").appTitle)
         assertTrue(AppStrings.forLanguageTag("zh-Hans-CN").isZh)
         assertFalse(AppStrings.forLanguageTag("en-US").isZh)
+    }
+
+    @Test
+    fun launchSwarmTaskUsesStructuredRpcWhenSupported() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val structuredCalls = mutableListOf<Pair<String, JsonObject>>()
+        val structuredStore = BothyStore(
+            transportFactory = {
+                FixtureTransport(dispatcher = dispatcher, onRequest = { method, params ->
+                    structuredCalls += method to params
+                    when (method) {
+                        "initialize" -> sampleInitializeResult(features = listOf("swarm", "swarm.launch.v1"))
+                        "config/get" -> sampleConfigSnapshot(model = "gpt-test")
+                        "session/list" -> buildJsonObject { put("items", JsonArray(listOf(sampleSessionSummary("s-swarm")))) }
+                        "session/read" -> sampleSessionRead(sampleSessionSummary("s-swarm"), emptyList())
+                        "session/subscribe" -> buildJsonObject { put("cursorSeq", 1) }
+                        "swarm/launch" -> buildJsonObject {
+                            put("sessionId", "s-swarm"); put("treeId", "s-swarm"); put("turnId", "t-swarm-1")
+                            put("launchedMemberIds", JsonArray(emptyList()))
+                        }
+                        else -> JsonObject(emptyMap())
+                    }
+                })
+            },
+            deviceBridge = FakeDeviceCapabilitiesBridge(),
+            dispatcher = dispatcher,
+        )
+        structuredStore.connect(); advanceUntilIdle()
+        assertTrue(structuredStore.launchSwarmTask(task = "Audit auth", fallbackPrompt = "[Swarm] Audit auth"))
+        advanceUntilIdle()
+        val launchCall = structuredCalls.firstOrNull { it.first == "swarm/launch" }
+        assertNotNull(launchCall)
+        assertEquals("[Swarm] Audit auth", launchCall.second["task"]?.jsonPrimitive?.content)
+        assertTrue(structuredCalls.none { it.first == "turn/start" })
+        assertEquals("t-swarm-1", (structuredStore.currentState.items.last() as UserMessageItem).turnId)
+
+        // When explicit members are supplied, raw clean task is passed directly without wrapper.
+        assertTrue(
+            structuredStore.launchSwarmTask(
+                task = "Audit auth",
+                fallbackPrompt = "[Swarm] Audit auth",
+                members = listOf(DesktopSwarmLaunchMemberSpecDto(name = "auth", preset = "EXPLORER", brief = "Inspect auth.kt")),
+            ),
+        )
+        advanceUntilIdle()
+        val explicitLaunch = structuredCalls.last { it.first == "swarm/launch" }
+        assertEquals("Audit auth", explicitLaunch.second["task"]?.jsonPrimitive?.content)
+        assertTrue(structuredStore.launchSwarmTask("Audit auth"))
+        advanceUntilIdle()
+        val modern = structuredCalls.last { it.first == "swarm/launch" }.second.getValue("task").jsonPrimitive.content
+        assertTrue("wait_for_updates" in modern && "await_results" in modern && "swarm_wait" !in modern)
+        structuredStore.close()
+    }
+
+    @Test
+    fun launchSwarmTaskFallsBackOnLegacyServers() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val legacyCalls = mutableListOf<Pair<String, JsonObject>>()
+        val legacyStore = BothyStore(
+            transportFactory = {
+                FixtureTransport(dispatcher = dispatcher, onRequest = { method, params ->
+                    legacyCalls += method to params
+                    when (method) {
+                        "initialize" -> sampleInitializeResult(features = listOf("swarm"))
+                        "config/get" -> sampleConfigSnapshot(model = "gpt-test")
+                        "session/list" -> buildJsonObject { put("items", JsonArray(listOf(sampleSessionSummary("s-old")))) }
+                        "session/read" -> sampleSessionRead(sampleSessionSummary("s-old"), emptyList())
+                        "session/subscribe" -> buildJsonObject { put("cursorSeq", 1) }
+                        "turn/start" -> buildJsonObject { put("sessionId", "s-old"); put("turnId", "t-legacy-1") }
+                        else -> JsonObject(emptyMap())
+                    }
+                })
+            },
+            deviceBridge = FakeDeviceCapabilitiesBridge(),
+            dispatcher = dispatcher,
+        )
+        legacyStore.connect(); advanceUntilIdle()
+        assertTrue(legacyStore.launchSwarmTask(task = "Audit auth", fallbackPrompt = "[Swarm] Audit auth"))
+        advanceUntilIdle()
+        assertTrue(legacyCalls.none { it.first == "swarm/launch" })
+        val fallbackCall = legacyCalls.firstOrNull { it.first == "turn/start" }
+        assertNotNull(fallbackCall)
+        assertEquals("[Swarm] Audit auth", fallbackCall.second["inputText"]?.jsonPrimitive?.content)
+        assertTrue(legacyStore.launchSwarmTask("Audit auth"))
+        advanceUntilIdle()
+        val prompt = legacyCalls.last { it.first == "turn/start" }.second.getValue("inputText").jsonPrimitive.content
+        assertTrue("swarm_wait" in prompt && "Audit auth" in prompt)
+        assertFalse("wait_for_updates" in prompt || "await_results" in prompt)
+        assertTrue(legacyCalls.none { it.first == "swarm/launch" })
+        legacyStore.close()
     }
 
     private fun buildProviderSaveTransport(
